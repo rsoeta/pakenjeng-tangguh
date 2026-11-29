@@ -127,7 +127,26 @@ async function selectBestLabelOption(labelsLocator, target) {
   return contains ? contains.lbl : null;
 }
 
-async function selectViaLainnyaModal(page, card, target, searchHint = '', actionDelay = 350) {
+async function getCheckedLabelTextInCard(page, card) {
+  if (!card) return '';
+  const checked = card.locator('input[type="radio"]:checked').first();
+  if ((await checked.count().catch(() => 0)) === 0) return '';
+  const id = await checked.getAttribute('id').catch(() => '');
+  if (id) {
+    const safeId = id.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const lbl = card.locator(`label[for="${safeId}"]`).first();
+    if ((await lbl.count().catch(() => 0)) > 0) {
+      return (await lbl.innerText().catch(() => '')).trim();
+    }
+  }
+  const parentLbl = checked.locator('xpath=ancestor::label[1]').first();
+  if ((await parentLbl.count().catch(() => 0)) > 0) {
+    return (await parentLbl.innerText().catch(() => '')).trim();
+  }
+  return '';
+}
+
+async function selectViaLainnyaModal(page, card, target, searchHint = '', actionDelay = 350, waitGetResponse = false) {
   // Cari tombol/label modal "Lainnya", bukan radio inline "Lainnya (tidak ada dalam daftar)"
   const lainnyaLabels = card.locator('label:has-text("Lainnya")');
   const lCount = await lainnyaLabels.count();
@@ -154,31 +173,55 @@ async function selectViaLainnyaModal(page, card, target, searchHint = '', action
 
   const searchInput = modal.locator('input[placeholder^="Cari"]').first();
   if (await searchInput.isVisible().catch(() => false)) {
+    await searchInput.click().catch(() => {});
     await searchInput.fill('');
     if (searchQuery) {
-      await searchInput.fill(searchQuery);
+      await searchInput.pressSequentially(searchQuery, { delay: randomInt(25, 45) });
+      await searchInput.dispatchEvent('input');
     }
-    await pauseAction(page, actionDelay);
+    await pauseAction(page, Math.max(350, actionDelay));
   }
 
-  const optionLbl = await selectBestLabelOption(modal.locator('label.radio.options, label'), target);
+  let optionLbl = null;
+  const optDeadline = Date.now() + 4500;
+  while (!optionLbl && Date.now() < optDeadline) {
+    optionLbl = await selectBestLabelOption(modal.locator('label.radio.options, label'), target);
+    if (!optionLbl) await pauseAction(page, 250);
+  }
   if (!optionLbl) {
     const backBtn = modal.locator('button:has-text("kembali"), button:has-text("Kembali")').first();
-    if (await backBtn.isVisible().catch(() => false)) await backBtn.click();
+    if (await backBtn.isVisible().catch(() => false)) {
+      await backBtn.click();
+      await modal.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {});
+    }
     return false;
   }
 
   await optionLbl.click();
-  await pauseAction(page, 200);
+  await pauseAction(page, 250);
   const pilihBtn = modal.locator('button:has-text("Pilih")').first();
+  await pilihBtn.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+  const respPromise = waitGetResponse
+    ? page
+        .waitForResponse((r) => r.url().includes('bps.go.id') && r.request().method() === 'GET', { timeout: 6500 })
+        .catch(() => null)
+    : Promise.resolve(null);
   await pilihBtn.click();
   await modal.waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {});
+  await respPromise;
   await pauseAction(page, actionDelay);
   return true;
 }
 
 async function selectRadioInCard(page, card, target, options = {}) {
-  const { allowLainnya = true, forceConfirm = false, searchHint = '', actionDelay = 350, labelForError = '' } = options;
+  const {
+    allowLainnya = true,
+    forceConfirm = false,
+    searchHint = '',
+    actionDelay = 350,
+    labelForError = '',
+    waitGetResponse = false,
+  } = options;
   if (!card) {
     throw new FailSafeError(`Kartu pertanyaan "${labelForError || target}" tidak ditemukan di form BPS.`);
   }
@@ -200,14 +243,20 @@ async function selectRadioInCard(page, card, target, options = {}) {
       alreadyChecked = await page.locator(`[id="${safeId}"]`).isChecked().catch(() => false);
     }
     if (!alreadyChecked || forceConfirm) {
+      const respPromise = waitGetResponse
+        ? page
+            .waitForResponse((r) => r.url().includes('bps.go.id') && r.request().method() === 'GET', { timeout: 6500 })
+            .catch(() => null)
+        : Promise.resolve(null);
       await directLbl.click();
+      await respPromise;
       await pauseAction(page, actionDelay);
     }
     return true;
   }
 
   if (allowLainnya) {
-    const ok = await selectViaLainnyaModal(page, card, target, searchHint, actionDelay);
+    const ok = await selectViaLainnyaModal(page, card, target, searchHint, actionDelay, waitGetResponse);
     if (ok) return true;
   }
 
@@ -348,9 +397,22 @@ export class BpsFormFiller {
     const geo = item.geo || {};
     const d = this.config.actionDelayMs;
 
-    // Helper pilih provinsi acak lain lalu kembali memilih provinsi target agar daftar Kabupaten/Kota memuat ulang saat jaringan lambat
-    const pickRandomOtherAndRestore = async (card, targetName, waitAfterMs = 1100) => {
+    // Helper pilih opsi acak lain lalu kembali memilih opsi target (termasuk lewat modal "Lainnya") agar daftar wilayah turunan memuat ulang saat jaringan lambat
+    const pickRandomOtherAndRestore = async (
+      card,
+      targetName,
+      waitAfterMs = 1100,
+      labelErr = 'Provinsi',
+      dependentCard = null
+    ) => {
       if (!card || !targetName) return;
+      const readCardSignature = async (c) => {
+        if (!c) return '';
+        const texts = await c.locator('label').allInnerTexts().catch(() => []);
+        return normalizeText(texts.join('|'));
+      };
+
+      const prevDepSig = await readCardSignature(dependentCard);
       const allLbls = card.locator('label');
       const lblCount = await allLbls.count();
       const candidates = [];
@@ -365,57 +427,101 @@ export class BpsFormFiller {
 
       if (candidates.length > 0) {
         const picked = candidates[Math.floor(Math.random() * candidates.length)];
+        await scrollCenter(picked);
         const respOther = page
-          .waitForResponse((r) => r.url().includes('bps.go.id') && r.request().method() === 'GET', { timeout: 5000 })
+          .waitForResponse((r) => r.url().includes('bps.go.id') && r.request().method() === 'GET', { timeout: 5500 })
           .catch(() => null);
         await picked.click();
         await respOther;
-        await pauseAction(page, waitAfterMs);
+        await pauseAction(page, Math.max(700, waitAfterMs));
       }
 
-      const freshTargetLbl = await selectBestLabelOption(card.locator('label'), targetName);
-      if (freshTargetLbl) {
-        const respTarget = page
-          .waitForResponse((r) => r.url().includes('bps.go.id') && r.request().method() === 'GET', { timeout: 6000 })
-          .catch(() => null);
-        await freshTargetLbl.click();
-        await respTarget;
-        await pauseAction(page, waitAfterMs);
+      const depSigAfterOther = await readCardSignature(dependentCard);
+
+      await selectRadioInCard(page, card, targetName, {
+        allowLainnya: true,
+        forceConfirm: true,
+        searchHint: targetName,
+        actionDelay: waitAfterMs,
+        labelForError: labelErr,
+        waitGetResponse: true,
+      });
+
+      const targetNorm = normalizeText(targetName);
+      let checkedNorm = normalizeText(await getCheckedLabelTextInCard(page, card));
+      if (checkedNorm && !checkedNorm.includes(targetNorm)) {
+        await pauseAction(page, 400);
+        await selectRadioInCard(page, card, targetName, {
+          allowLainnya: true,
+          forceConfirm: true,
+          searchHint: targetName,
+          actionDelay: waitAfterMs,
+          labelForError: labelErr,
+          waitGetResponse: true,
+        });
+        checkedNorm = normalizeText(await getCheckedLabelTextInCard(page, card));
+        if (checkedNorm && !checkedNorm.includes(targetNorm)) {
+          logWarn(`[Step 1] Pilihan ${labelErr} terbaca "${checkedNorm}", diharapkan "${targetName}".`);
+        }
+      }
+
+      if (dependentCard) {
+        const depDeadline = Date.now() + 5500;
+        while (Date.now() < depDeadline) {
+          const curSig = await readCardSignature(dependentCard);
+          if (curSig && curSig !== depSigAfterOther && (curSig !== prevDepSig || !prevDepSig)) {
+            break;
+          }
+          await pauseAction(page, 350);
+        }
       }
     };
 
-    const ensureReconfirmed = async (card, targetName, labelErr) => {
+    const ensureReconfirmed = async (card, targetName, labelErr, opts = {}) => {
       if (!card) return;
       if (targetName) {
         await selectRadioInCard(page, card, targetName, {
+          allowLainnya: true,
           forceConfirm: true,
+          searchHint: targetName,
           actionDelay: d,
           labelForError: labelErr,
+          waitGetResponse: Boolean(opts.waitGetResponse),
         });
       }
+      await pauseAction(page, 250);
       const errVisible = await card.locator('.invalid-feedback:visible').first().isVisible().catch(() => false);
-      if (errVisible) {
-        await pickRandomOtherAndRestore(card, targetName, Math.max(900, d));
+      if (errVisible && targetName) {
+        await pickRandomOtherAndRestore(
+          card,
+          targetName,
+          Math.max(900, d),
+          labelErr,
+          opts.dependentCard || null
+        );
       }
     };
 
     const provCard = await findVisibleCard(page, /^Provinsi/i, 5000);
-    await ensureReconfirmed(provCard, wil.provinsi, 'Provinsi');
-
-    // Pastikan daftar Kabupaten/Kota sudah termuat sesuai Provinsi (tunggu hingga Kabupaten target muncul atau reset Provinsi bila gagal)
     const kabCard = await findVisibleCard(page, /^Kabupaten\/Kota/i, 6000);
+    await ensureReconfirmed(provCard, wil.provinsi, 'Provinsi', {
+      waitGetResponse: true,
+      dependentCard: kabCard,
+    });
+
+    // Pastikan daftar Kabupaten/Kota sudah siap lalu pilih Kabupaten target (inline maupun via modal "Lainnya")
     if (kabCard && wil.kabupaten) {
       let kabMatched = false;
       for (let attempt = 0; attempt < 3; attempt++) {
-        const waitDeadline = Date.now() + 7500;
-        let foundInKab = await selectBestLabelOption(kabCard.locator('label'), wil.kabupaten);
-        while (!foundInKab && Date.now() < waitDeadline) {
-          await pauseAction(page, 450);
-          foundInKab = await selectBestLabelOption(kabCard.locator('label'), wil.kabupaten);
+        const waitDeadline = Date.now() + 3000;
+        while (Date.now() < waitDeadline) {
+          const hasAnyLabel = (await kabCard.locator('label:visible').count().catch(() => 0)) > 0;
+          if (hasAnyLabel) break;
+          await pauseAction(page, 300);
         }
 
         try {
-          await ensureReconfirmed(kabCard, wil.kabupaten, 'Kabupaten/Kota');
+          await ensureReconfirmed(kabCard, wil.kabupaten, 'Kabupaten/Kota', { waitGetResponse: true });
           kabMatched = true;
           break;
         } catch (err) {
@@ -423,7 +529,7 @@ export class BpsFormFiller {
             logWarn(
               `[Step 1] Kabupaten "${wil.kabupaten}" belum muncul (${err.message}). Memuat ulang Provinsi acak -> "${wil.provinsi}" (percobaan ${attempt + 1}/2)...`
             );
-            await pickRandomOtherAndRestore(provCard, wil.provinsi, 1200);
+            await pickRandomOtherAndRestore(provCard, wil.provinsi, 1200, 'Provinsi', kabCard);
           } else {
             throw err;
           }
@@ -433,7 +539,7 @@ export class BpsFormFiller {
         throw new FailSafeError(`Gagal memuat Kabupaten/Kota "${wil.kabupaten}" setelah reset Provinsi.`);
       }
     } else {
-      await ensureReconfirmed(kabCard, wil.kabupaten, 'Kabupaten/Kota');
+      await ensureReconfirmed(kabCard, wil.kabupaten, 'Kabupaten/Kota', { waitGetResponse: true });
     }
 
     const kecCard = await findVisibleCard(page, /^Kecamatan/i, 8000);
@@ -443,6 +549,7 @@ export class BpsFormFiller {
         searchHint: wil.kecamatan,
         actionDelay: d,
         labelForError: 'Kecamatan',
+        waitGetResponse: true,
       });
     }
 
@@ -453,6 +560,7 @@ export class BpsFormFiller {
         searchHint: wil.desa,
         actionDelay: d,
         labelForError: 'Desa/Kelurahan',
+        waitGetResponse: true,
       });
     }
 
