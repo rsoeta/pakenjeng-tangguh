@@ -286,12 +286,12 @@ async function dismissSaveDialogIfAny(page, waitMs = 4500) {
   return false;
 }
 
-async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs) {
-  const nextBtn = page.locator('button:has-text("Selanjutnya")').last();
+async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector = 'button:has-text("Selanjutnya")') {
+  const nextBtn = page.locator(btnSelector).last();
   await nextBtn.waitFor({ state: 'visible', timeout: timeoutMs });
   await scrollCenter(nextBtn);
   if (await nextBtn.isDisabled().catch(() => false)) {
-    throw new FailSafeError(`Tombol "Selanjutnya" menuju ${nextUrlPart} masih nonaktif (masih ada field wajib belum lengkap).`);
+    throw new FailSafeError(`Tombol navigasi menuju ${nextUrlPart} masih nonaktif (masih ada field wajib belum lengkap).`);
   }
   await nextBtn.click();
 
@@ -1130,7 +1130,12 @@ export class BpsFormFiller {
 
     await assertZeroInvalidFeedback(page, 'Step 4 (Daftar Keluarga)');
     if (!page.url().includes('/ringkasan')) {
-      await clickSelanjutnyaAndWait(page, '/ringkasan', this.config.stepTimeoutMs);
+      await clickSelanjutnyaAndWait(
+        page,
+        '/ringkasan',
+        this.config.stepTimeoutMs,
+        'button:has-text("Simpan Data"), button:has-text("Selanjutnya")'
+      );
     }
   }
 
