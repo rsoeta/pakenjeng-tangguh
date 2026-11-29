@@ -256,10 +256,35 @@ export function mapJenisKelamin(val) {
 export function mapStatusKawin(val) {
   const norm = normalizeText(val);
   if (!norm) return '';
-  if (norm.includes('belum kawin')) return 'Belum kawin';
-  if (norm.includes('kawin') && !norm.includes('cerai') && !norm.includes('belum')) return 'Kawin/nikah';
-  if (norm.includes('cerai hidup')) return 'Cerai hidup';
-  if (norm.includes('cerai mati')) return 'Cerai mati';
+  if (norm.includes('belum kawin')) return 'Belum Kawin';
+  if (norm.includes('kawin') && !norm.includes('cerai') && !norm.includes('belum')) return 'Kawin/Nikah';
+  if (norm.includes('cerai hidup')) return 'Cerai Hidup';
+  if (norm.includes('cerai mati')) return 'Cerai Mati';
+  return String(val).trim();
+}
+
+export function mapHubunganKeluarga(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('kepala')) return 'Kepala keluarga';
+  if (norm.includes('istri') || norm.includes('suami')) return 'Istri/suami';
+  if (norm === 'anak') return 'Anak';
+  if (norm.includes('menantu')) return 'Menantu';
+  if (norm.includes('cucu')) return 'Cucu';
+  if (norm.includes('orang tua') || norm.includes('mertua')) return 'Orang tua/mertua';
+  if (norm.includes('famili')) return 'Famili lain';
+  if (norm.includes('pembantu') || norm.includes('sopir')) return 'Pembantu/sopir';
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapRekeningAktif(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('usaha dan pribadi') || norm.includes('pribadi dan usaha')) return 'Ya untuk usaha dan pribadi';
+  if (norm.includes('usaha')) return 'Ya untuk usaha';
+  if (norm.includes('pribadi')) return 'Ya untuk pribadi';
+  if (norm.includes('tidak')) return 'Tidak ada';
   return String(val).trim();
 }
 
@@ -336,13 +361,13 @@ export function mapStatusPekerjaan(val) {
 
 export function mapPenyakitKronis(raw) {
   const items = splitMultiList(raw);
-  if (items.length === 0) return ['Tidak ada'];
+  if (items.length === 0) return ['Tidak Ada'];
 
   const out = [];
   for (const item of items) {
     const norm = normalizeText(item);
     if (!norm) continue;
-    if (norm === 'tidak ada') return ['Tidak ada'];
+    if (norm === 'tidak ada') return ['Tidak Ada'];
     if (norm.includes('hipertensi')) {
       out.push('Hipertensi (tekanan darah tinggi)');
     } else if (norm.includes('rematik')) {
@@ -354,7 +379,7 @@ export function mapPenyakitKronis(raw) {
     } else if (norm.includes('ginjal')) {
       out.push('Ginjal');
     } else if (norm.includes('jantung')) {
-      out.push('Jantung');
+      out.push('Masalah jantung');
     } else if (norm.includes('hati') || norm.includes('lever')) {
       out.push('Hati');
     } else if (norm.includes('stroke')) {

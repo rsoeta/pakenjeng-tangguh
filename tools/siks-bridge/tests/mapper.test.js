@@ -7,6 +7,7 @@ import {
   mapDayaListrik,
   mapDisabilitasFlags,
   mapFasilitasBab,
+  mapHubunganKeluarga,
   mapIjazahTertinggi,
   mapJenisAtap,
   mapJenisBangunan,
@@ -19,6 +20,8 @@ import {
   mapPartisipasiSekolah,
   mapPembuanganTinja,
   mapPenyakitKronis,
+  mapRekeningAktif,
+  mapStatusKawin,
   mapStatusKeberadaan,
   mapStatusKepemilikan,
   mapStatusPekerjaan,
@@ -70,6 +73,9 @@ test('mapping anggota keluarga & pendidikan menormalisasi nilai SINDEN -> BPS', 
   assert.equal(mapStatusKeberadaan('5'), 'Sudah pisah kartu keluarga');
   assert.equal(mapJenisKelamin('L'), 'Laki-Laki');
   assert.equal(mapJenisKelamin('P'), 'Perempuan');
+  assert.equal(mapHubunganKeluarga('Kepala Keluarga'), 'Kepala keluarga');
+  assert.equal(mapStatusKawin('Belum kawin'), 'Belum Kawin');
+  assert.equal(mapRekeningAktif('Ya, untuk pribadi'), 'Ya untuk pribadi');
   assert.equal(mapPartisipasiSekolah('Belum Pernah Sekolah'), 'Tidak/belum pernah sekolah');
   assert.equal(mapIjazahTertinggi('MTS'), 'SMP/Sederajat');
   assert.equal(mapIjazahTertinggi('SMK'), 'SMA/Sederajat');
@@ -84,9 +90,10 @@ test('mapping anggota keluarga & pendidikan menormalisasi nilai SINDEN -> BPS', 
 });
 
 test('mapping penyakit kronis & disabilitas aman (flag unmapped)', () => {
-  assert.deepEqual(mapPenyakitKronis(['Hipertensi (darah tinggi)', 'Diabetes (kencing manis)']), [
+  assert.deepEqual(mapPenyakitKronis(['Hipertensi (darah tinggi)', 'Diabetes (kencing manis)', 'Jantung']), [
     'Hipertensi (tekanan darah tinggi)',
     'Diabetes (kencing manis)',
+    'Masalah jantung',
   ]);
 
   const multi = mapDisabilitasFlags(['Fisik', 'Sensorik Ganda/Multi']);

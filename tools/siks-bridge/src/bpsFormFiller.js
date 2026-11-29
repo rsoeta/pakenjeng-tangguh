@@ -4,6 +4,7 @@ import {
   mapDayaListrik,
   mapDisabilitasFlags,
   mapFasilitasBab,
+  mapHubunganKeluarga,
   mapIjazahTertinggi,
   mapJenisAtap,
   mapJenisBangunan,
@@ -16,6 +17,7 @@ import {
   mapPartisipasiSekolah,
   mapPembuanganTinja,
   mapPenyakitKronis,
+  mapRekeningAktif,
   mapStatusKawin,
   mapStatusKeberadaan,
   mapStatusKepemilikan,
@@ -736,36 +738,61 @@ export class BpsFormFiller {
     const d = this.config.actionDelayMs;
 
     const statusKeberadaan = mapStatusKeberadaan(id.status_keberadaan || 'Tinggal bersama keluarga');
-    const statusCard = await findVisibleCard(page, /status keberadaan/i, 5000);
+    const statusCard = await findVisibleCard(page, /dimana keberadaan|status keberadaan/i, 4000);
     if (statusCard && statusKeberadaan) {
       await selectRadioInCard(page, statusCard, statusKeberadaan, {
         allowLainnya: true,
-        actionDelay: d,
+        actionDelay: d + 150,
         labelForError: `Status Keberadaan (${member.nama})`,
       });
     }
 
+    // Jika Meninggal / Pindah / Pisah KK, BPS menyembunyikan pertanyaan lanjutan
+    const isTinggalBersama = normalizeText(statusKeberadaan) === 'tinggal bersama keluarga';
+    const jkCard = await findVisibleCard(page, /jenis kelamin/i, isTinggalBersama ? 2500 : 800);
+    if (!jkCard && !isTinggalBersama) {
+      await assertZeroInvalidFeedback(page, `Step 4 Anggota (${member.nama})`);
+      return;
+    }
+
+    if (id.no_hp) {
+      const hpCard = await findVisibleCard(page, /nomor handphone/i, 1200);
+      if (hpCard) await fillTextInputOnly(page, hpCard, id.no_hp, 0);
+    }
+
     const jk = mapJenisKelamin(id.jenis_kelamin);
-    if (jk) {
-      const jkCard = await findVisibleCard(page, /jenis kelamin/i, 2500);
-      if (jkCard) await selectRadioInCard(page, jkCard, jk, { allowLainnya: false, actionDelay: d });
+    if (jk && jkCard) {
+      await selectRadioInCard(page, jkCard, jk, { allowLainnya: false, actionDelay: d });
+    }
+
+    const hub = mapHubunganKeluarga(id.hubungan || member.hubungan);
+    if (hub) {
+      const hubCard = await findVisibleCard(page, /status hubungan.*dengan kepala keluarga/i, 1500);
+      if (hubCard) {
+        await selectRadioInCard(page, hubCard, hub, {
+          allowLainnya: true,
+          searchHint: hub,
+          actionDelay: d,
+          labelForError: `Hubungan Keluarga (${member.nama})`,
+        });
+      }
     }
 
     const kawin = mapStatusKawin(id.status_kawin);
     if (kawin) {
-      const kCard = await findVisibleCard(page, /status perkawinan/i, 2500);
+      const kCard = await findVisibleCard(page, /status perkawinan/i, 1500);
       if (kCard) await selectRadioInCard(page, kCard, kawin, { allowLainnya: false, actionDelay: d });
     }
 
     const partSekolah = mapPartisipasiSekolah(edu.partisipasi_sekolah);
     if (partSekolah) {
-      const pCard = await findVisibleCard(page, /partisipasi sekolah/i, 2500);
+      const pCard = await findVisibleCard(page, /status partisipasi sekolah|partisipasi sekolah/i, 1500);
       if (pCard) await selectRadioInCard(page, pCard, partSekolah, { allowLainnya: false, actionDelay: d });
     }
 
     const ijazah = mapIjazahTertinggi(edu.ijazah_tertinggi || id.pendidikan_terakhir);
     if (ijazah) {
-      const iCard = await findVisibleCard(page, /ijazah.*tertinggi|ijazah yang dimiliki/i, 2500);
+      const iCard = await findVisibleCard(page, /ijazah.*sttb.*tertinggi|ijazah.*tertinggi|ijazah yang dimiliki/i, 1500);
       if (iCard) {
         await selectRadioInCard(page, iCard, ijazah, {
           allowLainnya: true,
@@ -777,37 +804,49 @@ export class BpsFormFiller {
     }
 
     const lapUsahaRaw = work.lapangan_usaha || '';
-    const isBekerja = normalizeText(work.bekerja_seminggu) === 'ya' || (lapUsahaRaw && normalizeText(lapUsahaRaw) !== 'tidak bekerja');
-    const bekCard = await findVisibleCard(page, /bekerja.*seminggu terakhir/i, 2500);
-    if (bekCard) {
-      await selectRadioInCard(page, bekCard, isBekerja ? /^Ya$/i : /^Tidak$/i, { allowLainnya: false, actionDelay: d });
+    const isBekerja =
+      normalizeText(work.bekerja_seminggu) === 'ya' ||
+      (lapUsahaRaw !== '' && normalizeText(lapUsahaRaw) !== 'tidak bekerja');
+
+    const lapCard = await findVisibleCard(page, /profesi pekerjaan utama|lapangan usaha/i, 1500);
+    if (lapCard) {
+      const lapTarget = isBekerja
+        ? mapLapanganUsaha(lapUsahaRaw, work.lapangan_usaha_lainnya)
+        : 'Tidak Bekerja';
+      if (lapTarget) {
+        await selectRadioInCard(page, lapCard, lapTarget, {
+          allowLainnya: true,
+          searchHint: lapTarget,
+          actionDelay: d + 150,
+          labelForError: `Profesi/Lapangan Usaha (${member.nama})`,
+        });
+      }
     }
 
     if (isBekerja) {
-      const lapTarget = mapLapanganUsaha(lapUsahaRaw, work.lapangan_usaha_lainnya);
-      if (lapTarget) {
-        const lapCard = await findVisibleCard(page, /lapangan usaha/i, 2500);
-        if (lapCard) {
-          await selectRadioInCard(page, lapCard, lapTarget, {
-            allowLainnya: true,
-            searchHint: lapTarget,
-            actionDelay: d,
-            labelForError: `Lapangan Usaha (${member.nama})`,
-          });
-        }
-      }
-
       const stKerja = mapStatusPekerjaan(work.status_pekerjaan);
       if (stKerja) {
-        const skCard = await findVisibleCard(page, /status.*kedudukan.*pekerjaan/i, 2500);
+        const skCard = await findVisibleCard(page, /status kedudukan.*dalam pekerjaan|status.*kedudukan.*pekerjaan/i, 1500);
         if (skCard) {
           await selectRadioInCard(page, skCard, stKerja, {
             allowLainnya: true,
             searchHint: stKerja,
             actionDelay: d,
-            labelForError: `Status Pekerjaan (${member.nama})`,
+            labelForError: `Status Kedudukan Pekerjaan (${member.nama})`,
           });
         }
+      }
+    }
+
+    const rek = mapRekeningAktif(work.rekening_aktif);
+    if (rek) {
+      const rekCard = await findVisibleCard(page, /rekening aktif|dompet digital/i, 1200);
+      if (rekCard) {
+        await selectRadioInCard(page, rekCard, rek, {
+          allowLainnya: false,
+          actionDelay: d,
+          labelForError: `Rekening Aktif (${member.nama})`,
+        });
       }
     }
 
@@ -828,19 +867,30 @@ export class BpsFormFiller {
       [/disabilitas sensorik wicara/i, disFlags.wicara],
     ];
     for (const [qRe, yes] of disCards) {
-      const card = await findVisibleCard(page, qRe, 1500);
+      const card = await findVisibleCard(page, qRe, 1000);
       if (card) {
-        await selectRadioInCard(page, card, yes ? /^Ya$/i : /^Tidak$/i, { allowLainnya: false, actionDelay: 200 });
+        await selectRadioInCard(page, card, yes ? /^Ya$/i : /^Tidak$/i, { allowLainnya: false, actionDelay: 180 });
       }
     }
 
     // Penyakit kronis (checkbox)
-    const kronisCard = await findVisibleCard(page, /penyakit kronis/i, 2500);
+    const kronisCard = await findVisibleCard(page, /keluhan kesehatan kronis|penyakit kronis/i, 1500);
     if (kronisCard) {
       const list = mapPenyakitKronis(health.penyakit_kronis);
       for (const penyakit of list) {
         const chk = await selectBestLabelOption(kronisCard.locator('label'), penyakit);
-        if (chk) await chk.click();
+        if (chk) {
+          const forId = await chk.getAttribute('for');
+          let already = false;
+          if (forId) {
+            const safeId = forId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+            already = await page.locator(`[id="${safeId}"]`).isChecked().catch(() => false);
+          }
+          if (!already) {
+            await chk.click();
+            await pauseAction(page, 200);
+          }
+        }
       }
     }
 
@@ -901,18 +951,33 @@ export class BpsFormFiller {
     logInfo(`[Step 4] Mengisi Daftar Anggota Keluarga KK ${item.no_kk}`);
     const anggotaList = Array.isArray(item.anggota) ? item.anggota : [];
     const matchedIds = new Set();
+    const processedCardKeys = new Set();
 
-    // Iterasi kartu anggota di carousel BPS
+    const getMemberSlideCards = () =>
+      page.locator(
+        '.question-card-filled:not(.align-items-center):has(.detail-card), .question-card:not(.align-items-center):has(.detail-card)'
+      );
+
+    await getMemberSlideCards().first().waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }).catch(() => {});
+
+    // Iterasi kartu anggota di carousel BPS (jangan ulangi kartu yang sudah diproses)
     for (let pageIdx = 0; pageIdx < 15; pageIdx++) {
-      const detailCards = page.locator('.detail-card');
-      const count = await detailCards.count();
+      const slideCards = getMemberSlideCards();
+      const count = await slideCards.count();
+      if (pageIdx === 0) {
+        logInfo(`[Step 4] Ditemukan ${count} slot kartu di carousel BPS (anggota SINDEN: ${anggotaList.length})`);
+      }
 
+      let processedInPass = 0;
       for (let i = 0; i < count; i++) {
-        const card = detailCards.nth(i);
-        if (!(await card.isVisible().catch(() => false))) continue;
-        const cardText = await card.innerText().catch(() => '');
+        const card = slideCards.nth(i);
+        const cardText = await card.innerText({ timeout: 1000 }).catch(() => '');
+        if (!cardText) continue;
+
         const nikMatch = cardText.match(/\b(\d{16})\b/);
         const cardNik = nikMatch ? nikMatch[1] : '';
+        const cardKey = cardNik || `idx_${i}_${normalizeText(cardText).slice(0, 40)}`;
+        if (processedCardKeys.has(cardKey)) continue;
 
         let matched = null;
         if (cardNik) {
@@ -924,25 +989,42 @@ export class BpsFormFiller {
         }
         if (!matched) continue;
 
-        matchedIds.add(matched.id || matched.nik || matched.nama);
-        const btn = card.locator('button:has-text("Konfirmasi Keberadaan"), button:has-text("Ubah")').first();
-        if (await btn.isVisible().catch(() => false)) {
-          await btn.click();
-          await pauseAction(page, 600);
-          await this.fillSingleMemberForm(page, matched);
-          const saveMemberBtn = page.locator('button:has-text("Simpan")').last();
-          if ((await saveMemberBtn.isVisible().catch(() => false)) && !(await saveMemberBtn.isDisabled().catch(() => false))) {
-            await saveMemberBtn.click();
-            await pauseAction(page, 600);
-          }
+        const memberIdKey = matched.id || matched.nik || matched.nama;
+        if (matchedIds.has(memberIdKey)) {
+          processedCardKeys.add(cardKey);
+          continue;
         }
+
+        const btn = card.locator('button:has-text("Konfirmasi Keberadaan"), button:has-text("Ubah")').first();
+        if (!(await btn.isVisible().catch(() => false))) {
+          continue;
+        }
+
+        logInfo(`[Step 4] Mengisi anggota carousel (${matchedIds.size + 1}): ${matched.nama}`);
+        processedCardKeys.add(cardKey);
+        matchedIds.add(memberIdKey);
+        processedInPass++;
+
+        await scrollCenter(btn);
+        try {
+          await btn.click({ timeout: 5000 });
+        } catch {
+          await btn.evaluate((el) => el.click());
+        }
+        await pauseAction(page, 600);
+        await this.fillSingleMemberForm(page, matched);
+      }
+
+      if (matchedIds.size >= anggotaList.length && anggotaList.length > 0) {
+        break;
       }
 
       const nextCarouselBtn = page.locator('button.carousel__next').first();
       const canNext =
         (await nextCarouselBtn.isVisible().catch(() => false)) &&
         !(await nextCarouselBtn.getAttribute('class').then((c) => String(c || '').includes('in-active')).catch(() => true));
-      if (!canNext) break;
+      if (!canNext || (pageIdx > 0 && processedInPass === 0)) break;
+
       await nextCarouselBtn.click();
       await pauseAction(page, 500);
     }
