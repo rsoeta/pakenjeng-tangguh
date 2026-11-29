@@ -3,7 +3,7 @@ import { ensureRuntimeDirs, parseConfig, printHelp } from './config.js';
 import { appendRunCsv, logError, logInfo, logWarn, maskKkForConsole, saveScreenshot } from './logger.js';
 import { decideDesilAction } from './mapper.js';
 import { SindenClient } from './sindenClient.js';
-import { SiksNavigator } from './siksNavigator.js';
+import { SiksBlockedError, SiksNavigator } from './siksNavigator.js';
 import { BpsFormFiller, FailSafeError } from './bpsFormFiller.js';
 
 async function main() {
@@ -138,8 +138,10 @@ async function main() {
         screenshot: shot,
       });
 
-      if (!config.dryRun && items.length > 1) {
+      if (!(err instanceof SiksBlockedError) && !config.dryRun && items.length > 1) {
         await siksNav.closeAfterSubmit(siksPage, bpsPage);
+      } else if (err instanceof SiksBlockedError && siksPage) {
+        await siksNav.dismissAnyOpenDialog(siksPage);
       }
     } finally {
       if (photoSession) photoSession.cleanup();

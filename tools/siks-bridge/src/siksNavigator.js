@@ -1,5 +1,13 @@
 import { logInfo, logWarn } from './logger.js';
 
+export class SiksBlockedError extends Error {
+  constructor(message, code = 'SIKS_BLOCKED') {
+    super(message);
+    this.name = 'SiksBlockedError';
+    this.code = code;
+  }
+}
+
 function getHost(urlStr) {
   try {
     return new URL(urlStr).host.toLowerCase();
@@ -187,13 +195,36 @@ export class SiksNavigator {
         if (desilSiks !== null) desilSource = 'dom';
       }
 
-      // Buka form BPS dengan menangkap tab popup baru (listener XHR tetap aktif selama klik)
+      // Buka form BPS sambil memantau peringatan SV-DTSENBE-* jika Kemensos menolak permintaan
       await resultBtn.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
 
-      const [bpsPage] = await Promise.all([
-        this.context.waitForEvent('page', { timeout: this.config.stepTimeoutMs }),
-        resultBtn.click(),
+      const pagePromise = this.context.waitForEvent('page', { timeout: this.config.stepTimeoutMs });
+      const alertPromise = siksPage
+        .locator('text=/SV-DTSENBE-[A-Z0-9-]+|Permintaan tidak dapat diproses/i')
+        .first()
+        .waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs })
+        .then(async () => {
+          await siksPage.waitForTimeout(250);
+          const bodyTxt = await siksPage.locator('.MuiDialog-root, .MuiSnackbar-root, .MuiAlert-root').last().innerText().catch(
+            async () => siksPage.evaluate(() => document.body?.innerText || '')
+          );
+          const codeMatch = String(bodyTxt).match(/SV-DTSENBE-[A-Z0-9-]+/i);
+          const code = codeMatch ? codeMatch[0].toUpperCase() : 'SIKS_ALERT';
+          return { blocked: true, code, detail: `SIKS-NG menolak permintaan (${code})` };
+        });
+
+      await resultBtn.click();
+      const raceResult = await Promise.race([
+        pagePromise.then((p) => ({ blocked: false, page: p })),
+        alertPromise,
       ]);
+
+      if (raceResult?.blocked) {
+        await this.dismissAnyOpenDialog(siksPage);
+        throw new SiksBlockedError(raceResult.detail, raceResult.code);
+      }
+
+      const bpsPage = raceResult.page;
 
       await bpsPage.waitForLoadState('domcontentloaded', { timeout: this.config.stepTimeoutMs });
       await bpsPage.waitForSelector('.question-card-filled, .question-card', {

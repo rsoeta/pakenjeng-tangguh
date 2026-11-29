@@ -120,8 +120,19 @@ async function selectBestLabelOption(labelsLocator, target) {
 }
 
 async function selectViaLainnyaModal(page, card, target, searchHint = '', actionDelay = 350) {
-  const lainnyaLbl = card.locator('label:has-text("Lainnya")').first();
-  if (!(await lainnyaLbl.isVisible().catch(() => false))) {
+  // Cari tombol/label modal "Lainnya", bukan radio inline "Lainnya (tidak ada dalam daftar)"
+  const lainnyaLabels = card.locator('label:has-text("Lainnya")');
+  const lCount = await lainnyaLabels.count();
+  let lainnyaLbl = null;
+  for (let i = 0; i < lCount; i++) {
+    const lbl = lainnyaLabels.nth(i);
+    if (!(await lbl.isVisible().catch(() => false))) continue;
+    const txt = normalizeText(await lbl.innerText().catch(() => ''));
+    if (txt.includes('tidak ada dalam daftar')) continue;
+    lainnyaLbl = lbl;
+    break;
+  }
+  if (!lainnyaLbl) {
     return false;
   }
 
@@ -325,23 +336,51 @@ export class BpsFormFiller {
     const d = this.config.actionDelayMs;
 
     // Konfirmasi Provinsi & Kabupaten jika diminta ulang oleh BPS
+    const ensureReconfirmed = async (card, targetName, labelErr) => {
+      if (!card) return;
+      if (targetName) {
+        await selectRadioInCard(page, card, targetName, {
+          forceConfirm: true,
+          actionDelay: d,
+          labelForError: labelErr,
+        });
+      }
+      const errVisible = await card.locator('.invalid-feedback:visible').first().isVisible().catch(() => false);
+      if (errVisible) {
+        // Jika Vue belum memicu @change karena radio sudah tercentang, klik opsi lain sebentar lalu kembali
+        const allLbls = card.locator('label');
+        const lblCount = await allLbls.count();
+        let targetLbl = targetName ? await selectBestLabelOption(allLbls, targetName) : null;
+        if (!targetLbl) {
+          const checkedInp = card.locator('input[type="radio"]:checked').first();
+          const checkedId = await checkedInp.getAttribute('id').catch(() => '');
+          if (checkedId) {
+            const safeId = checkedId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+            targetLbl = card.locator(`label[for="${safeId}"]`).first();
+          }
+        }
+        for (let i = 0; i < lblCount; i++) {
+          const alt = allLbls.nth(i);
+          if (!(await alt.isVisible().catch(() => false))) continue;
+          const altTxt = normalizeText(await alt.innerText().catch(() => ''));
+          if (!altTxt || altTxt.includes('lainnya')) continue;
+          if (targetName && altTxt === normalizeText(targetName)) continue;
+          await alt.click();
+          await pauseAction(page, 180);
+          if (targetLbl) {
+            await targetLbl.click();
+            await pauseAction(page, d);
+          }
+          break;
+        }
+      }
+    };
+
     const provCard = await findVisibleCard(page, /^Provinsi/i, 5000);
-    if (provCard && wil.provinsi) {
-      await selectRadioInCard(page, provCard, wil.provinsi, {
-        forceConfirm: true,
-        actionDelay: d,
-        labelForError: 'Provinsi',
-      });
-    }
+    await ensureReconfirmed(provCard, wil.provinsi, 'Provinsi');
 
     const kabCard = await findVisibleCard(page, /^Kabupaten\/Kota/i, 5000);
-    if (kabCard && wil.kabupaten) {
-      await selectRadioInCard(page, kabCard, wil.kabupaten, {
-        forceConfirm: true,
-        actionDelay: d,
-        labelForError: 'Kabupaten/Kota',
-      });
-    }
+    await ensureReconfirmed(kabCard, wil.kabupaten, 'Kabupaten/Kota');
 
     const kecCard = await findVisibleCard(page, /^Kecamatan/i, 8000);
     if (kecCard && wil.kecamatan) {
@@ -368,18 +407,38 @@ export class BpsFormFiller {
       if (posCard) await fillTextAndSave(page, posCard, perum.kode_pos, 0, d);
     }
 
-    // SLS dicocokkan lewat RT/RW regex agar tahan typo nama dusun
+    // SLS dicocokkan lewat RT/RW regex; jika tidak ada di daftar, pilih "Lainnya (tidak ada dalam daftar)" & isi manual
     if (perum.rt && perum.rw) {
       const slsCard = await findVisibleCard(page, /Satuan Lingkungan Setempat|\bSLS\b/i, 8000);
       if (slsCard) {
         const slsRegex = buildSlsRegex(perum.rt, perum.rw);
-        const rtNum = String(Number(String(perum.rt).replace(/\D+/g, '')));
-        await selectRadioInCard(page, slsCard, slsRegex, {
-          allowLainnya: true,
-          searchHint: `RT ${rtNum.padStart(3, '0')}`,
-          actionDelay: d,
-          labelForError: 'SLS',
-        });
+        const rtNum = String(Number(String(perum.rt).replace(/\D+/g, ''))).padStart(3, '0');
+        const rwNum = String(Number(String(perum.rw).replace(/\D+/g, ''))).padStart(3, '0');
+        const directSls = await selectBestLabelOption(slsCard.locator('label'), slsRegex);
+
+        if (directSls) {
+          await selectRadioInCard(page, slsCard, slsRegex, {
+            allowLainnya: false,
+            actionDelay: d,
+            labelForError: 'SLS',
+          });
+        } else {
+          const modalWorked = await selectViaLainnyaModal(page, slsCard, slsRegex, `RT ${rtNum}`, d);
+          if (!modalWorked) {
+            const inlineLainnya = await selectBestLabelOption(
+              slsCard.locator('label'),
+              /Lainnya.*tidak ada dalam daftar/i
+            );
+            if (!inlineLainnya) {
+              throw new FailSafeError(`Opsi SLS RT ${rtNum} RW ${rwNum} tidak ditemukan pada form BPS.`);
+            }
+            await inlineLainnya.click();
+            await pauseAction(page, d);
+            const dusunPart = perum.dusun ? ` ${String(perum.dusun).trim().toUpperCase()}` : '';
+            const slsManualName = `RT ${rtNum} RW ${rwNum}${dusunPart}`;
+            await fillTextAndSave(page, slsCard, slsManualName, 0, d);
+          }
+        }
       }
     }
 

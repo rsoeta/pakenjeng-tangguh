@@ -2436,6 +2436,9 @@ class PembaruanKeluarga extends BaseController
                 }
             }
 
+            if ($db->fieldExists('siks_sync_status', 'dtsen_usulan')) {
+                $builder->orderBy("CASE WHEN u.siks_sync_status IN ('hold_manual', 'error') THEN 1 ELSE 0 END", 'ASC', false);
+            }
             $builder->orderBy('u.updated_at', 'ASC');
             $rows = $builder->get()->getResultArray();
 
@@ -2945,6 +2948,7 @@ class PembaruanKeluarga extends BaseController
                 ->groupEnd();
             }
 
+            $builder->orderBy("CASE WHEN u.siks_sync_status IN ('hold_manual', 'error') THEN 1 ELSE 0 END", 'ASC', false);
             $rows  = $builder->orderBy('u.updated_at', 'ASC')->get()->getResultArray();
             $items = [];
 
