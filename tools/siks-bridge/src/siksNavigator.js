@@ -87,21 +87,32 @@ export class SiksNavigator {
   }
 
   async dismissAnyOpenDialog(siksPage) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const dialog = siksPage.locator('.MuiDialog-root:visible').first();
-      if (!(await dialog.isVisible().catch(() => false))) return;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const dialogs = siksPage.locator('.MuiDialog-root:visible');
+      const count = await dialogs.count().catch(() => 0);
+      if (count === 0) return;
 
-      logInfo('Menutup dialog/modal SIKS-NG yang masih terbuka...');
-      const closeBtn = dialog
+      // Selalu tutup dialog paling atas (.last()), karena MUI menumpuk beberapa dialog berurutan
+      const topDialog = dialogs.last();
+      logInfo(`Menutup dialog/modal SIKS-NG teratas (${attempt + 1}/${count})...`);
+
+      const closeBtn = topDialog
         .locator('button:has-text("Tutup"), button:has-text("Batal"), button[aria-label="close"], button:has(svg[data-testid="CloseIcon"])')
-        .first();
+        .last();
+
       if (await closeBtn.isVisible().catch(() => false)) {
-        await closeBtn.click();
+        try {
+          await closeBtn.click({ timeout: 3000 });
+        } catch {
+          await closeBtn.evaluate((el) => el.click()).catch(async () => {
+            await siksPage.keyboard.press('Escape');
+          });
+        }
       } else {
         await siksPage.keyboard.press('Escape');
       }
-      await dialog.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {});
-      await siksPage.waitForTimeout(300);
+
+      await siksPage.waitForTimeout(400);
     }
   }
 
@@ -208,10 +219,7 @@ export class SiksNavigator {
     try {
       if (siksPage && !siksPage.isClosed()) {
         await siksPage.bringToFront();
-        const tutupBtn = siksPage.locator('button:has-text("Tutup")').first();
-        if (await tutupBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-          await tutupBtn.click();
-        }
+        await this.dismissAnyOpenDialog(siksPage);
       }
     } catch {
       // Abaikan jika modal sudah tertutup
