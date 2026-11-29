@@ -185,6 +185,7 @@
                 },
                 {
                     data: 'updated_at',
+                    visible: false,
                     render: d => d ? new Date(d).toLocaleString('id-ID') : '-'
                 },
                 {
