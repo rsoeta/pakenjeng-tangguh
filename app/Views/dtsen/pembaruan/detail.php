@@ -76,12 +76,19 @@ $safeDesil = $kategori_desil ?? $payload['kategori_desil'] ?? '';
 <?php endif; ?>
 
 <div class="content-wrapper mt-3">
-    <div class="d-flex justify-content-between align-items-center mb-3">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <h4 class="fw-bold mb-0">👨‍👩‍👧 Pembaruan Data Keluarga</h4>
 
-        <a href="<?= ($roleId == 6) ? base_url('sensus-ekonomi') : base_url('dtsen-se') ?>" class="btn btn-outline-secondary btn-sm shadow-sm">
-            <i class="fas fa-arrow-left me-1"></i> <?= ($roleId == 6) ? 'Kembali ke Pencarian' : 'Kembali ke Daftar Keluarga' ?>
-        </a>
+        <div class="d-flex align-items-center flex-wrap gap-2">
+            <a href="<?= ($roleId == 6) ? base_url('sensus-ekonomi') : base_url('dtsen-se') ?>" class="btn btn-outline-secondary btn-sm shadow-sm">
+                <i class="fas fa-arrow-left me-1"></i> <?= ($roleId == 6) ? 'Kembali ke Pencarian' : 'Kembali ke Daftar Keluarga' ?>
+            </a>
+
+            <a href="<?= base_url('pembaruan-keluarga/submitted') ?>"
+                class="btn btn-sm shadow-sm <?= ($segment ?? '') == 'submitted' ? 'btn-info disabled' : 'btn-outline-info bg-white' ?>">
+                🟢 Submitted
+            </a>
+        </div>
     </div>
 
     <?php if ($roleId == 6): ?>
