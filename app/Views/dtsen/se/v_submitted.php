@@ -217,7 +217,9 @@
                     className: 'text-center text-nowrap',
                     render: function(status, type, row) {
                         const st = (status || 'pending').toString();
-                        const note = escapeHtmlAttr(row.siks_sync_note || '');
+                        const rawNote = (row.siks_sync_note || '').toString();
+                        const note = escapeHtmlAttr(rawNote);
+                        const namaKepala = escapeHtmlAttr(row.nama_kepala || '-');
                         const desilInfo = row.siks_desil_last ? `<div class="small text-muted mt-1">SIKS D${parseInt(row.siks_desil_last, 10)}</div>` : '';
                         const noKkSafe = escapeHtmlAttr(row.no_kk_target || '');
                         const rowTriggerBtns = `
@@ -233,7 +235,17 @@
 
                         if (st === 'hold_manual') {
                             return `
-                                <span class="badge bg-warning text-dark" title="${note || 'Perlu cek manual sebelum Kirim'}">Hold Manual</span>
+                                <button type="button"
+                                    class="badge bg-warning text-dark border-0 btnShowSiksNote"
+                                    style="cursor: pointer;"
+                                    data-id="${row.id}"
+                                    data-status="hold_manual"
+                                    data-kk="${noKkSafe}"
+                                    data-nama="${namaKepala}"
+                                    data-note="${note || 'Perlu cek manual sebelum Kirim'}"
+                                    title="Klik untuk melihat detail kendala Form BPS">
+                                    Hold Manual <i class="fas fa-info-circle ms-1"></i>
+                                </button>
                                 <button type="button" class="btn btn-outline-secondary btn-xs ms-1 btnResetSiks" data-id="${row.id}" title="Reset ke antrean SIKS-NG">
                                     <i class="fas fa-redo"></i>
                                 </button>
@@ -244,12 +256,39 @@
 
                         if (st === 'error') {
                             return `
-                                <span class="badge bg-danger" title="${note || 'Terjadi kegagalan sinkronisasi'}">Error</span>
+                                <button type="button"
+                                    class="badge bg-danger border-0 btnShowSiksNote"
+                                    style="cursor: pointer;"
+                                    data-id="${row.id}"
+                                    data-status="error"
+                                    data-kk="${noKkSafe}"
+                                    data-nama="${namaKepala}"
+                                    data-note="${note || 'Terjadi kegagalan sinkronisasi'}"
+                                    title="Klik untuk melihat detail error">
+                                    Error <i class="fas fa-info-circle ms-1"></i>
+                                </button>
                                 <button type="button" class="btn btn-outline-secondary btn-xs ms-1 btnResetSiks" data-id="${row.id}" title="Reset ke antrean SIKS-NG">
                                     <i class="fas fa-redo"></i>
                                 </button>
                                 ${rowTriggerBtns}
                                 ${desilInfo}
+                            `;
+                        }
+
+                        if (rawNote) {
+                            return `
+                                <button type="button"
+                                    class="badge bg-info text-dark border-0 btnShowSiksNote"
+                                    style="cursor: pointer;"
+                                    data-id="${row.id}"
+                                    data-status="pending"
+                                    data-kk="${noKkSafe}"
+                                    data-nama="${namaKepala}"
+                                    data-note="${note}"
+                                    title="Klik untuk melihat catatan SIKS-NG">
+                                    Antre <i class="fas fa-info-circle ms-1"></i>
+                                </button>
+                                ${rowTriggerBtns}${desilInfo}
                             `;
                         }
 
@@ -385,13 +424,11 @@
             });
         });
 
-        // ========================= 🤖 RESET ANTREAN SIKS-NG =========================
-        $(document).on('click', '.btnResetSiks', function() {
-            const btn = $(this);
-            const idUsulan = btn.data('id');
+        // ========================= 🤖 DETAIL CATATAN & RESET ANTREAN SIKS-NG =========================
+        function resetSiksStatus(idUsulan, triggerBtn) {
             if (!idUsulan) return;
+            if (triggerBtn) triggerBtn.prop('disabled', true);
 
-            btn.prop('disabled', true);
             $.ajax({
                 url: '/pembaruan-keluarga/siks-status',
                 type: 'POST',
@@ -414,15 +451,84 @@
                         });
                         tableSubmitted.ajax.reload(null, false);
                     } else {
-                        btn.prop('disabled', false);
+                        if (triggerBtn) triggerBtn.prop('disabled', false);
                         Swal.fire('Gagal', (res && res.message) || 'Tidak dapat mereset status SIKS-NG.', 'error');
                     }
                 },
                 error: function() {
-                    btn.prop('disabled', false);
+                    if (triggerBtn) triggerBtn.prop('disabled', false);
                     Swal.fire('Error', 'Gagal menghubungi server.', 'error');
                 }
             });
+        }
+
+        $(document).on('click', '.btnShowSiksNote', function() {
+            const btn = $(this);
+            const idUsulan = Number(btn.attr('data-id') || 0);
+            const status = String(btn.attr('data-status') || 'hold_manual');
+            const rawNote = String(btn.attr('data-note') || '').trim();
+            const namaKepala = escapeHtmlAttr(btn.attr('data-nama') || '-');
+            const rawKk = String(btn.attr('data-kk') || '').trim();
+            const maskedKk = rawKk.length > 8 ? escapeHtmlAttr(rawKk.substring(0, 8) + '*'.repeat(rawKk.length - 8)) : escapeHtmlAttr(rawKk || '-');
+
+            const statusMeta = status === 'error'
+                ? { label: 'Error Sinkronisasi', icon: 'error', boxClass: 'alert-danger' }
+                : status === 'hold_manual'
+                ? { label: 'Hold Manual (Perlu Cek)', icon: 'warning', boxClass: 'alert-warning text-dark' }
+                : { label: 'Catatan Antrean SIKS-NG', icon: 'info', boxClass: 'alert-info text-dark' };
+
+            const bpsMatch = rawNote.match(/^(.*?)\s+masih memiliki error validasi BPS:\s*(.+)$/is);
+            let detailHtml = '';
+            if (bpsMatch) {
+                const stepLocation = escapeHtmlAttr(bpsMatch[1].trim());
+                const bpsMessage = escapeHtmlAttr(bpsMatch[2].trim());
+                detailHtml = `
+                    <div class="mb-2">
+                        <span class="badge bg-secondary">${stepLocation}</span>
+                    </div>
+                    <div class="alert ${statusMeta.boxClass} mb-0 text-start" style="user-select: text;">
+                        <div class="fw-semibold small text-uppercase mb-1">Pesan dari Form BPS:</div>
+                        <div>${bpsMessage}</div>
+                    </div>
+                `;
+            } else {
+                const safeNote = escapeHtmlAttr(rawNote || 'Belum ada rincian pesan error.');
+                detailHtml = `
+                    <div class="alert ${statusMeta.boxClass} mb-0 text-start" style="user-select: text; white-space: pre-wrap;">${safeNote}</div>
+                `;
+            }
+
+            Swal.fire({
+                icon: statusMeta.icon,
+                title: statusMeta.label,
+                html: `
+                    <div class="text-start small text-muted mb-2">
+                        <strong>Kepala Keluarga:</strong> ${namaKepala}<br>
+                        <strong>No. KK:</strong> <code>${maskedKk}</code>
+                    </div>
+                    ${detailHtml}
+                `,
+                width: '560px',
+                showCancelButton: true,
+                showDenyButton: idUsulan > 0 && status !== 'pending',
+                confirmButtonText: '<i class="fas fa-edit me-1"></i> Perbaiki Data SINDEN',
+                denyButtonText: '<i class="fas fa-redo me-1"></i> Reset ke Antre',
+                cancelButtonText: 'Tutup',
+                confirmButtonColor: '#198754',
+                denyButtonColor: '#6c757d'
+            }).then((result) => {
+                if (result.isConfirmed && idUsulan > 0) {
+                    window.location.href = `/pembaruan-keluarga/lanjutkan/${idUsulan}`;
+                } else if (result.isDenied && idUsulan > 0) {
+                    resetSiksStatus(idUsulan, null);
+                }
+            });
+        });
+
+        $(document).on('click', '.btnResetSiks', function() {
+            const btn = $(this);
+            const idUsulan = btn.data('id');
+            resetSiksStatus(idUsulan, btn);
         });
 
         <?php if ($isSiksOperator): ?>
