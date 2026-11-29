@@ -947,6 +947,11 @@ export class BpsFormFiller {
     const aset = item.aset || {};
     const d = this.config.actionDelayMs;
 
+    const jumlahLahan =
+      aset.luas_sawah === null || aset.luas_sawah === undefined || String(aset.luas_sawah).trim() === ''
+        ? 0
+        : parseNumber(aset.luas_sawah);
+
     const specs = [
       { label: 'Tabung Gas 3 KG', match: /Tabung Gas 3 KG/i, qty: parseNumber(aset.tabung_gas_3kg) },
       { label: 'Tabung Gas 5,5 KG', match: /Tabung Gas 5,5 KG/i, qty: parseNumber(aset.tabung_gas) },
@@ -957,30 +962,32 @@ export class BpsFormFiller {
       { label: 'Sepeda Motor', match: /Sepeda Motor/i, qty: parseNumber(aset.sepeda_motor), nilai: parseNumber(aset.nilai_sepeda_motor) },
       { label: 'Mobil', match: /\bMobil\b/i, qty: parseNumber(aset.mobil), nilai: parseNumber(aset.nilai_mobil) },
       { label: 'Rumah/Bangunan Lain', match: /Rumah\/Bangunan/i, qty: parseNumber(aset.rumah_lain), nilai: parseNumber(aset.nilai_rumah_lain) },
-      { label: 'Lahan Lainnya', match: /Lahan Lainnya/i, qty: parseNumber(aset.luas_sawah), nilai: parseNumber(aset.nilai_sawah) },
+      { label: 'Lahan Lainnya', match: /Lahan Lainnya/i, qty: jumlahLahan, nilai: parseNumber(aset.nilai_sawah) },
     ];
 
-    // Pilih HANYA sub-kartu daun aset (baik belum terisi .question-card maupun sudah terisi .question-card-filled)
-    const subCards = page.locator(
-      '.question-card.d-flex.flex-column.justify-content-center, .question-card-filled.d-flex.flex-column.justify-content-center'
-    );
-    await subCards.first().waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
+    // Pilih kartu daun aset terlepas dari modifier kelas (.d-flex / .question-card-filled / error state)
+    const allCards = page.locator('[class*="question-card"]');
+    await allCards.first().waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
     await pauseAction(page, 800);
 
-    const getSubCardText = async (card) =>
-      card.innerText({ timeout: 1000 }).catch(() => '');
-
-    const applyAsetSpec = async (spec, forceConfirm = false) => {
-      const subCount = await subCards.count();
-      let targetCard = null;
-      for (let i = 0; i < subCount; i++) {
-        const c = subCards.nth(i);
-        const qText = await getSubCardText(c);
+    const findLeafCardForSpec = async (spec) => {
+      const count = await allCards.count();
+      for (let i = 0; i < count; i++) {
+        const c = allCards.nth(i);
+        if (!(await c.isVisible().catch(() => false))) continue;
+        // Skip wrapper card yang membungkus sub-kartu aset di dalamnya
+        const hasChildCard = (await c.locator('[class*="question-card"]').count().catch(() => 0)) > 0;
+        if (hasChildCard) continue;
+        const qText = await c.innerText({ timeout: 1000 }).catch(() => '');
         if (spec.match.test(qText)) {
-          targetCard = c;
-          break;
+          return c;
         }
       }
+      return null;
+    };
+
+    const applyAsetSpec = async (spec, forceConfirm = false) => {
+      const targetCard = await findLeafCardForSpec(spec);
       if (!targetCard) {
         logWarn(`[Step 3] Sub-kartu "${spec.label}" tidak ditemukan.`);
         return;
@@ -1002,7 +1009,7 @@ export class BpsFormFiller {
         await selectRadioInCard(page, targetCard, /^Tidak$/i, {
           allowLainnya: false,
           forceConfirm,
-          actionDelay: 200,
+          actionDelay: 250,
           labelForError: spec.label,
         });
       }
@@ -1012,26 +1019,21 @@ export class BpsFormFiller {
       await applyAsetSpec(spec, false);
     }
 
-    // Verifikasi ulang: jika ada kartu yang belum terpilih atau input kosong, klik paksa ulang
-    const subCountAfter = await subCards.count();
+    // Verifikasi ulang: pastikan pilihan Ya/Tidak benar-benar sesuai nilai SINDEN (termasuk mengganti prefill Ya -> Tidak jika NULL/0)
     for (const spec of specs) {
-      for (let i = 0; i < subCountAfter; i++) {
-        const c = subCards.nth(i);
-        const qText = await getSubCardText(c);
-        if (!spec.match.test(qText)) continue;
-        const checkedCount = await c.locator('input[type="radio"]:checked').count().catch(() => 0);
-        if (checkedCount === 0) {
-          logWarn(`[Step 3] Mengulang pengisian "${spec.label}" karena radio belum terpilih.`);
+      const c = await findLeafCardForSpec(spec);
+      if (!c) continue;
+      const checkedLabel = normalizeText(await getCheckedLabelTextInCard(page, c));
+      if (spec.qty > 0) {
+        const inp0 = c.locator('input[type="text"], input[type="number"]').first();
+        const val0 = await inp0.inputValue().catch(() => '');
+        if (checkedLabel !== 'ya' || !val0) {
+          logWarn(`[Step 3] Mengulang pengisian "${spec.label}" karena status/angka belum sesuai.`);
           await applyAsetSpec(spec, true);
-        } else if (spec.qty > 0) {
-          const inp0 = c.locator('input[type="text"], input[type="number"]').first();
-          const val0 = await inp0.inputValue().catch(() => '');
-          if (!val0) {
-            logWarn(`[Step 3] Mengulang pengisian angka "${spec.label}" karena masih kosong.`);
-            await applyAsetSpec(spec, true);
-          }
         }
-        break;
+      } else if (checkedLabel !== 'tidak') {
+        logWarn(`[Step 3] Mengulang pengisian "${spec.label}" -> "Tidak" (sebelumnya: "${checkedLabel || 'kosong'}").`);
+        await applyAsetSpec(spec, true);
       }
     }
 
