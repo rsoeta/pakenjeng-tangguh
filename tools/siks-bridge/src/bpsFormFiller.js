@@ -1163,11 +1163,26 @@ export class BpsFormFiller {
       const chk = modal.locator(idSel).first();
       await chk.waitFor({ state: 'visible', timeout: 5000 });
       if (!(await chk.isChecked().catch(() => false))) {
-        await chk.check();
+        await chk.check().catch(async () => {
+          const cleanId = idSel.slice(1);
+          await modal.locator(`label[for="${cleanId}"]`).first().click();
+        });
       }
+      await pauseAction(page, 150);
     }
 
-    const finalKirimBtn = modal.locator('button:has-text("Kirim")').last();
+    const finalKirimBtn = modal.locator('button:text-is("Kirim"), button:has-text("Kirim")').last();
+    await finalKirimBtn.waitFor({ state: 'visible', timeout: 5000 });
+    await page.waitForFunction(
+      (btn) => btn && !btn.disabled,
+      await finalKirimBtn.elementHandle(),
+      { timeout: 5000 }
+    ).catch(() => {});
+
+    if (await finalKirimBtn.isDisabled().catch(() => false)) {
+      throw new FailSafeError('Tombol "Kirim" di modal konfirmasi masih nonaktif setelah 3 checkbox dicentang.');
+    }
+
     await finalKirimBtn.click();
 
     await page
