@@ -23,6 +23,7 @@
                             <th>Desil</th>
                             <th>Tanggal Dibuat</th>
                             <th>Petugas</th>
+                            <th>SIKS-NG</th>
                             <th>Aksi</th>
                         </tr>
                     </thead>
@@ -35,6 +36,15 @@
 
 <script>
     $(document).ready(function() {
+
+        function escapeHtmlAttr(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+        }
 
         // ==========================================
         // 🛡️ FUNGSI BANTUAN: SENSOR DATA SENSITIF (JS)
@@ -167,6 +177,39 @@
                     }
                 },
 
+                {
+                    data: 'siks_sync_status',
+                    defaultContent: '',
+                    className: 'text-center text-nowrap',
+                    render: function(status, type, row) {
+                        const st = (status || 'pending').toString();
+                        const note = escapeHtmlAttr(row.siks_sync_note || '');
+                        const desilInfo = row.siks_desil_last ? `<div class="small text-muted mt-1">SIKS D${parseInt(row.siks_desil_last, 10)}</div>` : '';
+
+                        if (st === 'hold_manual') {
+                            return `
+                                <span class="badge bg-warning text-dark" title="${note || 'Perlu cek manual sebelum Kirim'}">Hold Manual</span>
+                                <button type="button" class="btn btn-outline-secondary btn-xs ms-1 btnResetSiks" data-id="${row.id}" title="Reset ke antrean SIKS-NG">
+                                    <i class="fas fa-redo"></i>
+                                </button>
+                                ${desilInfo}
+                            `;
+                        }
+
+                        if (st === 'error') {
+                            return `
+                                <span class="badge bg-danger" title="${note || 'Terjadi kegagalan sinkronisasi'}">Error</span>
+                                <button type="button" class="btn btn-outline-secondary btn-xs ms-1 btnResetSiks" data-id="${row.id}" title="Reset ke antrean SIKS-NG">
+                                    <i class="fas fa-redo"></i>
+                                </button>
+                                ${desilInfo}
+                            `;
+                        }
+
+                        return `<span class="badge bg-info text-dark">Antre</span>${desilInfo}`;
+                    }
+                },
+
                 // PERBAIKAN DI SINI
                 {
                     data: 'id',
@@ -291,6 +334,46 @@
                             });
                         }
                     });
+                }
+            });
+        });
+
+        // ========================= 🤖 RESET ANTREAN SIKS-NG =========================
+        $(document).on('click', '.btnResetSiks', function() {
+            const btn = $(this);
+            const idUsulan = btn.data('id');
+            if (!idUsulan) return;
+
+            btn.prop('disabled', true);
+            $.ajax({
+                url: '/pembaruan-keluarga/siks-status',
+                type: 'POST',
+                data: {
+                    usulan_id: idUsulan,
+                    status: 'pending',
+                    note: ''
+                },
+                dataType: 'json',
+                success: function(res) {
+                    if (res && res.status === 'success') {
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Diantrekan Ulang',
+                            text: 'Status SIKS-NG direset ke Antre.',
+                            timer: 1400,
+                            showConfirmButton: false,
+                            toast: true,
+                            position: 'top'
+                        });
+                        tableSubmitted.ajax.reload(null, false);
+                    } else {
+                        btn.prop('disabled', false);
+                        Swal.fire('Gagal', (res && res.message) || 'Tidak dapat mereset status SIKS-NG.', 'error');
+                    }
+                },
+                error: function() {
+                    btn.prop('disabled', false);
+                    Swal.fire('Error', 'Gagal menghubungi server.', 'error');
                 }
             });
         });

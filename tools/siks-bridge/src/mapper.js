@@ -1,0 +1,388 @@
+export function normalizeText(str) {
+  return String(str ?? '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function parseNumber(val) {
+  if (val === null || val === undefined || val === '') return 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const cleaned = String(val).replace(/[^\d]/g, '');
+  return cleaned ? Number(cleaned) : 0;
+}
+
+export function splitMultiList(val) {
+  if (Array.isArray(val)) {
+    return val.map((v) => String(v).trim()).filter(Boolean);
+  }
+  const s = String(val ?? '').trim();
+  if (!s) return [];
+  return s
+    .split(/[,;]+/)
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
+export function buildSlsRegex(rt, rw) {
+  const rtDigits = String(rt ?? '').replace(/\D+/g, '');
+  const rwDigits = String(rw ?? '').replace(/\D+/g, '');
+  const rtNum = rtDigits ? Number(rtDigits) : 0;
+  const rwNum = rwDigits ? Number(rwDigits) : 0;
+
+  if (!rtNum || !rwNum) {
+    throw new Error(`RT/RW tidak valid untuk pencocokan SLS (RT="${rt}", RW="${rw}")`);
+  }
+
+  return new RegExp(`^RT\\s*0*${rtNum}\\s+RW\\s*0*${rwNum}\\b`, 'i');
+}
+
+export function mapStatusKepemilikan(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('milik sendiri')) return 'Milik sendiri';
+  if (norm.includes('kontrak') || norm.includes('sewa')) return 'Kontrak/sewa';
+  if (norm.includes('bebas sewa') || norm.includes('menumpang')) return 'Bebas sewa';
+  if (norm.includes('dinas')) return 'Dinas';
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapBuktiKepemilikan(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('shm') || norm.includes('sertifikat hak milik') || norm.includes('atas nama anggota keluarga')) {
+    return 'SHM atas nama anggota keluarga';
+  }
+  if (norm.includes('bukan shm') || norm.includes('atas nama selain') || norm.includes('shm bukan')) {
+    return 'SHM bukan atas nama anggota keluarga dengan perjanjian';
+  }
+  if (norm.includes('surat lainnya') || norm.includes('girik') || norm.includes('akta') || norm.includes('petok')) {
+    return 'Lainnya';
+  }
+  if (norm.includes('tidak punya')) return 'Tidak punya';
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapJenisLantai(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('marmer') || norm.includes('granit')) return 'Marmer/granit';
+  if (norm.includes('keramik')) return 'Keramik';
+  if (norm.includes('parket') || norm.includes('vinil') || norm.includes('karpet')) return 'Parket/vinil/karpet';
+  if (norm.includes('ubin') || norm.includes('tegel') || norm.includes('tegal') || norm.includes('teraso')) {
+    return 'Ubin/tegel/teraso';
+  }
+  if (norm.includes('kayu') || norm.includes('papan')) return 'Kayu/papan';
+  if (norm.includes('semen') || norm.includes('bata merah')) return 'Semen/bata merah';
+  if (norm.includes('bambu')) return 'Bambu';
+  if (norm.includes('tanah')) return 'Tanah';
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapJenisDinding(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('tembok')) return 'Tembok';
+  if (norm.includes('plesteran') || norm.includes('anyaman') || norm.includes('kawat')) {
+    return 'Plesteran anyaman bambu/kawat';
+  }
+  if (norm.includes('kayu') || norm.includes('papan') || norm.includes('gypsum') || norm.includes('grc') || norm.includes('calciboard')) {
+    return 'Kayu/Papan/Gypsum/GRC/Calciboard';
+  }
+  if (norm.includes('anyaman bambu') || norm === 'bambu') return 'Anyaman bambu';
+  if (norm.includes('batang kayu')) return 'Batang kayu';
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapJenisAtap(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('beton')) return 'Beton';
+  if (norm.includes('genteng')) return 'Genteng';
+  if (norm.includes('seng')) return 'Seng';
+  if (norm.includes('asbes')) return 'Asbes';
+  if (norm.includes('kayu') || norm.includes('sirap')) return 'Kayu/sirap';
+  if (norm.includes('bambu')) return 'Bambu';
+  if (norm.includes('jerami') || norm.includes('ijuk') || norm.includes('daun') || norm.includes('rumbia')) {
+    return 'Jerami/ijuk/daun-daunan/rumbia';
+  }
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapKondisiMaterial(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('bagus') || norm.includes('kualitas tinggi')) return 'Bagus/kualitas tinggi';
+  if (norm.includes('jelek') || norm.includes('kualitas rendah')) return 'Jelek/kualitas rendah';
+  return String(val).trim();
+}
+
+export function mapSumberAir(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('bermerk') || norm.includes('isi ulang')) return 'Air kemasan bermerk/isi ulang';
+  if (norm.includes('leding') || norm.includes('pdam')) return 'Leding';
+  if (norm.includes('sumur bor') || norm.includes('pompa')) return 'Sumur bor/pompa';
+  if (norm.includes('sumur terlindung')) return 'Sumur terlindung';
+  if (norm.includes('sumur tak terlindung')) return 'Sumur tak terlindung';
+  if (norm.includes('mata air terlindung')) return 'Mata air terlindung';
+  if (norm.includes('mata air tak terlindung')) return 'Mata air tak terlindung';
+  if (norm.includes('permukaan') || norm.includes('sungai') || norm.includes('danau') || norm.includes('waduk')) return 'Air permukaan';
+  if (norm.includes('hujan')) return 'Air hujan';
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapFasilitasBab(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('sendiri') || norm.includes('dalam satu rumah')) {
+    return 'Ada, digunakan oleh anggota keluarga dalam satu rumah';
+  }
+  if (norm.includes('tertentu') || norm.includes('beberapa rumah') || norm.includes('bersama')) {
+    if (norm.includes('komunal')) return 'Ada, di MCK komunal';
+    if (norm.includes('umum')) return 'Ada, di MCK umum/siapapun menggunakan';
+    return 'Ada, digunakan bersama oleh anggota keluarga dari beberapa rumah';
+  }
+  if (norm.includes('komunal')) return 'Ada, di MCK komunal';
+  if (norm.includes('umum')) return 'Ada, di MCK umum/siapapun menggunakan';
+  if (norm.includes('tidak menggunakan')) return 'Ada, anggota keluarga tidak menggunakan';
+  if (norm.includes('tidak ada')) return 'Tidak ada fasilitas';
+  return String(val).trim();
+}
+
+export function mapJenisKloset(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('leher angsa')) return 'Leher angsa';
+  if (norm.includes('plengsengan dengan tutup')) return 'Plengsengan dengan tutup';
+  if (norm.includes('plengsengan tanpa tutup')) return 'Plengsengan tanpa tutup';
+  if (norm.includes('cemplung') || norm.includes('cubluk')) return 'Cemplung/cubluk';
+  return String(val).trim();
+}
+
+export function mapPembuanganTinja(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('tangki septik') || norm.includes('ipal') || norm.includes('spal')) return 'Tangki septik/IPAL/SPAL';
+  if (norm.includes('lubang tanah')) return 'Lubang tanah';
+  if (norm.includes('kolam') || norm.includes('sawah') || norm.includes('sungai') || norm.includes('danau') || norm.includes('laut')) {
+    return 'Kolam/sawah/sungai/danau/laut';
+  }
+  if (norm.includes('pantai') || norm.includes('tanah lapang') || norm.includes('kebun')) {
+    return 'Pantai/tanah lapang/kebun';
+  }
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapSumberListrik(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('pln dengan meteran')) return 'Listrik PLN dengan meteran';
+  if (norm.includes('pln tanpa meteran')) return 'Listrik PLN tanpa meteran';
+  if (norm.includes('non-pln') || norm.includes('non pln')) return 'Listrik Non-PLN';
+  if (norm.includes('bukan listrik')) return 'Bukan listrik';
+  return String(val).trim();
+}
+
+export function mapDayaListrik(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('450')) return '450 watt';
+  if (norm.includes('900')) return '900 watt';
+  if (norm.includes('1300') || norm.includes('1.300')) return '1.300 watt';
+  if (norm.includes('2200') || norm.includes('2.200')) {
+    if (norm.includes('>') || norm.includes('lebih')) return '> 2.200 watt';
+    return '2.200 watt';
+  }
+  if (norm.includes('tidak tahu')) return 'Tidak tahu';
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapStatusKeberadaan(val) {
+  const raw = String(val ?? '').trim();
+  const norm = normalizeText(raw);
+  if (!norm) return '';
+  if (raw === '1' || norm.includes('tinggal bersama keluarga')) return 'Tinggal bersama keluarga';
+  if (raw === '2' || norm.includes('meninggal')) return 'Meninggal';
+  if (raw === '3' || norm.includes('pindah ke daerah lain') || norm.includes('dalam negeri')) {
+    return 'Pindah ke daerah lain di Indonesia';
+  }
+  if (raw === '4' || norm.includes('luar negeri')) return 'Pindah ke luar negeri';
+  if (raw === '5' || raw === '6' || norm.includes('pisah')) return 'Sudah pisah kartu keluarga';
+  if (norm.includes('tidak ditemukan') || norm.includes('tidak dikenal')) return 'Tidak ditemukan/tidak dikenal';
+  return raw;
+}
+
+export function mapJenisKelamin(val) {
+  const norm = normalizeText(val);
+  if (norm === 'l' || norm.includes('laki')) return 'Laki-Laki';
+  if (norm === 'p' || norm.includes('perempuan')) return 'Perempuan';
+  return String(val ?? '').trim();
+}
+
+export function mapStatusKawin(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('belum kawin')) return 'Belum kawin';
+  if (norm.includes('kawin') && !norm.includes('cerai') && !norm.includes('belum')) return 'Kawin/nikah';
+  if (norm.includes('cerai hidup')) return 'Cerai hidup';
+  if (norm.includes('cerai mati')) return 'Cerai mati';
+  return String(val).trim();
+}
+
+export function mapPartisipasiSekolah(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('belum pernah sekolah') || norm.includes('tidak/belum')) return 'Tidak/belum pernah sekolah';
+  if (norm.includes('masih sekolah')) return 'Masih sekolah';
+  if (norm.includes('tidak bersekolah lagi')) return 'Tidak bersekolah lagi';
+  return String(val).trim();
+}
+
+export function mapIjazahTertinggi(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('tidak punya ijazah sd') || norm.includes('belum tamat')) return 'Tidak punya ijazah SD';
+  if (['sd', 'mi', 'paket a', 'sdlb', 'sd/sederajat'].includes(norm) || norm.includes('sd/sederajat')) {
+    return 'SD/Sederajat';
+  }
+  if (['smp', 'mts', 'paket b', 'smp lb', 'smplb', 'smp/sederajat'].includes(norm) || norm.includes('smp/sederajat')) {
+    return 'SMP/Sederajat';
+  }
+  if (['sma', 'ma', 'smk', 'mak', 'paket c', 'smlb', 'sma/sederajat'].includes(norm) || norm.includes('sma/sederajat')) {
+    return 'SMA/Sederajat';
+  }
+  if (norm.includes('d1') || norm.includes('di/d2/d3') || norm.includes('d2') || norm.includes('d3') || norm.includes('diploma')) {
+    return 'Diploma (D1/D2/D3)';
+  }
+  if (norm.includes('d4') || norm.includes('s1')) return 'D4/S1';
+  if (norm.includes('profesi')) return 'Profesi';
+  if (norm === 's2' || norm.includes('magister')) return 'S2';
+  if (norm === 's3' || norm.includes('doktor')) return 'S3';
+  return String(val).trim();
+}
+
+export function mapLapanganUsaha(val, lapanganUsahaLainnya = '') {
+  const raw = String(val ?? '').trim();
+  const norm = normalizeText(raw);
+  if (!norm) return '';
+  if (norm === 'lainnya' && lapanganUsahaLainnya) {
+    return String(lapanganUsahaLainnya).trim();
+  }
+  if (norm === 'buruh pertanian/perkebunan') {
+    return 'Buruh Pertanian/Kehutanan';
+  }
+  return raw;
+}
+
+export function mapStatusPekerjaan(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('berusaha sendiri')) return 'Berusaha sendiri';
+  if (norm.includes('berusaha dibantu buruh')) return 'Berusaha dibantu buruh';
+  if (norm.includes('buruh/karyawan/pegawai swasta') || norm.includes('pegawai swasta')) {
+    return 'Buruh/karyawan/pegawai swasta';
+  }
+  if (
+    norm.includes('pns') ||
+    norm.includes('asn') ||
+    norm.includes('tni') ||
+    norm.includes('polri') ||
+    norm.includes('bumn') ||
+    norm.includes('bumd') ||
+    norm.includes('legislatif') ||
+    norm.includes('pejabat negara')
+  ) {
+    return 'ASN/TNI/Polri/BUMN/BUMD/pejabat negara/kades';
+  }
+  if (norm.includes('pekerja bebas')) return 'Pekerja bebas';
+  if (norm.includes('pekerja keluarga') || norm.includes('tidak dibayar')) return 'Pekerja keluarga/tidak dibayar';
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
+export function mapPenyakitKronis(raw) {
+  const items = splitMultiList(raw);
+  if (items.length === 0) return ['Tidak ada'];
+
+  const out = [];
+  for (const item of items) {
+    const norm = normalizeText(item);
+    if (!norm) continue;
+    if (norm === 'tidak ada') return ['Tidak ada'];
+    if (norm.includes('hipertensi')) {
+      out.push('Hipertensi (tekanan darah tinggi)');
+    } else if (norm.includes('rematik')) {
+      out.push('Rematik');
+    } else if (norm.includes('kanker')) {
+      out.push('Kanker');
+    } else if (norm.includes('diabetes') || norm.includes('kencing manis')) {
+      out.push('Diabetes (kencing manis)');
+    } else if (norm.includes('ginjal')) {
+      out.push('Ginjal');
+    } else if (norm.includes('jantung')) {
+      out.push('Jantung');
+    } else if (norm.includes('hati') || norm.includes('lever')) {
+      out.push('Hati');
+    } else if (norm.includes('stroke')) {
+      out.push('Stroke');
+    } else if (norm.includes('tbc')) {
+      out.push('TBC');
+    } else if (norm.includes('asma')) {
+      out.push('Asma');
+    } else if (norm.includes('aids') || norm.includes('hiv')) {
+      out.push('AIDS');
+    } else {
+      out.push(item.trim());
+    }
+  }
+  return [...new Set(out)];
+}
+
+export function mapDisabilitasFlags(raw) {
+  const items = splitMultiList(raw);
+  const flags = {
+    fisik: false,
+    mental: false,
+    intelektual: false,
+    netra: false,
+    rungu: false,
+    wicara: false,
+    unmapped: [],
+  };
+
+  for (const item of items) {
+    const norm = normalizeText(item);
+    if (!norm || norm === 'tidak' || norm === 'tidak ada' || norm === 'normal') continue;
+    if (norm.includes('ganda') || norm.includes('multi')) {
+      flags.unmapped.push(item);
+      continue;
+    }
+    if (norm.includes('fisik')) flags.fisik = true;
+    else if (norm.includes('mental') || norm.includes('jiwa')) flags.mental = true;
+    else if (norm.includes('intelektual')) flags.intelektual = true;
+    else if (norm.includes('netra') || norm.includes('buta') || norm.includes('penglihatan')) flags.netra = true;
+    else if (norm.includes('rungu') || norm.includes('tuli') || norm.includes('pendengaran')) flags.rungu = true;
+    else if (norm.includes('wicara') || norm.includes('bisu') || norm.includes('bicara')) flags.wicara = true;
+    else flags.unmapped.push(item);
+  }
+
+  return flags;
+}
+
+export function decideDesilAction(desilSiks, desilSinden) {
+  const parsedSiks = Number.isInteger(desilSiks) && desilSiks >= 1 && desilSiks <= 10 ? desilSiks : null;
+  const parsedSinden = Number.isInteger(desilSinden) && desilSinden >= 1 && desilSinden <= 10 ? desilSinden : null;
+
+  if (parsedSiks === null) return 'manual_check_required';
+  if (parsedSinden !== null && parsedSiks === parsedSinden) return 'sync_desil';
+  return 'update_desil';
+}

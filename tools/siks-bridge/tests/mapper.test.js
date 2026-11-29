@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildSlsRegex,
+  decideDesilAction,
+  mapDayaListrik,
+  mapDisabilitasFlags,
+  mapFasilitasBab,
+  mapIjazahTertinggi,
+  mapJenisAtap,
+  mapJenisDinding,
+  mapJenisKelamin,
+  mapJenisKloset,
+  mapJenisLantai,
+  mapLapanganUsaha,
+  mapPartisipasiSekolah,
+  mapPenyakitKronis,
+  mapStatusKeberadaan,
+  mapStatusPekerjaan,
+  mapSumberListrik,
+} from '../src/mapper.js';
+
+test('buildSlsRegex cocok dengan RT/RW meskipun nama dusun memiliki typo', () => {
+  const re = buildSlsRegex('001', '002');
+  assert.match('RT 001 RW 002 DUSUN CAMPAAK', re);
+  assert.match('RT 1 RW 2 DUSUN CAMPAKA', re);
+  assert.doesNotMatch('RT 003 RW 002 DUSUN CAMPAKA', re);
+});
+
+test('mapping perumahan SINDEN -> BPS menangani perbedaan ejaan dan kategori', () => {
+  assert.equal(mapJenisLantai('Ubin/tegal/teraso'), 'Ubin/tegel/teraso');
+  assert.equal(mapJenisLantai('Kayu'), 'Kayu/papan');
+  assert.equal(mapJenisDinding('Kayu/papan/gypsum/GRC/calciboard'), 'Kayu/Papan/Gypsum/GRC/Calciboard');
+  assert.equal(mapJenisAtap('Rumbia'), 'Jerami/ijuk/daun-daunan/rumbia');
+  assert.equal(
+    mapFasilitasBab('Ada, digunakan hanya Anggota Keluarga sendiri'),
+    'Ada, digunakan oleh anggota keluarga dalam satu rumah'
+  );
+  assert.equal(
+    mapFasilitasBab('Ada, digunakan bersama Anggota Keluarga dari Keluarga tertentu'),
+    'Ada, digunakan bersama oleh anggota keluarga dari beberapa rumah'
+  );
+  assert.equal(mapJenisKloset('Cemplung'), 'Cemplung/cubluk');
+  assert.equal(mapSumberListrik('Listrik non-PLN'), 'Listrik Non-PLN');
+  assert.equal(mapDayaListrik('1300'), '1.300 watt');
+  assert.equal(mapDayaListrik('> 2200'), '> 2.200 watt');
+});
+
+test('mapping anggota keluarga & pendidikan menormalisasi nilai SINDEN -> BPS', () => {
+  assert.equal(mapStatusKeberadaan('5'), 'Sudah pisah kartu keluarga');
+  assert.equal(mapJenisKelamin('L'), 'Laki-Laki');
+  assert.equal(mapJenisKelamin('P'), 'Perempuan');
+  assert.equal(mapPartisipasiSekolah('Belum Pernah Sekolah'), 'Tidak/belum pernah sekolah');
+  assert.equal(mapIjazahTertinggi('MTS'), 'SMP/Sederajat');
+  assert.equal(mapIjazahTertinggi('SMK'), 'SMA/Sederajat');
+  assert.equal(mapIjazahTertinggi('DI/D2/D3'), 'Diploma (D1/D2/D3)');
+  assert.equal(mapIjazahTertinggi('Tidak Punya Ijazah SD'), 'Tidak punya ijazah SD');
+  assert.equal(mapLapanganUsaha('Buruh Pertanian/Perkebunan'), 'Buruh Pertanian/Kehutanan');
+  assert.equal(
+    mapStatusPekerjaan('PNS/TNI/POLRI/BUMN/BUMD/Anggota Legislatif'),
+    'ASN/TNI/Polri/BUMN/BUMD/pejabat negara/kades'
+  );
+  assert.equal(mapStatusPekerjaan('Pekerja bebas pertanian'), 'Pekerja bebas');
+});
+
+test('mapping penyakit kronis & disabilitas aman (flag unmapped)', () => {
+  assert.deepEqual(mapPenyakitKronis(['Hipertensi (darah tinggi)', 'Diabetes (kencing manis)']), [
+    'Hipertensi (tekanan darah tinggi)',
+    'Diabetes (kencing manis)',
+  ]);
+
+  const multi = mapDisabilitasFlags(['Fisik', 'Sensorik Ganda/Multi']);
+  assert.equal(multi.fisik, true);
+  assert.deepEqual(multi.unmapped, ['Sensorik Ganda/Multi']);
+});
+
+test('decideDesilAction mengikuti koreksi operator', () => {
+  assert.equal(decideDesilAction(6, 6), 'sync_desil');
+  assert.equal(decideDesilAction(4, 6), 'update_desil');
+  assert.equal(decideDesilAction(4, null), 'update_desil');
+  assert.equal(decideDesilAction(null, 6), 'manual_check_required');
+});

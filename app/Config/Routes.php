@@ -191,6 +191,11 @@ $routes->group('pembaruan-keluarga', ['filter' => ['authfilterdtks', 'globalview
 	$routes->get('desil-history/(:num)', 'Dtsen\PembaruanKeluarga::desilHistory/$1');
 
 	$routes->post('add-historical-desil', 'Dtsen\PembaruanKeluarga::addHistoricalDesil');
+
+	// 🤖 Jembatan Otomasi Lokal SINDEN ↔ SIKS-NG (Operator role <= 3)
+	$routes->get('siks-queue', 'Dtsen\PembaruanKeluarga::siksQueue');
+	$routes->post('siks-status', 'Dtsen\PembaruanKeluarga::siksStatus');
+	$routes->post('siks-complete', 'Dtsen\PembaruanKeluarga::siksComplete');
 });
 
 // ASSESSMENT (LAPAD RUHAMA / SLRT GARUT)

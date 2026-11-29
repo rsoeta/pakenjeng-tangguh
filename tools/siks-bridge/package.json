@@ -1,0 +1,16 @@
+{
+  "name": "sinden-siks-bridge",
+  "version": "1.0.0",
+  "description": "Jembatan otomasi lokal SINDEN ke SIKS-NG & dtsen-form.bps.go.id via CDP browser operator",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/runner.js",
+    "dry-run": "node src/runner.js --dry-run",
+    "test": "node --test tests/mapper.test.js",
+    "install-agent-browser": "npm install -g agent-browser"
+  },
+  "dependencies": {
+    "playwright-core": "^1.52.0"
+  }
+}

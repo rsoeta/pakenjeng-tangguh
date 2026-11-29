@@ -1249,10 +1249,31 @@ class PembaruanKeluarga extends BaseController
      */
     public function apply()
     {
+        $usulan_id = (int) ($this->request->getPost('usulan_id') ?? 0);
+        $res = $this->applyUsulanInternal($usulan_id);
+
+        if ($res['ok']) {
+            return $this->response->setJSON([
+                'status'   => 'success',
+                'message'  => $res['message'],
+                'redirect' => base_url('dtsen-se'),
+            ]);
+        }
+
+        return $this->response->setJSON([
+            'status'  => 'error',
+            'message' => 'Gagal menerapkan data: ' . $res['message'],
+        ]);
+    }
+
+    /**
+     * Inti transaksi apply usulan ke master dtsen_rt, dtsen_kk, dtsen_art, dtsen_se.
+     */
+    private function applyUsulanInternal(int $usulan_id): array
+    {
         $this->db->transBegin();
         try {
-            $usulan_id = $this->request->getPost('usulan_id');
-            $userId    = session()->get('id') ?? 'system';
+            $userId = session()->get('id') ?? session()->get('id_user') ?? 'system';
 
             $usulan = $this->db->table('dtsen_usulan')->where('id', $usulan_id)->get()->getRowArray();
             if (!$usulan) throw new \Exception('Data usulan tidak ditemukan.');
@@ -1520,10 +1541,18 @@ class PembaruanKeluarga extends BaseController
             }
 
             $this->db->transCommit();
-            return $this->response->setJSON(['status' => 'success', 'message' => 'Data usulan berhasil diterapkan dan jadwal pengingat telah dibuat.', 'redirect' => base_url('dtsen-se')]);
+            return [
+                'ok'      => true,
+                'id_kk'   => (int) $idKk,
+                'message' => 'Data usulan berhasil diterapkan dan jadwal pengingat telah dibuat.',
+            ];
         } catch (\Throwable $e) {
             $this->db->transRollback();
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Gagal menerapkan data: ' . $e->getMessage()]);
+            return [
+                'ok'      => false,
+                'id_kk'   => null,
+                'message' => $e->getMessage(),
+            ];
         }
     }
 
@@ -2359,11 +2388,14 @@ class PembaruanKeluarga extends BaseController
 
             $db = \Config\Database::connect();
             $kkModel = new \App\Models\Dtsen\DtsenKkModel();
+            $siksCols = $db->fieldExists('siks_sync_status', 'dtsen_usulan')
+                ? ', u.siks_sync_status, u.siks_synced_at, u.siks_sync_note, u.siks_desil_last'
+                : '';
 
             $builder = $db->table('dtsen_usulan u')
                 ->select("
                 u.id, u.no_kk_target, u.status, u.payload,
-                u.created_at, u.updated_at,
+                u.created_at, u.updated_at{$siksCols},
                 petugas.fullname AS created_by_name,
                 petugas.nope AS created_by_nope,
                 JSON_UNQUOTE(JSON_EXTRACT(u.payload, '$.perumahan.kepala_keluarga')) AS nama_kepala,
@@ -2428,12 +2460,19 @@ class PembaruanKeluarga extends BaseController
 
     public function syncDesilPerKK($id_kk)
     {
+        return $this->response->setJSON($this->syncDesilPerKKInternal((int) $id_kk));
+    }
+
+    /**
+     * Sinkronisasi histori desil untuk 1 KK berdasarkan dtsen_se terkini.
+     */
+    private function syncDesilPerKKInternal(int $id_kk): array
+    {
         helper('dtsen');
 
         $db = \Config\Database::connect();
 
         try {
-
             // Ambil desil nasional terbaru
             $seData = $db->table('dtsen_se')
                 ->select('kategori_desil')
@@ -2443,15 +2482,15 @@ class PembaruanKeluarga extends BaseController
                 ->getRowArray();
 
             if (!$seData) {
-                return $this->response->setJSON([
-                    'status' => 'error',
-                    'message' => 'Data desil nasional tidak ditemukan.'
-                ]);
+                return [
+                    'status'  => 'error',
+                    'message' => 'Data desil nasional tidak ditemukan.',
+                ];
             }
 
             $desilNasional = (int) $seData['kategori_desil'];
 
-            // Ambil histori terakhir
+            // Ambil histori terakhir (casting int untuk hindari false mismatch string vs int)
             $lastHistory = $db->table('dtsen_desil_history')
                 ->select('desil')
                 ->where('id_kk', $id_kk)
@@ -2459,43 +2498,42 @@ class PembaruanKeluarga extends BaseController
                 ->get()
                 ->getRowArray();
 
-            $lastDesil = $lastHistory['desil'] ?? null;
+            $lastDesil = (isset($lastHistory['desil']) && $lastHistory['desil'] !== '')
+                ? (int) $lastHistory['desil']
+                : null;
 
             // Jika belum pernah ada histori atau berubah
             if ($lastDesil === null || $lastDesil !== $desilNasional) {
-
                 $periode = getPeriodeDesil();
 
                 $exists = $db->table('dtsen_desil_history')
                     ->where([
                         'id_kk'    => $id_kk,
                         'tahun'    => $periode['tahun'],
-                        'triwulan' => $periode['triwulan']
+                        'triwulan' => $periode['triwulan'],
                     ])
                     ->get()
                     ->getRow();
 
                 if ($exists) {
-
                     $db->table('dtsen_desil_history')
                         ->where('id', $exists->id)
                         ->update([
-                            'desil' => $desilNasional,
-                            'source' => 'sync'
+                            'desil'  => $desilNasional,
+                            'source' => 'sync',
                         ]);
                 } else {
-
                     $db->table('dtsen_desil_history')
                         ->insert([
-                            'id_kk'        => $id_kk,
-                            'desil'        => $desilNasional,
-                            'tahun'        => $periode['tahun'],
-                            'triwulan'     => $periode['triwulan'],
+                            'id_kk'         => $id_kk,
+                            'desil'         => $desilNasional,
+                            'tahun'         => $periode['tahun'],
+                            'triwulan'      => $periode['triwulan'],
                             'periode_label' => $periode['label'],
-                            'created_by'   => session()->get('id') ?? null
+                            'source'        => 'sync',
+                            'created_by'    => session()->get('id') ?? session()->get('id_user') ?? null,
                         ]);
                 }
-
 
                 $histRows = $db->table('dtsen_desil_history')
                     ->select('periode_label as periode, desil')
@@ -2510,26 +2548,651 @@ class PembaruanKeluarga extends BaseController
                     'desil'   => (int) $r['desil'],
                 ], $histRows);
 
-                return $this->response->setJSON([
+                return [
                     'status'  => 'changed',
                     'from'    => $lastDesil,
                     'to'      => $desilNasional,
                     'periode' => $periode['label'],
                     'history' => $history,
+                ];
+            }
+
+            return [
+                'status'  => 'unchanged',
+                'message' => 'Tidak ada perubahan desil.',
+            ];
+        } catch (\Throwable $e) {
+            log_message('error', '❌ [syncDesilPerKK] ' . $e->getMessage());
+
+            return [
+                'status'  => 'error',
+                'message' => 'Terjadi kesalahan saat sinkronisasi.',
+            ];
+        }
+    }
+
+    /**
+     * Perbarui kategori desil + histori periode aktif ala DtsenSe::updateDesil.
+     */
+    private function updateDesilInternal(
+        int $idKk,
+        int $kategoriDesil,
+        ?int $tahun = null,
+        ?float $triwulan = null,
+        string $source = 'siks_bridge'
+    ): array {
+        helper('dtsen');
+        $periode  = getPeriodeDesil();
+        $tahun    = ($tahun && $tahun > 0) ? $tahun : (int) $periode['tahun'];
+        $triwulan = ($triwulan && $triwulan > 0) ? $triwulan : (float) $periode['triwulan'];
+
+        if ($idKk <= 0 || $kategoriDesil < 1 || $kategoriDesil > 10 || $tahun <= 0 || $triwulan <= 0) {
+            return [
+                'status'  => 'error',
+                'message' => 'Data desil atau periode tidak valid/lengkap.',
+            ];
+        }
+
+        $userId = session()->get('id') ?? session()->get('id_user') ?? 0;
+        $db     = \Config\Database::connect();
+        $db->transBegin();
+
+        try {
+            $cek = $db->table('dtsen_se')->where('id_kk', $idKk)->get()->getRow();
+            if ($cek) {
+                $db->table('dtsen_se')->where('id_kk', $idKk)->update([
+                    'kategori_desil' => $kategoriDesil,
+                    'updated_at'     => date('Y-m-d H:i:s'),
+                ]);
+            } else {
+                $db->table('dtsen_se')->insert([
+                    'id_kk'          => $idKk,
+                    'kategori_desil' => $kategoriDesil,
+                    'created_at'     => date('Y-m-d H:i:s'),
                 ]);
             }
 
+            $label  = 'TW' . $triwulan . ' ' . $tahun;
+            $exists = $db->table('dtsen_desil_history')
+                ->where([
+                    'id_kk'    => $idKk,
+                    'tahun'    => $tahun,
+                    'triwulan' => $triwulan,
+                ])
+                ->get()
+                ->getRow();
+
+            if ($exists) {
+                $db->table('dtsen_desil_history')
+                    ->where('id', $exists->id)
+                    ->update([
+                        'desil'      => $kategoriDesil,
+                        'source'     => $source,
+                        'created_by' => $userId,
+                    ]);
+            } else {
+                $db->table('dtsen_desil_history')->insert([
+                    'id_kk'         => $idKk,
+                    'desil'         => $kategoriDesil,
+                    'tahun'         => $tahun,
+                    'triwulan'      => $triwulan,
+                    'periode_label' => $label,
+                    'source'        => $source,
+                    'created_by'    => $userId,
+                ]);
+            }
+
+            $db->transCommit();
+
+            return [
+                'status'         => 'updated',
+                'id_kk'          => $idKk,
+                'kategori_desil' => $kategoriDesil,
+                'periode'        => $label,
+            ];
+        } catch (\Throwable $e) {
+            $db->transRollback();
+            log_message('error', '❌ [updateDesilInternal] ' . $e->getMessage());
+
+            return [
+                'status'  => 'error',
+                'message' => $e->getMessage(),
+            ];
+        }
+    }
+
+    /**
+     * Guard khusus operator SIKS bridge (role_id <= 3).
+     */
+    private function assertSiksOperator()
+    {
+        $session = session();
+        if (!$session->get('logDtks')) {
+            return $this->response->setStatusCode(401)->setJSON([
+                'status'  => 'error',
+                'message' => 'Sesi login telah berakhir.',
+            ]);
+        }
+
+        $roleId = (int) ($session->get('role_id') ?? 99);
+        if ($roleId > 3) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'forbidden',
+                'message' => 'Akses jembatan SIKS-NG hanya diperuntukkan bagi operator (role_id <= 3).',
+            ]);
+        }
+
+        return null;
+    }
+
+    /**
+     * Ambil input dari JSON body atau form POST secara seragam.
+     */
+    private function getRequestDataAssoc(): array
+    {
+        $json = [];
+        try {
+            $decoded = $this->request->getJSON(true);
+            if (is_array($decoded)) {
+                $json = $decoded;
+            }
+        } catch (\Throwable $e) {
+            // Abaikan bila body bukan JSON
+        }
+
+        $post = $this->request->getPost();
+        return array_merge($json, is_array($post) ? $post : []);
+    }
+
+    /**
+     * Ubah kode wilayah menjadi nama provinsi/kabupaten/kecamatan/desa.
+     */
+    private function resolveWilayahNama(array $wilayahPayload, ?string $fallbackKodeDesa): array
+    {
+        $desaId = trim((string) ($wilayahPayload['desa'] ?? $fallbackKodeDesa ?? ''));
+        $out = [
+            'provinsi'  => null,
+            'kabupaten' => null,
+            'kecamatan' => null,
+            'desa'      => null,
+        ];
+
+        if ($desaId !== '') {
+            $row = $this->db->table('tb_villages v')
+                ->select('v.name AS desa, d.name AS kecamatan, r.name AS kabupaten, p.name AS provinsi')
+                ->join('tb_districts d', 'd.id = v.district_id', 'left')
+                ->join('tb_regencies r', 'r.id = d.regency_id', 'left')
+                ->join('tb_provinces p', 'p.id = r.province_id', 'left')
+                ->where('v.id', $desaId)
+                ->get()
+                ->getRowArray();
+
+            if ($row) {
+                return [
+                    'provinsi'  => $row['provinsi'] ?? null,
+                    'kabupaten' => $row['kabupaten'] ?? null,
+                    'kecamatan' => $row['kecamatan'] ?? null,
+                    'desa'      => $row['desa'] ?? null,
+                ];
+            }
+        }
+
+        if (!empty($wilayahPayload['provinsi'])) {
+            $out['provinsi'] = $this->db->table('tb_provinces')->select('name')->where('id', $wilayahPayload['provinsi'])->get()->getRow('name');
+        }
+        if (!empty($wilayahPayload['kabupaten'])) {
+            $out['kabupaten'] = $this->db->table('tb_regencies')->select('name')->where('id', $wilayahPayload['kabupaten'])->get()->getRow('name');
+        }
+        if (!empty($wilayahPayload['kecamatan'])) {
+            $out['kecamatan'] = $this->db->table('tb_districts')->select('name')->where('id', $wilayahPayload['kecamatan'])->get()->getRow('name');
+        }
+
+        return $out;
+    }
+
+    /**
+     * Normalisasi URL relatif foto usulan jika berkas fisiknya tersedia di disk.
+     */
+    private function normalizeUsulanFotoUrls(array $foto): array
+    {
+        $slotMap = [
+            'depan'       => ['keys' => ['depan'], 'folder' => 'foto_rumah'],
+            'dalam'       => ['keys' => ['dalam'], 'folder' => 'foto_rumah_dalam'],
+            'kamar_mandi' => ['keys' => ['kamar_mandi', 'mck'], 'folder' => 'foto_kamar_mandi'],
+            'ktp_kk'      => ['keys' => ['ktp_kk'], 'folder' => 'foto_identitas'],
+        ];
+
+        $urls = [];
+        foreach ($slotMap as $slot => $cfg) {
+            $resolvedUrl = null;
+            foreach ($cfg['keys'] as $k) {
+                $raw = trim((string) ($foto[$k] ?? ''));
+                if ($raw === '' || str_contains($raw, 'noimage.png')) {
+                    continue;
+                }
+
+                $rel = ltrim(str_replace('\\', '/', $raw), '/');
+                $candidates = [];
+                if (str_starts_with($rel, 'data/usulan/')) {
+                    $candidates[] = $rel;
+                } elseif (str_starts_with($rel, $cfg['folder'] . '/')) {
+                    $candidates[] = 'data/usulan/' . $rel;
+                } else {
+                    $candidates[] = 'data/usulan/' . $rel;
+                    $candidates[] = 'data/usulan/' . $cfg['folder'] . '/' . $rel;
+                }
+
+                foreach ($candidates as $cand) {
+                    if (is_file(FCPATH . $cand)) {
+                        $resolvedUrl = '/' . $cand;
+                        break 2;
+                    }
+                }
+            }
+            $urls[$slot] = $resolvedUrl;
+        }
+
+        return $urls;
+    }
+
+    /**
+     * Susun daftar anggota keluarga dari dtsen_usulan_art (fallback dtsen_art).
+     */
+    private function resolveUsulanAnggota(int $usulanId, ?int $idKk): array
+    {
+        $rows = $this->db->table('dtsen_usulan_art')
+            ->where('dtsen_usulan_id', $usulanId)
+            ->where('deleted_at', null)
+            ->orderBy('id', 'ASC')
+            ->get()
+            ->getResultArray();
+
+        $members = [];
+        if (!empty($rows)) {
+            foreach ($rows as $row) {
+                $pm = json_decode($row['payload_member'] ?? '{}', true);
+                if (!is_array($pm)) {
+                    $pm = [];
+                }
+                $identitas   = $pm['identitas'] ?? [];
+                $pendidikan  = $pm['pendidikan'] ?? [];
+                $tenagaKerja = $pm['tenaga_kerja'] ?? [];
+                $kesehatan   = $pm['kesehatan'] ?? [];
+
+                $members[] = [
+                    'id'           => (int) $row['id'],
+                    'nik'          => trim((string) ($identitas['nik'] ?? $row['nik'] ?? '')),
+                    'nama'         => trim((string) ($identitas['nama'] ?? $row['nama'] ?? '')),
+                    'hubungan'     => trim((string) ($identitas['hubungan'] ?? $row['hubungan'] ?? '')),
+                    'identitas'    => $identitas,
+                    'pendidikan'   => $pendidikan,
+                    'tenaga_kerja' => $tenagaKerja,
+                    'kesehatan'    => $kesehatan,
+                    'raw_member'   => $pm,
+                ];
+            }
+            return $members;
+        }
+
+        if ($idKk) {
+            $artRows = $this->db->table('dtsen_art')
+                ->where('id_kk', $idKk)
+                ->groupStart()
+                    ->where('deleted_at', null)
+                    ->orWhere('deleted_at', '0000-00-00 00:00:00')
+                ->groupEnd()
+                ->orderBy('id_art', 'ASC')
+                ->get()
+                ->getResultArray();
+
+            foreach ($artRows as $art) {
+                $members[] = [
+                    'id'       => (int) ($art['id_art'] ?? 0),
+                    'nik'      => trim((string) ($art['nik'] ?? '')),
+                    'nama'     => trim((string) ($art['nama'] ?? '')),
+                    'hubungan' => trim((string) ($art['hubungan_keluarga'] ?? '')),
+                    'identitas' => [
+                        'nik'                => $art['nik'] ?? null,
+                        'nama'               => $art['nama'] ?? null,
+                        'hubungan'           => $art['hubungan_keluarga'] ?? null,
+                        'jenis_kelamin'      => $art['jenis_kelamin'] ?? null,
+                        'tanggal_lahir'      => $art['tanggal_lahir'] ?? null,
+                        'tempat_lahir'       => $art['tempat_lahir'] ?? null,
+                        'status_kawin'       => $art['status_kawin'] ?? null,
+                        'ibu_kandung'        => $art['ibu_kandung'] ?? null,
+                        'pendidikan_terakhir' => $art['pendidikan_terakhir'] ?? null,
+                        'pekerjaan'          => $art['pekerjaan'] ?? null,
+                        'no_hp'              => $art['no_hp'] ?? null,
+                    ],
+                    'pendidikan'   => [],
+                    'tenaga_kerja' => ['rekening_aktif' => $art['rekening_aktif'] ?? null],
+                    'kesehatan'    => [
+                        'status_hamil' => $art['status_hamil'] ?? 'Tidak',
+                        'disabilitas'  => $art['disabilitas'] ?? [],
+                    ],
+                    'raw_member'   => [],
+                ];
+            }
+        }
+
+        return $members;
+    }
+
+    /**
+     * GET /pembaruan-keluarga/siks-queue
+     * Mengembalikan antrean Submitted yang siap diproses oleh jembatan lokal SIKS-NG.
+     */
+    public function siksQueue()
+    {
+        if ($guard = $this->assertSiksOperator()) {
+            return $guard;
+        }
+
+        try {
+            helper('dtsen');
+            $session     = session();
+            $kodeDesa    = $session->get('kode_desa');
+            $limit       = max(1, min(200, (int) ($this->request->getGet('limit') ?? 20)));
+            $usulanId    = (int) ($this->request->getGet('usulan_id') ?? 0);
+            $noKkFilter  = preg_replace('/\D+/', '', (string) ($this->request->getGet('no_kk') ?? ''));
+            $includeHold = ((string) ($this->request->getGet('include_hold') ?? '0')) === '1';
+
+            $db      = \Config\Database::connect();
+            $kkModel = new \App\Models\Dtsen\DtsenKkModel();
+
+            $builder = $db->table('dtsen_usulan u')
+                ->select('
+                    u.id, u.dtsen_kk_id, u.no_kk_target, u.status,
+                    u.siks_sync_status, u.siks_synced_at, u.siks_sync_note, u.siks_desil_last,
+                    u.payload, u.updated_at,
+                    kk.no_kk AS master_no_kk, kk.kepala_keluarga AS master_kepala,
+                    r.kode_desa AS master_kode_desa, r.rw AS master_rw, r.rt AS master_rt,
+                    r.latitude AS master_lat, r.longitude AS master_lng,
+                    se.kategori_desil
+                ')
+                ->join('dtsen_kk kk', 'kk.id_kk = u.dtsen_kk_id', 'left')
+                ->join('dtsen_se se', 'se.id_kk = u.dtsen_kk_id', 'left')
+                ->join('dtsen_rt r', 'r.id_rt = kk.id_rt', 'left')
+                ->whereIn('u.status', ['draft', 'submitted'])
+                ->where('JSON_LENGTH(u.payload) >', 0)
+                ->groupStart()
+                    ->where('kk.deleted_at', null)
+                    ->orWhere('kk.deleted_at', '0000-00-00 00:00:00')
+                    ->orWhere('u.dtsen_kk_id', null)
+                ->groupEnd()
+                ->groupStart()
+                    ->where('u.siks_sync_status', null)
+                    ->orWhere('u.siks_sync_status !=', 'synced')
+                ->groupEnd();
+
+            if (!empty($kodeDesa)) {
+                $builder->where('r.kode_desa', $kodeDesa);
+            }
+
+            if ($usulanId > 0) {
+                $builder->where('u.id', $usulanId);
+            } elseif ($noKkFilter !== '') {
+                $builder->groupStart()
+                    ->where('u.no_kk_target', $noKkFilter)
+                    ->orWhere('kk.no_kk', $noKkFilter)
+                ->groupEnd();
+            } elseif (!$includeHold) {
+                $builder->groupStart()
+                    ->where('u.siks_sync_status', null)
+                    ->orWhere('u.siks_sync_status', '')
+                    ->orWhere('u.siks_sync_status', 'pending')
+                ->groupEnd();
+            }
+
+            $rows  = $builder->orderBy('u.updated_at', 'ASC')->get()->getResultArray();
+            $items = [];
+
+            foreach ($rows as $row) {
+                $payload = json_decode($row['payload'] ?? '{}', true) ?? [];
+                if (!is_array($payload) || !$kkModel->isPayloadLengkap($payload)) {
+                    continue;
+                }
+
+                $perumahan = $payload['perumahan'] ?? [];
+                $kondisi   = $perumahan['kondisi'] ?? [];
+                $sanitasi  = $perumahan['sanitasi'] ?? [];
+                $wilayah   = $perumahan['wilayah'] ?? [];
+                $geo       = $payload['geo'] ?? [];
+                $foto      = $payload['foto'] ?? [];
+
+                $noKk = trim((string) ($perumahan['no_kk'] ?? $row['no_kk_target'] ?? $row['master_no_kk'] ?? ''));
+                $noKkDigits = preg_replace('/\D+/', '', $noKk);
+                if ($noKkFilter !== '' && $noKkDigits !== $noKkFilter) {
+                    continue;
+                }
+
+                $perumahan['rt'] = $perumahan['rt'] ?? $row['master_rt'] ?? null;
+                $perumahan['rw'] = $perumahan['rw'] ?? $row['master_rw'] ?? null;
+
+                $geoOut = [
+                    'lat' => $geo['lat'] ?? $row['master_lat'] ?? null,
+                    'lng' => $geo['lng'] ?? $row['master_lng'] ?? null,
+                ];
+
+                $idKk = !empty($row['dtsen_kk_id']) ? (int) $row['dtsen_kk_id'] : null;
+
+                $items[] = [
+                    'usulan_id'             => (int) $row['id'],
+                    'id_kk'                 => $idKk,
+                    'no_kk'                 => $noKkDigits !== '' ? $noKkDigits : $noKk,
+                    'kepala_keluarga'       => $perumahan['kepala_keluarga'] ?? $row['master_kepala'] ?? '-',
+                    'kategori_desil_sinden' => (isset($row['kategori_desil']) && is_numeric($row['kategori_desil'])) ? (int) $row['kategori_desil'] : null,
+                    'siks_sync_status'      => $row['siks_sync_status'] ?: 'pending',
+                    'siks_sync_note'        => $row['siks_sync_note'] ?? null,
+                    'siks_desil_last'       => isset($row['siks_desil_last']) ? (int) $row['siks_desil_last'] : null,
+                    'updated_at'            => $row['updated_at'],
+                    'wilayah_nama'          => $this->resolveWilayahNama($wilayah, $row['master_kode_desa'] ?? null),
+                    'perumahan'             => $perumahan,
+                    'kondisi'               => $kondisi,
+                    'sanitasi'              => $sanitasi,
+                    'sosial_ekonomi'        => $payload['sosial_ekonomi'] ?? [],
+                    'aset'                  => $payload['aset'] ?? [],
+                    'geo'                   => $geoOut,
+                    'foto'                  => $foto,
+                    'foto_urls'             => $this->normalizeUsulanFotoUrls(is_array($foto) ? $foto : []),
+                    'anggota'               => $this->resolveUsulanAnggota((int) $row['id'], $idKk),
+                ];
+
+                if (count($items) >= $limit) {
+                    break;
+                }
+            }
+
             return $this->response->setJSON([
-                'status' => 'unchanged',
-                'message' => 'Tidak ada perubahan desil.'
+                'status'  => 'success',
+                'total'   => count($items),
+                'periode' => getPeriodeDesil(),
+                'items'   => $items,
             ]);
         } catch (\Throwable $e) {
+            log_message('error', '❌ [siksQueue] ' . $e->getMessage());
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'  => 'error',
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
 
-            log_message('error', '❌ [syncDesilPerKK] ' . $e->getMessage());
+    /**
+     * POST /pembaruan-keluarga/siks-status
+     * Memperbarui status antrean sinkronisasi (pending | hold_manual | error).
+     */
+    public function siksStatus()
+    {
+        if ($guard = $this->assertSiksOperator()) {
+            return $guard;
+        }
+
+        try {
+            $input    = $this->getRequestDataAssoc();
+            $usulanId = (int) ($input['usulan_id'] ?? 0);
+            $status   = trim((string) ($input['status'] ?? ''));
+            $noteRaw  = $input['note'] ?? null;
+            $desilRaw = $input['desil_siks'] ?? null;
+
+            if ($usulanId <= 0 || !in_array($status, ['pending', 'hold_manual', 'error'], true)) {
+                return $this->response->setStatusCode(400)->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Parameter usulan_id atau status tidak valid.',
+                ]);
+            }
+
+            $exists = $this->db->table('dtsen_usulan')->select('id')->where('id', $usulanId)->get()->getRowArray();
+            if (!$exists) {
+                return $this->response->setStatusCode(404)->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Data usulan tidak ditemukan.',
+                ]);
+            }
+
+            $note = $noteRaw !== null ? mb_substr(trim((string) $noteRaw), 0, 2000) : null;
+            $updateData = [
+                'siks_sync_status' => $status,
+                'siks_sync_note'   => ($status === 'pending' && ($note === null || $note === '')) ? null : $note,
+            ];
+
+            if ($desilRaw !== null && $desilRaw !== '' && is_numeric($desilRaw)) {
+                $desilInt = (int) $desilRaw;
+                if ($desilInt >= 1 && $desilInt <= 10) {
+                    $updateData['siks_desil_last'] = $desilInt;
+                }
+            }
+
+            $this->db->table('dtsen_usulan')->where('id', $usulanId)->update($updateData);
 
             return $this->response->setJSON([
-                'status' => 'error',
-                'message' => 'Terjadi kesalahan saat sinkronisasi.'
+                'status'           => 'success',
+                'usulan_id'        => $usulanId,
+                'siks_sync_status' => $status,
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', '❌ [siksStatus] ' . $e->getMessage());
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'  => 'error',
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * POST /pembaruan-keluarga/siks-complete
+     * Dipanggil setelah BPS berhasil submit: jalankan apply(), lalu sync/update Desil sesuai aturan.
+     */
+    public function siksComplete()
+    {
+        if ($guard = $this->assertSiksOperator()) {
+            return $guard;
+        }
+
+        try {
+            $input     = $this->getRequestDataAssoc();
+            $usulanId  = (int) ($input['usulan_id'] ?? 0);
+            $noteInput = trim((string) ($input['note'] ?? ''));
+            $tahunIn   = isset($input['tahun_berlaku']) && is_numeric($input['tahun_berlaku']) ? (int) $input['tahun_berlaku'] : null;
+            $twIn      = isset($input['triwulan_berlaku']) && is_numeric($input['triwulan_berlaku']) ? (float) $input['triwulan_berlaku'] : null;
+
+            $desilSiks = null;
+            if (isset($input['desil_siks']) && $input['desil_siks'] !== '' && is_numeric($input['desil_siks'])) {
+                $parsedDesil = (int) $input['desil_siks'];
+                if ($parsedDesil >= 1 && $parsedDesil <= 10) {
+                    $desilSiks = $parsedDesil;
+                }
+            }
+
+            if ($usulanId <= 0) {
+                return $this->response->setStatusCode(400)->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Parameter usulan_id wajib diisi.',
+                ]);
+            }
+
+            $usulan = $this->db->table('dtsen_usulan')->where('id', $usulanId)->get()->getRowArray();
+            if (!$usulan) {
+                return $this->response->setStatusCode(404)->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Data usulan tidak ditemukan.',
+                ]);
+            }
+
+            $idKk = !empty($usulan['dtsen_kk_id']) ? (int) $usulan['dtsen_kk_id'] : null;
+            $desilSinden = null;
+            if ($idKk) {
+                $seRow = $this->db->table('dtsen_se')
+                    ->select('kategori_desil')
+                    ->where('id_kk', $idKk)
+                    ->orderBy('id_se', 'DESC')
+                    ->get()
+                    ->getRowArray();
+                if ($seRow && isset($seRow['kategori_desil']) && is_numeric($seRow['kategori_desil'])) {
+                    $tmpDesil = (int) $seRow['kategori_desil'];
+                    if ($tmpDesil >= 1 && $tmpDesil <= 10) {
+                        $desilSinden = $tmpDesil;
+                    }
+                }
+            }
+
+            // 1️⃣ Terapkan data usulan ke master SINDEN
+            $applyRes = $this->applyUsulanInternal($usulanId);
+            if (!$applyRes['ok']) {
+                $errMsg = 'BPS terkirim tapi apply SINDEN gagal: ' . $applyRes['message'];
+                $this->db->table('dtsen_usulan')->where('id', $usulanId)->update([
+                    'siks_sync_status' => 'error',
+                    'siks_sync_note'   => mb_substr($errMsg, 0, 2000),
+                    'siks_desil_last'  => $desilSiks,
+                ]);
+
+                return $this->response->setStatusCode(500)->setJSON([
+                    'status'  => 'error',
+                    'message' => $errMsg,
+                ]);
+            }
+
+            $idKk = (int) ($applyRes['id_kk'] ?? $idKk);
+
+            // 2️⃣ Keputusan Desil sesuai koreksi operator:
+            //    sama -> syncDesilPerKK, berbeda -> updateDesil, null -> lewati & beri catatan
+            $desilAction = 'manual_check_required';
+            $desilRes    = null;
+            $finalNote   = $noteInput;
+
+            if ($desilSiks !== null && $desilSinden !== null && $desilSiks === $desilSinden) {
+                $desilAction = 'sync_desil';
+                $desilRes    = $this->syncDesilPerKKInternal($idKk);
+            } elseif ($desilSiks !== null && ($desilSinden === null || $desilSiks !== $desilSinden)) {
+                $desilAction = 'update_desil';
+                $desilRes    = $this->updateDesilInternal($idKk, $desilSiks, $tahunIn, $twIn, 'siks_bridge');
+            } else {
+                $manualMsg = 'Desil live SIKS-NG tidak terbaca — cek manual via Update Desil.';
+                $finalNote = $finalNote !== '' ? ($finalNote . ' | ' . $manualMsg) : $manualMsg;
+            }
+
+            $this->db->table('dtsen_usulan')->where('id', $usulanId)->update([
+                'siks_sync_status' => 'synced',
+                'siks_synced_at'   => date('Y-m-d H:i:s'),
+                'siks_desil_last'  => $desilSiks,
+                'siks_sync_note'   => $finalNote !== '' ? mb_substr($finalNote, 0, 2000) : null,
+            ]);
+
+            return $this->response->setJSON([
+                'status'       => 'success',
+                'usulan_id'    => $usulanId,
+                'id_kk'        => $idKk,
+                'desil_sinden' => $desilSinden,
+                'desil_siks'   => $desilSiks,
+                'desil_action' => $desilAction,
+                'desil_result' => $desilRes,
+                'note'         => $finalNote,
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', '❌ [siksComplete] ' . $e->getMessage());
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'  => 'error',
+                'message' => $e->getMessage(),
             ]);
         }
     }

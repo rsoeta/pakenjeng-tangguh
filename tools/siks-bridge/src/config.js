@@ -1,0 +1,103 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+export const BRIDGE_ROOT = path.resolve(__dirname, '..');
+export const LOGS_DIR = path.join(BRIDGE_ROOT, 'logs');
+export const SCREENSHOTS_DIR = path.join(BRIDGE_ROOT, 'screenshots');
+export const TMP_DIR = path.join(BRIDGE_ROOT, 'tmp');
+
+function loadDotEnv() {
+  const envPath = path.join(BRIDGE_ROOT, '.env');
+  const loaded = {};
+  if (!fs.existsSync(envPath)) return loaded;
+
+  const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = line.slice(0, eqIdx).trim();
+    let val = line.slice(eqIdx + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
+    }
+    loaded[key] = val;
+  }
+  return loaded;
+}
+
+export function ensureRuntimeDirs() {
+  for (const dir of [LOGS_DIR, SCREENSHOTS_DIR, TMP_DIR]) {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  }
+}
+
+export function printHelp() {
+  console.log(`
+SINDEN <-> SIKS-NG Local Automation Bridge
+
+Penggunaan:
+  node src/runner.js [opsi]
+
+Opsi:
+  --dry-run             Isi Step 1 s.d. /ringkasan lalu STOP sebelum modal Kirim (disarankan untuk uji awal)
+  --kk=<16-digit>       Proses hanya 1 Nomor KK tertentu
+  --usulan-id=<angka>   Proses hanya 1 usulan_id tertentu
+  --limit=<angka>       Batasi jumlah KK per sesi (default: 20, max: 200)
+  --include-hold        Sertakan usulan berstatus hold_manual / error
+  --sinden-url=<url>    URL SINDEN (default: https://sinden.pasirlangu.desa.id)
+  --siks-url=<url>      URL SIKS-NG (default: https://siks.kemensos.go.id/dtsen-list-pemutakhiran-bps-form)
+  --cdp=<url>           Endpoint Chrome DevTools Protocol (default: http://127.0.0.1:9222)
+  --help, -h            Tampilkan bantuan ini
+`);
+}
+
+export function parseConfig(argv = process.argv.slice(2)) {
+  const fileEnv = loadDotEnv();
+  const getEnv = (key, fallback) => process.env[key] || fileEnv[key] || fallback;
+
+  const cfg = {
+    sindenUrl: getEnv('SINDEN_URL', 'https://sinden.pasirlangu.desa.id').replace(/\/+$/, ''),
+    siksUrl: getEnv('SIKS_URL', 'https://siks.kemensos.go.id/dtsen-list-pemutakhiran-bps-form'),
+    cdpUrl: getEnv('CDP_URL', 'http://127.0.0.1:9222'),
+    actionDelayMs: Number(getEnv('ACTION_DELAY_MS', 400)) || 400,
+    betweenKkDelayMs: Number(getEnv('BETWEEN_KK_DELAY_MS', 2500)) || 2500,
+    stepTimeoutMs: Number(getEnv('STEP_TIMEOUT_MS', 25000)) || 25000,
+    dryRun: false,
+    kk: '',
+    usulanId: 0,
+    limit: 20,
+    includeHold: false,
+    help: false,
+  };
+
+  for (const arg of argv) {
+    if (arg === '--help' || arg === '-h') {
+      cfg.help = true;
+    } else if (arg === '--dry-run') {
+      cfg.dryRun = true;
+    } else if (arg === '--include-hold') {
+      cfg.includeHold = true;
+    } else if (arg.startsWith('--kk=')) {
+      cfg.kk = arg.slice(5).replace(/\D+/g, '');
+    } else if (arg.startsWith('--usulan-id=')) {
+      cfg.usulanId = Number(arg.slice(12)) || 0;
+    } else if (arg.startsWith('--limit=')) {
+      cfg.limit = Math.max(1, Math.min(200, Number(arg.slice(8)) || 20));
+    } else if (arg.startsWith('--sinden-url=')) {
+      cfg.sindenUrl = arg.slice(13).replace(/\/+$/, '');
+    } else if (arg.startsWith('--siks-url=')) {
+      cfg.siksUrl = arg.slice(11);
+    } else if (arg.startsWith('--cdp=')) {
+      cfg.cdpUrl = arg.slice(6);
+    }
+  }
+
+  return cfg;
+}

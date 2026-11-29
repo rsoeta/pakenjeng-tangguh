@@ -1,0 +1,197 @@
+import { logInfo, logWarn } from './logger.js';
+
+function getHost(urlStr) {
+  try {
+    return new URL(urlStr).host.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function extractDesilFromAnyJson(obj, seen = new Set()) {
+  if (!obj || typeof obj !== 'object') return null;
+  if (seen.has(obj)) return null;
+  seen.add(obj);
+
+  if (Array.isArray(obj)) {
+    for (const item of obj) {
+      const found = extractDesilFromAnyJson(item, seen);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+
+  const priorityKeys = [
+    'kategori_desil',
+    'desil_keluarga',
+    'peringkat_desil',
+    'desil_nasional',
+    'desil',
+    'nilai_desil',
+  ];
+
+  for (const key of priorityKeys) {
+    if (Object.prototype.hasOwnProperty.call(obj, key)) {
+      const raw = obj[key];
+      const match = String(raw ?? '').match(/\b(10|[1-9])\b/);
+      if (match) return Number(match[1]);
+    }
+  }
+
+  for (const [k, v] of Object.entries(obj)) {
+    if (k.toLowerCase().includes('desil') && (typeof v === 'string' || typeof v === 'number')) {
+      const match = String(v).match(/\b(10|[1-9])\b/);
+      if (match) return Number(match[1]);
+    }
+    if (v && typeof v === 'object') {
+      const nested = extractDesilFromAnyJson(v, seen);
+      if (nested !== null) return nested;
+    }
+  }
+
+  return null;
+}
+
+export class SiksNavigator {
+  constructor(context, config) {
+    this.context = context;
+    this.config = config;
+    this.siksHost = getHost(config.siksUrl);
+  }
+
+  async getSiksPage() {
+    const pages = this.context.pages().filter((p) => !p.isClosed());
+    let page = pages.find((p) => getHost(p.url()) === this.siksHost);
+
+    if (!page) {
+      page = await this.context.newPage();
+      await page.goto(this.config.siksUrl, {
+        waitUntil: 'domcontentloaded',
+        timeout: this.config.stepTimeoutMs,
+      });
+    } else if (!page.url().includes('dtsen-list-pemutakhiran-bps-form')) {
+      await page.goto(this.config.siksUrl, {
+        waitUntil: 'domcontentloaded',
+        timeout: this.config.stepTimeoutMs,
+      });
+    }
+
+    const url = page.url().toLowerCase();
+    if (url.includes('/login') || url.includes('sso')) {
+      throw new Error(
+        'Tab SIKS-NG belum login atau sesi SSO habis. Silakan login manual (termasuk CAPTCHA) lalu jalankan ulang runner.'
+      );
+    }
+
+    return page;
+  }
+
+  async searchAndOpenForm(noKk) {
+    const siksPage = await this.getSiksPage();
+    await siksPage.bringToFront();
+
+    let capturedDesilXhr = null;
+    const responseHandler = async (resp) => {
+      try {
+        if (!resp.url().includes('kemensos.go.id')) return;
+        const ct = (resp.headers()['content-type'] || '').toLowerCase();
+        if (!ct.includes('json')) return;
+        const data = await resp.json();
+        const maybe = extractDesilFromAnyJson(data);
+        if (maybe !== null) {
+          capturedDesilXhr = maybe;
+        }
+      } catch {
+        // Abaikan respon non-JSON atau stream tertutup
+      }
+    };
+
+    siksPage.on('response', responseHandler);
+
+    try {
+      // Pastikan tab "Pembaruan DTSEN" aktif
+      const tabBtn = siksPage.locator('button[role="tab"]:has-text("Pembaruan DTSEN")').first();
+      if (await tabBtn.isVisible().catch(() => false)) {
+        await tabBtn.click();
+      }
+
+      // Isi input pencarian No KK
+      const searchInput = siksPage.locator('input[type="text"]').first();
+      await searchInput.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
+      await searchInput.click();
+      await searchInput.fill('');
+      await searchInput.fill(String(noKk));
+      await searchInput.press('Enter');
+
+      // Tunggu hasil kartu muncul atau tombol Pemutakhiran Data
+      const resultBtn = siksPage.locator('button.MuiButton-containedSuccess:has-text("Pemutakhiran Data")').first();
+      const cardArea = siksPage.locator('.MuiCardActionArea-root').first();
+
+      await Promise.race([
+        resultBtn.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }),
+        cardArea.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }),
+      ]);
+
+      // Tunggu sebentar jika grafik Desil XHR sedang dimuat
+      await siksPage.waitForTimeout(1000);
+
+      let desilSiks = capturedDesilXhr;
+      let desilSource = desilSiks !== null ? 'xhr' : 'none';
+
+      if (desilSiks === null) {
+        desilSiks = await siksPage.evaluate(() => {
+          const text = document.body?.innerText || '';
+          const direct = text.match(/(?:posisi\s+desil|desil\s+keluarga|desil)\s*[:\-]?\s*(10|[1-9])\b/i);
+          if (direct) return Number(direct[1]);
+          return null;
+        });
+        if (desilSiks !== null) desilSource = 'dom';
+      }
+
+      if (desilSiks !== null) {
+        logInfo(`Desil live SIKS-NG terbaca (${desilSource}): Desil ${desilSiks}`);
+      } else {
+        logWarn('Desil live SIKS-NG tidak terbaca otomatis dari grafik/XHR.');
+      }
+
+      // Buka form BPS dengan menangkap tab popup baru
+      await resultBtn.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
+
+      const [bpsPage] = await Promise.all([
+        this.context.waitForEvent('page', { timeout: this.config.stepTimeoutMs }),
+        resultBtn.click(),
+      ]);
+
+      await bpsPage.waitForLoadState('domcontentloaded', { timeout: this.config.stepTimeoutMs });
+      await bpsPage.waitForSelector('.question-card-filled, .question-card', {
+        timeout: this.config.stepTimeoutMs,
+      });
+
+      return { siksPage, bpsPage, desilSiks, desilSource };
+    } finally {
+      siksPage.off('response', responseHandler);
+    }
+  }
+
+  async closeAfterSubmit(siksPage, bpsPage) {
+    try {
+      if (bpsPage && !bpsPage.isClosed()) {
+        await bpsPage.close();
+      }
+    } catch {
+      // Abaikan jika sudah tertutup
+    }
+
+    try {
+      if (siksPage && !siksPage.isClosed()) {
+        await siksPage.bringToFront();
+        const tutupBtn = siksPage.locator('button:has-text("Tutup")').first();
+        if (await tutupBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+          await tutupBtn.click();
+        }
+      }
+    } catch {
+      // Abaikan jika modal sudah tertutup
+    }
+  }
+}

@@ -105,3 +105,13 @@ phpunit.xml.dist
 
 # Temporary Office lock files
 ~$*
+
+# ----------------------------------------------------------------------
+# SIKS-NG LOCAL BRIDGE (ZERO-PII / NO PROFILES OR LOGS IN GIT)
+# ----------------------------------------------------------------------
+/tools/siks-bridge/node_modules/
+/tools/siks-bridge/profiles/
+/tools/siks-bridge/logs/
+/tools/siks-bridge/screenshots/
+/tools/siks-bridge/tmp/
+/tools/siks-bridge/.env
