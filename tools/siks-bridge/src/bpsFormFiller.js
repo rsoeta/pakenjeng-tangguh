@@ -53,6 +53,10 @@ async function pauseAction(page, delayMs = 350) {
   await page.waitForTimeout(delayMs);
 }
 
+async function scrollCenter(locator) {
+  await locator.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' })).catch(() => {});
+}
+
 async function findVisibleCard(page, matcher, timeoutMs = 8000) {
   const cards = page.locator('.question-card-filled, .question-card');
   const deadline = Date.now() + timeoutMs;
@@ -158,7 +162,7 @@ async function selectRadioInCard(page, card, target, options = {}) {
     throw new FailSafeError(`Kartu pertanyaan "${labelForError || target}" tidak ditemukan di form BPS.`);
   }
 
-  await card.scrollIntoViewIfNeeded().catch(() => {});
+  await scrollCenter(card);
   const directLbl = await selectBestLabelOption(card.locator('label'), target);
 
   if (directLbl) {
@@ -185,7 +189,7 @@ async function selectRadioInCard(page, card, target, options = {}) {
 
 async function fillTextInputOnly(page, card, value, inputIndex = 0) {
   if (!card) return false;
-  await card.scrollIntoViewIfNeeded().catch(() => {});
+  await scrollCenter(card);
   const input = card
     .locator('input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), textarea')
     .nth(inputIndex);
@@ -261,6 +265,7 @@ async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs) {
   await nextBtn.click();
   await page.waitForURL((u) => u.toString().includes(nextUrlPart), { timeout: timeoutMs });
   await page.waitForSelector('.question-card-filled, .question-card, .card', { timeout: timeoutMs });
+  await pauseAction(page, 600);
 }
 
 export class BpsFormFiller {
@@ -632,23 +637,25 @@ export class BpsFormFiller {
     const d = this.config.actionDelayMs;
 
     const specs = [
-      { match: /Tabung Gas 3 KG/i, qty: parseNumber(aset.tabung_gas_3kg) },
-      { match: /Tabung Gas 5,5 KG/i, qty: parseNumber(aset.tabung_gas) },
-      { match: /Lemari Es|Kulkas/i, qty: parseNumber(aset.kulkas) },
-      { match: /\bAC\b|Air Conditioner/i, qty: parseNumber(aset.ac) },
-      { match: /Emas|Perhiasan/i, qty: parseNumber(aset.emas) },
-      { match: /Komputer|Laptop|Tablet/i, qty: parseNumber(aset.laptop) },
-      { match: /Sepeda Motor/i, qty: parseNumber(aset.sepeda_motor), nilai: parseNumber(aset.nilai_sepeda_motor) },
-      { match: /\bMobil\b/i, qty: parseNumber(aset.mobil), nilai: parseNumber(aset.nilai_mobil) },
-      { match: /Rumah\/Bangunan/i, qty: parseNumber(aset.rumah_lain), nilai: parseNumber(aset.nilai_rumah_lain) },
-      { match: /Lahan Lainnya/i, qty: parseNumber(aset.luas_sawah), nilai: parseNumber(aset.nilai_sawah) },
+      { label: 'Tabung Gas 3 KG', match: /Tabung Gas 3 KG/i, qty: parseNumber(aset.tabung_gas_3kg) },
+      { label: 'Tabung Gas 5,5 KG', match: /Tabung Gas 5,5 KG/i, qty: parseNumber(aset.tabung_gas) },
+      { label: 'Kulkas', match: /Lemari Es|Kulkas/i, qty: parseNumber(aset.kulkas) },
+      { label: 'AC', match: /\bAC\b|Air Conditioner/i, qty: parseNumber(aset.ac) },
+      { label: 'Emas', match: /Emas|Perhiasan/i, qty: parseNumber(aset.emas) },
+      { label: 'Laptop', match: /Komputer|Laptop|Tablet/i, qty: parseNumber(aset.laptop) },
+      { label: 'Sepeda Motor', match: /Sepeda Motor/i, qty: parseNumber(aset.sepeda_motor), nilai: parseNumber(aset.nilai_sepeda_motor) },
+      { label: 'Mobil', match: /\bMobil\b/i, qty: parseNumber(aset.mobil), nilai: parseNumber(aset.nilai_mobil) },
+      { label: 'Rumah/Bangunan Lain', match: /Rumah\/Bangunan/i, qty: parseNumber(aset.rumah_lain), nilai: parseNumber(aset.nilai_rumah_lain) },
+      { label: 'Lahan Lainnya', match: /Lahan Lainnya/i, qty: parseNumber(aset.luas_sawah), nilai: parseNumber(aset.nilai_sawah) },
     ];
 
-    // Pilih HANYA sub-kartu daun aset (bukan kartu pembungkus luar agar input Tidak Bergerak tidak tertukar)
+    // Pilih HANYA sub-kartu daun aset dan tunggu hidrasi halaman selesai
     const subCards = page.locator('.question-card-filled.d-flex.flex-column.justify-content-center');
+    await subCards.first().waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
+    await pauseAction(page, 800);
     const subCount = await subCards.count();
 
-    for (const spec of specs) {
+    const applyAsetSpec = async (spec, forceConfirm = false) => {
       let targetCard = null;
       for (let i = 0; i < subCount; i++) {
         const c = subCards.nth(i);
@@ -656,24 +663,67 @@ export class BpsFormFiller {
         const qText = await c
           .locator('.question')
           .first()
-          .innerText()
-          .catch(async () => c.innerText().catch(() => ''));
+          .innerText({ timeout: 1000 })
+          .catch(async () => c.innerText({ timeout: 1000 }).catch(() => ''));
         if (spec.match.test(qText)) {
           targetCard = c;
           break;
         }
       }
-      if (!targetCard) continue;
+      if (!targetCard) {
+        logWarn(`[Step 3] Sub-kartu "${spec.label}" tidak ditemukan.`);
+        return;
+      }
 
       if (spec.qty > 0) {
-        await selectRadioInCard(page, targetCard, /^Ya$/i, { allowLainnya: false, actionDelay: 250 });
+        await selectRadioInCard(page, targetCard, /^Ya$/i, {
+          allowLainnya: false,
+          forceConfirm,
+          actionDelay: 250,
+          labelForError: spec.label,
+        });
         await fillTextInputOnly(page, targetCard, spec.qty, 0);
         if (spec.nilai !== undefined && spec.nilai > 0) {
           await fillTextInputOnly(page, targetCard, spec.nilai, 1);
         }
         await clickCardSave(page, targetCard, d);
       } else {
-        await selectRadioInCard(page, targetCard, /^Tidak$/i, { allowLainnya: false, actionDelay: 200 });
+        await selectRadioInCard(page, targetCard, /^Tidak$/i, {
+          allowLainnya: false,
+          forceConfirm,
+          actionDelay: 200,
+          labelForError: spec.label,
+        });
+      }
+    };
+
+    for (const spec of specs) {
+      await applyAsetSpec(spec, false);
+    }
+
+    // Verifikasi ulang: jika ada kartu yang ter-reset oleh hidrasi awal (tidak ada radio terpilih / input kosong), klik paksa ulang
+    for (const spec of specs) {
+      for (let i = 0; i < subCount; i++) {
+        const c = subCards.nth(i);
+        const qText = await c
+          .locator('.question')
+          .first()
+          .innerText({ timeout: 1000 })
+          .catch(async () => c.innerText({ timeout: 1000 }).catch(() => ''));
+        if (!spec.match.test(qText)) continue;
+        const checkedCount = await c.locator('input[type="radio"]:checked').count().catch(() => 0);
+        if (checkedCount === 0) {
+          logWarn(`[Step 3] Mengulang pengisian "${spec.label}" karena radio belum terpilih.`);
+          await applyAsetSpec(spec, true);
+        } else if (spec.qty > 0) {
+          const inp0 = c.locator('input[type="text"], input[type="number"]').first();
+          const val0 = await inp0.inputValue().catch(() => '');
+          if (!val0) {
+            logWarn(`[Step 3] Mengulang pengisian angka "${spec.label}" karena masih kosong.`);
+            await applyAsetSpec(spec, true);
+          }
+        }
+        break;
       }
     }
 
