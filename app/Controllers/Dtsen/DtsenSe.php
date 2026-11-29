@@ -167,7 +167,68 @@ class DtsenSe extends Controller
     public function index()
     {
         $data = $this->getBaseData('Daftar Keluarga', 'daftar');
+        $data['manual_desil_check_count'] = $this->countManualDesilCheck(session()->get('kode_desa'));
         return view('dtsen/se/v_daftar', $data);
+    }
+
+    /**
+     * Hitung jumlah KK aktif yang usulan terbarunya berstatus synced tetapi Desil SIKS-NG belum terbaca.
+     */
+    private function countManualDesilCheck(?string $kodeDesa = null): int
+    {
+        if (!$this->db->fieldExists('siks_sync_status', 'dtsen_usulan')) {
+            return 0;
+        }
+
+        $builder = $this->db->table('dtsen_usulan u')
+            ->join('dtsen_kk kk', 'kk.id_kk = u.dtsen_kk_id', 'inner')
+            ->join('dtsen_rt rt', 'rt.id_rt = kk.id_rt', 'left')
+            ->where('u.siks_sync_status', 'synced')
+            ->where('u.siks_desil_last', null)
+            ->whereIn('u.status', ['draft', 'submitted', 'verified', 'diverifikasi'])
+            ->groupStart()
+            ->where('kk.deleted_at', null)
+            ->orWhere('kk.deleted_at', '0000-00-00 00:00:00')
+            ->groupEnd()
+            ->where('NOT EXISTS (SELECT 1 FROM dtsen_usulan u2 WHERE u2.dtsen_kk_id = u.dtsen_kk_id AND u2.status IN (\'draft\',\'submitted\',\'verified\',\'diverifikasi\') AND u2.id > u.id)', null, false);
+
+        if (!empty($kodeDesa)) {
+            $builder->where('rt.kode_desa', $kodeDesa);
+        }
+
+        return (int) $builder->countAllResults();
+    }
+
+    /**
+     * Tandai pengecekan Desil manual selesai pada baris dtsen_usulan milik KK terkait.
+     */
+    private function resolveManualDesilCheckRows($db, int $idKk, int $desilValue, string $notePrefix): void
+    {
+        if (!$db->fieldExists('siks_sync_status', 'dtsen_usulan')) {
+            return;
+        }
+
+        $pendingRows = $db->table('dtsen_usulan')
+            ->select('id, siks_sync_note')
+            ->where('dtsen_kk_id', $idKk)
+            ->where('siks_sync_status', 'synced')
+            ->where('siks_desil_last', null)
+            ->get()
+            ->getResultArray();
+
+        foreach ($pendingRows as $row) {
+            $oldNote = trim((string) ($row['siks_sync_note'] ?? ''));
+            $newNote = $oldNote !== ''
+                ? $oldNote . ' | ' . $notePrefix . ' Desil ' . $desilValue
+                : $notePrefix . ' Desil ' . $desilValue;
+
+            $db->table('dtsen_usulan')
+                ->where('id', (int) $row['id'])
+                ->update([
+                    'siks_desil_last' => $desilValue,
+                    'siks_sync_note'  => mb_substr($newNote, 0, 2000),
+                ]);
+        }
     }
 
     // 🟡 Halaman 2: Draft Pembaruan
@@ -241,16 +302,17 @@ class DtsenSe extends Controller
             // RW/RT dropdown tetap murni filter manual UI; karantina wilayah petugas
             // ditangani oleh wilayah_tugas / level + role_id di model (tidak lagi menimpa filter RW).
             $filter = [
-                'kode_desa'     => $kodeDesa,
-                'wilayah_tugas' => $scope['wilayah_tugas'],
-                'level'         => $scope['level'],
-                'role_id'       => $scope['role_id'],
-                'rw'            => $filterClient['rw']     ?? null,
-                'rt'            => $filterClient['rt']     ?? null,
-                'status'        => $filterClient['status']    ?? null,
-                'desil'         => $filterClient['desil']     ?? null,
-                'perlinsos'     => $filterClient['perlinsos'] ?? null,
-                'bansos'        => $filterClient['bansos']    ?? null,
+                'kode_desa'        => $kodeDesa,
+                'wilayah_tugas'    => $scope['wilayah_tugas'],
+                'level'            => $scope['level'],
+                'role_id'          => $scope['role_id'],
+                'rw'               => $filterClient['rw']               ?? null,
+                'rt'               => $filterClient['rt']               ?? null,
+                'status'           => $filterClient['status']           ?? null,
+                'desil'            => $filterClient['desil']            ?? null,
+                'perlinsos'        => $filterClient['perlinsos']        ?? null,
+                'bansos'           => $filterClient['bansos']           ?? null,
+                'cek_desil_manual' => $filterClient['cek_desil_manual'] ?? null,
             ];
 
             // 5️⃣ AMBIL DATA
@@ -446,7 +508,8 @@ class DtsenSe extends Controller
             $draw = $this->request->getVar('draw');
 
             $responsePayload = [
-                'data' => $dataKeluarga
+                'data'                     => $dataKeluarga,
+                'manual_desil_check_count' => $this->countManualDesilCheck($kodeDesa),
             ];
 
             if ($draw) {
@@ -558,6 +621,8 @@ class DtsenSe extends Controller
                 ]);
             }
 
+            $this->resolveManualDesilCheckRows($db, $idKk, $kategoriDesil, 'Dicek manual via Update Desil:');
+
             $db->transCommit();
 
             $histRows = $db->table('dtsen_desil_history')
@@ -574,10 +639,11 @@ class DtsenSe extends Controller
             ], $histRows);
 
             return $this->response->setJSON([
-                'status'         => 'success',
-                'id_kk'          => $idKk,
-                'kategori_desil' => $kategoriDesil,
-                'history'        => $history,
+                'status'                   => 'success',
+                'id_kk'                    => $idKk,
+                'kategori_desil'           => $kategoriDesil,
+                'history'                  => $history,
+                'manual_desil_check_count' => $this->countManualDesilCheck($session->get('kode_desa')),
             ]);
         } catch (\Throwable $e) {
 
@@ -588,6 +654,56 @@ class DtsenSe extends Controller
                 'message' => 'Terjadi kesalahan: ' . $e->getMessage()
             ]);
         }
+    }
+
+    /**
+     * Tandai cek desil manual selesai bila Desil SINDEN sudah sesuai dengan SIKS-NG.
+     */
+    public function ackDesilCheck()
+    {
+        $session = session();
+        $role_id = (int) $session->get('role_id');
+        if ($role_id > 3) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'forbidden',
+                'message' => 'Anda tidak memiliki izin mengonfirmasi pengecekan desil.',
+            ]);
+        }
+
+        $idKk = (int) $this->request->getPost('id_kk');
+        if ($idKk <= 0) {
+            return $this->response->setJSON([
+                'status'  => 'error',
+                'message' => 'ID KK tidak valid.',
+            ]);
+        }
+
+        $seRow = $this->db->table('dtsen_se')
+            ->select('kategori_desil')
+            ->where('id_kk', $idKk)
+            ->orderBy('id_se', 'DESC')
+            ->get()
+            ->getRowArray();
+
+        $currentDesil = isset($seRow['kategori_desil']) && is_numeric($seRow['kategori_desil'])
+            ? (int) $seRow['kategori_desil']
+            : null;
+
+        if ($currentDesil === null || $currentDesil < 0 || $currentDesil > 10) {
+            return $this->response->setJSON([
+                'status'  => 'error',
+                'message' => 'Desil SINDEN masih kosong. Silakan gunakan tombol Update Desil untuk mengisinya.',
+            ]);
+        }
+
+        $this->resolveManualDesilCheckRows($this->db, $idKk, $currentDesil, 'Dikonfirmasi manual sesuai');
+
+        return $this->response->setJSON([
+            'status'                   => 'success',
+            'id_kk'                    => $idKk,
+            'kategori_desil'           => $currentDesil,
+            'manual_desil_check_count' => $this->countManualDesilCheck($session->get('kode_desa')),
+        ]);
     }
 
     public function deleteKeluarga()

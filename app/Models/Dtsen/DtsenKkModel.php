@@ -222,8 +222,13 @@ class DtsenKkModel extends Model
         $ids = array_column($keluarga, 'id_kk');
         $idSet = array_fill_keys($ids, true);
 
+        $hasSiksCols = $db->fieldExists('siks_sync_status', 'dtsen_usulan');
+        $usulanSelect = $hasSiksCols
+            ? 'id, dtsen_kk_id, status, payload, siks_sync_status, siks_desil_last, siks_sync_note, siks_synced_at'
+            : 'id, dtsen_kk_id, status, payload';
+
         $usulanBuilder = $db->table('dtsen_usulan')
-            ->select('id, dtsen_kk_id, status, payload')
+            ->select($usulanSelect)
             ->whereIn('status', ['draft', 'submitted', 'verified', 'diverifikasi'])
             ->orderBy('id', 'DESC');
 
@@ -249,6 +254,10 @@ class DtsenKkModel extends Model
         foreach ($keluarga as &$row) {
             $row['usulan_status'] = null;
             $row['is_submitted_ready'] = 0;
+            $row['usulan_id'] = null;
+            $row['siks_manual_desil_check'] = 0;
+            $row['siks_sync_note'] = null;
+            $row['siks_synced_at'] = null;
 
             if (!isset($usulanMap[$row['id_kk']])) continue;
 
@@ -274,7 +283,15 @@ class DtsenKkModel extends Model
             }
 
             // Simpan status yang sudah dinormalkan ke array row
+            $row['usulan_id'] = (int) $u['id'];
             $row['usulan_status'] = $dbStatus;
+            if ($hasSiksCols) {
+                $row['siks_sync_note'] = $u['siks_sync_note'] ?? null;
+                $row['siks_synced_at'] = $u['siks_synced_at'] ?? null;
+                $isManualCheck = ($u['siks_sync_status'] ?? '') === 'synced'
+                    && ($u['siks_desil_last'] === null || $u['siks_desil_last'] === '');
+                $row['siks_manual_desil_check'] = $isManualCheck ? 1 : 0;
+            }
 
             // 🚀 PERBAIKAN: Evaluasi kelengkapan payload menggunakan status yang sudah dinormalkan
             if (in_array($dbStatus, ['draft', 'submitted'], true)) {
@@ -385,6 +402,12 @@ class DtsenKkModel extends Model
                 }
 
                 return true;
+            }));
+        }
+
+        if (!empty($filter['cek_desil_manual']) && !in_array((string) $filter['cek_desil_manual'], ['0', 'false'], true)) {
+            $keluarga = array_values(array_filter($keluarga, static function ($row) {
+                return (int) ($row['siks_manual_desil_check'] ?? 0) === 1;
             }));
         }
 

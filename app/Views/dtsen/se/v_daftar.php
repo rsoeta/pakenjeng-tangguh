@@ -121,6 +121,13 @@
                                     <div class="d-flex flex-wrap gap-2 justify-content-end align-items-center">
                                         <!-- batasi akses hanya untuk role_id <4 -->
                                         <?php if ($role_id < 4): ?>
+                                            <button type="button"
+                                                id="btnFilterCekDesil"
+                                                class="btn btn-outline-warning btn-sm shadow-sm text-dark"
+                                                title="Filter cepat KK hasil sinkronisasi SIKS-NG yang Desil live-nya belum terbaca">
+                                                <i class="fas fa-clipboard-check me-1"></i> Perlu Cek Desil Manual
+                                                <span class="badge bg-danger ms-1" id="badgeCekDesilCount"><?= (int) ($manual_desil_check_count ?? 0) ?></span>
+                                            </button>
                                             <button id="btnSyncGlobal"
                                                 class="btn btn-outline-success btn-sm shadow-sm"
                                                 title="Sinkronisasi seluruh desil nasional dengan histori SINDEN berdasarkan periode rilis resmi">
@@ -278,6 +285,15 @@ $isEditableUser = ($roleId <= 4);
 <script>
     $(document).ready(function() {
 
+        function escapeHtmlAttr(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+        }
+
         // =========================
         // 🔎 FILTER STATE (GLOBAL)
         // =========================
@@ -289,7 +305,8 @@ $isEditableUser = ($roleId <= 4);
             status: '',
             perlinsos: '',
             desil: '',
-            bansos: ''
+            bansos: '',
+            cek_desil_manual: ''
         };
 
         // 🔐 Daftar RW mengikuti wilayah tugas (akun petugas / petugas yang dipilih admin)
@@ -342,6 +359,9 @@ $isEditableUser = ($roleId <= 4);
                     console.log('📤 Minta Data (POST) dengan Filter:', d.filter);
                 },
                 dataSrc: function(json) {
+                    if (json && json.manual_desil_check_count !== undefined) {
+                        $('#badgeCekDesilCount').text(json.manual_desil_check_count);
+                    }
                     const rows = (json && json.data) ? json.data : [];
                     rows.forEach(function(r) {
                         if (r.id_kk !== undefined) {
@@ -523,11 +543,20 @@ $isEditableUser = ($roleId <= 4);
                 // 🔹 Desil
                 {
                     data: 'kategori_desil',
-                    className: 'text-start',
-                    render: d => {
+                    className: 'text-start text-nowrap',
+                    render: (d, type, row) => {
+                        if (type === 'filter' || type === 'sort') {
+                            return d ?? '';
+                        }
+
+                        const manualNote = escapeHtmlAttr(row.siks_sync_note || 'Desil live SIKS-NG belum terbaca — cek manual via Update Desil.');
+                        const manualBadge = Number(row.siks_manual_desil_check) === 1
+                            ? ` <span class="badge bg-warning text-dark ms-1" title="${manualNote}"><i class="fas fa-exclamation-triangle"></i> Cek Manual</span>`
+                            : '';
+
                         // 🚀 PERBAIKAN: Pastikan 0 tidak terdeteksi sebagai "Belum"
                         if (d === null || d === '' || d === undefined) {
-                            return '<span class="badge bg-secondary">Belum</span>';
+                            return `<span class="badge bg-secondary">Belum</span>${manualBadge}`;
                         }
 
                         const n = parseInt(d);
@@ -537,7 +566,7 @@ $isEditableUser = ($roleId <= 4);
                         else if (n <= 3) warna = 'success';
                         else if (n <= 5) warna = 'warning';
 
-                        return `<span class="badge bg-${warna}">${n}</span>`;
+                        return `<span class="badge bg-${warna}">${n}</span>${manualBadge}`;
                     }
                 },
 
@@ -581,6 +610,7 @@ $isEditableUser = ($roleId <= 4);
                     render: row => {
 
                         let btnInputDesil = '';
+                        let btnAckManual = '';
 
                         if (row.can_input_desil) {
                             btnInputDesil = `
@@ -588,14 +618,26 @@ $isEditableUser = ($roleId <= 4);
                                     data-bs-toggle="offcanvas"
                                     data-bs-target="#offcanvasChartDesil"
                                     data-id="${row.id_kk}"
-                                    data-nama="${row.kepala_keluarga}"
-                                    data-nokk="${row.no_kk}"
-                                    data-alamat="${row.alamat}"
+                                    data-nama="${escapeHtmlAttr(row.kepala_keluarga)}"
+                                    data-nokk="${escapeHtmlAttr(row.no_kk)}"
+                                    data-alamat="${escapeHtmlAttr(row.alamat)}"
                                     data-desil="${row.kategori_desil ?? ''}"
                                     title="Riwayat & Update Desil">
                                     <i class="fas fa-balance-scale"></i>
                                 </button>
                             `;
+
+                            if (Number(row.siks_manual_desil_check) === 1) {
+                                btnAckManual = `
+                                    <button type="button" class="btn btn-outline-success btn-sm btnAckManualDesil me-1"
+                                        data-id="${row.id_kk}"
+                                        data-nama="${escapeHtmlAttr(row.kepala_keluarga)}"
+                                        data-desil="${row.kategori_desil ?? ''}"
+                                        title="Tandai cek Desil manual selesai (Desil SINDEN sudah sesuai SIKS-NG)">
+                                        <i class="fas fa-check"></i>
+                                    </button>
+                                `;
+                            }
                         }
 
                         const detailId = row.id_kk_encoded || row.id_kk;
@@ -606,6 +648,7 @@ $isEditableUser = ($roleId <= 4);
                             </a>
 
                             ${btnInputDesil}
+                            ${btnAckManual}
 
                             <button class="btn btn-outline-danger btn-sm btnDeleteKeluarga"
                                 data-id="${row.id_kk}">
@@ -711,9 +754,79 @@ $isEditableUser = ($roleId <= 4);
             filterKeluarga.perlinsos = '';
             filterKeluarga.desil = '';
             filterKeluarga.bansos = '';
+            filterKeluarga.cek_desil_manual = '';
+            $('#btnFilterCekDesil')
+                .removeClass('btn-warning fw-bold')
+                .addClass('btn-outline-warning text-dark');
 
             // Tembak Reload
             $('#tableKeluarga').DataTable().ajax.reload(null, false);
+        });
+
+        // 3b. Quick Filter: Perlu Cek Desil Manual
+        $(document).on('click', '#btnFilterCekDesil', function() {
+            const nextActive = filterKeluarga.cek_desil_manual !== '1';
+            filterKeluarga.cek_desil_manual = nextActive ? '1' : '';
+            $(this)
+                .toggleClass('btn-warning fw-bold', nextActive)
+                .toggleClass('btn-outline-warning text-dark', !nextActive);
+            $('#tableKeluarga').DataTable().ajax.reload(null, true);
+        });
+
+        // 3c. Konfirmasi cepat: Desil SINDEN sudah sesuai SIKS-NG (tanpa buka modal)
+        $(document).on('click', '.btnAckManualDesil', function() {
+            const btn = $(this);
+            const idKk = btn.attr('data-id');
+            const nama = btn.attr('data-nama') || 'Keluarga ini';
+            const desil = btn.attr('data-desil');
+            if (!idKk) return;
+
+            if (desil === '' || desil === undefined || desil === null) {
+                Swal.fire('Desil Masih Kosong', 'Gunakan tombol Update Desil (ikon timbangan) untuk mengisi nilai Desil terlebih dahulu.', 'info');
+                return;
+            }
+
+            Swal.fire({
+                title: 'Tandai Sudah Dicek?',
+                text: `Konfirmasi Desil ${desil} untuk ${nama} sudah sesuai dengan SIKS-NG?`,
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: 'Ya, Sudah Sesuai',
+                cancelButtonText: 'Batal'
+            }).then((result) => {
+                if (!result.isConfirmed) return;
+                btn.prop('disabled', true);
+                $.ajax({
+                    url: '/dtsen-se/ack-desil-check',
+                    type: 'POST',
+                    data: { id_kk: idKk },
+                    dataType: 'json',
+                    success: function(res) {
+                        if (res && res.status === 'success') {
+                            if (res.manual_desil_check_count !== undefined) {
+                                $('#badgeCekDesilCount').text(res.manual_desil_check_count);
+                            }
+                            Swal.fire({
+                                icon: 'success',
+                                title: 'Terkonfirmasi',
+                                text: 'Status cek Desil manual selesai.',
+                                timer: 1300,
+                                showConfirmButton: false,
+                                toast: true,
+                                position: 'top'
+                            });
+                            $('#tableKeluarga').DataTable().ajax.reload(null, false);
+                        } else {
+                            btn.prop('disabled', false);
+                            Swal.fire('Gagal', (res && res.message) || 'Gagal mengonfirmasi pengecekan.', 'error');
+                        }
+                    },
+                    error: function() {
+                        btn.prop('disabled', false);
+                        Swal.fire('Error', 'Gagal menghubungi server.', 'error');
+                    }
+                });
+            });
         });
 
         // 4. Tombol Muat Ulang & Tambah
@@ -1091,6 +1204,12 @@ $isEditableUser = ($roleId <= 4);
                         // 🚀 INSTAN (0ms): Langsung perbarui grafik & baris tabel di memori tanpa reload AJAX tabel
                         const updatedDesil = (res.kategori_desil !== undefined) ? res.kategori_desil : selectedDesil;
                         applyInstantDesilUpdate(res.id_kk || currentOffcanvasKkId, updatedDesil, res.history);
+                        if (res.manual_desil_check_count !== undefined) {
+                            $('#badgeCekDesilCount').text(res.manual_desil_check_count);
+                        }
+                        if (filterKeluarga.cek_desil_manual === '1') {
+                            $('#tableKeluarga').DataTable().ajax.reload(null, false);
+                        }
                     } else {
                         // Jika ada validasi error dari server
                         Swal.fire({

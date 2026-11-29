@@ -130,6 +130,7 @@ $routes->group('dtsen-usulan', ['namespace' => 'App\Controllers', 'filter' => ['
 $routes->group('dtsen-se', ['filter' => ['authfilterdtks', 'globalview', 'menufilterdtks']], function ($routes) {
 	$routes->get('/', 'Dtsen\DtsenSe::index');
 	$routes->post('update-desil', 'Dtsen\DtsenSe::updateDesil');
+	$routes->post('ack-desil-check', 'Dtsen\DtsenSe::ackDesilCheck');
 	$routes->post('tabel_data', 'Dtsen\DtsenSe::tabel_data');
 	$routes->post('delete', 'Dtsen\DtsenSe::deleteKeluarga');
 	$routes->post('restore', 'Dtsen\DtsenSe::restoreKeluarga');
