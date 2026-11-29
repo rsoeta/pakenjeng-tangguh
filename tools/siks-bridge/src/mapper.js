@@ -12,6 +12,21 @@ export function parseNumber(val) {
   return cleaned ? Number(cleaned) : 0;
 }
 
+/**
+ * Mengurai jumlah unit aset (bilangan bulat murni).
+ * String rentang lama SINDEN seperti "KURANG DARI 1000 M2", "1000-5000 M2", atau "TIDAK MEMILIKI"
+ * tampil sebagai kosong/NULL pada <input type="number"> SINDEN dan harus dianggap 0 (Tidak).
+ */
+export function parseAsetQty(val) {
+  if (val === null || val === undefined || val === '') return 0;
+  if (typeof val === 'number') {
+    return Number.isFinite(val) && val > 0 ? Math.trunc(val) : 0;
+  }
+  const s = String(val).trim();
+  if (!/^\d+$/.test(s)) return 0;
+  return Number(s);
+}
+
 export function parseDecimal(val) {
   if (val === null || val === undefined || val === '') return 0;
   if (typeof val === 'number') return Number.isFinite(val) ? val : 0;

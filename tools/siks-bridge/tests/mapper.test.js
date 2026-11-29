@@ -27,6 +27,7 @@ import {
   mapStatusPekerjaan,
   mapSumberAir,
   mapSumberListrik,
+  parseAsetQty,
   parseDecimal,
 } from '../src/mapper.js';
 
@@ -110,4 +111,17 @@ test('decideDesilAction mengikuti koreksi operator', () => {
   assert.equal(decideDesilAction(4, 6), 'update_desil');
   assert.equal(decideDesilAction(4, null), 'update_desil');
   assert.equal(decideDesilAction(null, 6), 'manual_check_required');
+});
+
+test('parseAsetQty mengabaikan string rentang lama SINDEN (KURANG DARI 1000 M2, TIDAK MEMILIKI)', () => {
+  assert.equal(parseAsetQty(null), 0);
+  assert.equal(parseAsetQty(''), 0);
+  assert.equal(parseAsetQty('TIDAK MEMILIKI'), 0);
+  assert.equal(parseAsetQty('KURANG DARI 1000 M2'), 0);
+  assert.equal(parseAsetQty('1000-5000 M2'), 0);
+  assert.equal(parseAsetQty('5000-10000 M2'), 0);
+  assert.equal(parseAsetQty('YA'), 0);
+  assert.equal(parseAsetQty('0'), 0);
+  assert.equal(parseAsetQty('2'), 2);
+  assert.equal(parseAsetQty(3), 3);
 });

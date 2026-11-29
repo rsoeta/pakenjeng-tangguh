@@ -25,6 +25,7 @@ import {
   mapSumberAir,
   mapSumberListrik,
   normalizeText,
+  parseAsetQty,
   parseDecimal,
   parseNumber,
   splitMultiList,
@@ -947,22 +948,17 @@ export class BpsFormFiller {
     const aset = item.aset || {};
     const d = this.config.actionDelayMs;
 
-    const jumlahLahan =
-      aset.luas_sawah === null || aset.luas_sawah === undefined || String(aset.luas_sawah).trim() === ''
-        ? 0
-        : parseNumber(aset.luas_sawah);
-
     const specs = [
-      { label: 'Tabung Gas 3 KG', match: /Tabung Gas 3 KG/i, qty: parseNumber(aset.tabung_gas_3kg) },
-      { label: 'Tabung Gas 5,5 KG', match: /Tabung Gas 5,5 KG/i, qty: parseNumber(aset.tabung_gas) },
-      { label: 'Kulkas', match: /Lemari Es|Kulkas/i, qty: parseNumber(aset.kulkas) },
-      { label: 'AC', match: /\bAC\b|Air Conditioner/i, qty: parseNumber(aset.ac) },
-      { label: 'Emas', match: /Emas|Perhiasan/i, qty: parseNumber(aset.emas) },
-      { label: 'Laptop', match: /Komputer|Laptop|Tablet/i, qty: parseNumber(aset.laptop) },
-      { label: 'Sepeda Motor', match: /Sepeda Motor/i, qty: parseNumber(aset.sepeda_motor), nilai: parseNumber(aset.nilai_sepeda_motor) },
-      { label: 'Mobil', match: /\bMobil\b/i, qty: parseNumber(aset.mobil), nilai: parseNumber(aset.nilai_mobil) },
-      { label: 'Rumah/Bangunan Lain', match: /Rumah\/Bangunan/i, qty: parseNumber(aset.rumah_lain), nilai: parseNumber(aset.nilai_rumah_lain) },
-      { label: 'Lahan Lainnya', match: /Lahan Lainnya/i, qty: jumlahLahan, nilai: parseNumber(aset.nilai_sawah) },
+      { label: 'Tabung Gas 3 KG', match: /Tabung Gas 3 KG/i, qty: parseAsetQty(aset.tabung_gas_3kg) },
+      { label: 'Tabung Gas 5,5 KG', match: /Tabung Gas 5,5 KG/i, qty: parseAsetQty(aset.tabung_gas) },
+      { label: 'Kulkas', match: /Lemari Es|Kulkas/i, qty: parseAsetQty(aset.kulkas) },
+      { label: 'AC', match: /\bAC\b|Air Conditioner/i, qty: parseAsetQty(aset.ac) },
+      { label: 'Emas', match: /Emas|Perhiasan/i, qty: parseAsetQty(aset.emas) },
+      { label: 'Laptop', match: /Komputer|Laptop|Tablet/i, qty: parseAsetQty(aset.laptop) },
+      { label: 'Sepeda Motor', match: /Sepeda Motor/i, qty: parseAsetQty(aset.sepeda_motor), nilai: parseNumber(aset.nilai_sepeda_motor) },
+      { label: 'Mobil', match: /\bMobil\b/i, qty: parseAsetQty(aset.mobil), nilai: parseNumber(aset.nilai_mobil) },
+      { label: 'Rumah/Bangunan Lain', match: /Rumah\/Bangunan/i, qty: parseAsetQty(aset.rumah_lain), nilai: parseNumber(aset.nilai_rumah_lain) },
+      { label: 'Lahan Lainnya', match: /Lahan Lainnya/i, qty: parseAsetQty(aset.luas_sawah), nilai: parseNumber(aset.nilai_sawah) },
     ];
 
     // Pilih kartu daun aset terlepas dari modifier kelas (.d-flex / .question-card-filled / error state)
