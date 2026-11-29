@@ -637,18 +637,58 @@ export class BpsFormFiller {
     // Geotag Lat & Lng + checkbox pernyataan (terkadang baru tampil setelah kesesuaian alamat dipilih)
     const geoCard = await findVisibleCard(page, /titik lokasi|koordinat|geotag|peta/i, 5000);
     if (geoCard && geo.lat && geo.lng) {
+      await scrollCenter(geoCard);
       const latInput = geoCard.locator('input[placeholder*="-6"], input[type="text"]').first();
       const lngInput = geoCard.locator('input[placeholder*="106"], input[type="text"]').nth(1);
       if (await latInput.isVisible().catch(() => false)) {
         await latInput.fill(String(geo.lat));
+        await latInput.dispatchEvent('input');
+        await latInput.dispatchEvent('change');
       }
       if (await lngInput.isVisible().catch(() => false)) {
         await lngInput.fill(String(geo.lng));
+        await lngInput.dispatchEvent('input');
+        await lngInput.dispatchEvent('change');
       }
-      const geoAgree = geoCard.locator('input[type="checkbox"]').first();
-      if ((await geoAgree.isVisible().catch(() => false)) && !(await geoAgree.isChecked().catch(() => false))) {
-        await geoAgree.check();
+      await pauseAction(page, d);
+    }
+
+    // Checkbox pernyataan titik lokasi rumah (#checkApakahDirumah berada pada card tersendiri di bawah peta)
+    const geoAgreeById = page.locator('#checkApakahDirumah').first();
+    await geoAgreeById.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
+    const geoAgreeLbl = page
+      .locator('label[for="checkApakahDirumah"], label:has-text("titik lokasi di peta sudah sesuai")')
+      .first();
+    const geoAgreeCard = await findVisibleCard(page, /titik lokasi di peta sudah sesuai/i, 1500);
+    const geoAgreeCheckbox = (await geoAgreeById.count().catch(() => 0)) > 0
+      ? geoAgreeById
+      : geoAgreeCard
+      ? geoAgreeCard.locator('input[type="checkbox"]').first()
+      : geoCard
+      ? geoCard.locator('input[type="checkbox"]').first()
+      : null;
+
+    if (geoAgreeCheckbox && (await geoAgreeCheckbox.count().catch(() => 0)) > 0) {
+      if (await geoAgreeCheckbox.isVisible().catch(() => false)) {
+        await scrollCenter(geoAgreeCheckbox);
+        if (!(await geoAgreeCheckbox.isChecked().catch(() => false))) {
+          await geoAgreeCheckbox.check().catch(async () => {
+            if (await geoAgreeLbl.isVisible().catch(() => false)) {
+              await geoAgreeLbl.click();
+            }
+          });
+          await pauseAction(page, d);
+        }
+      } else if (await geoAgreeLbl.isVisible().catch(() => false)) {
+        await scrollCenter(geoAgreeLbl);
+        if (!(await geoAgreeCheckbox.isChecked().catch(() => false))) {
+          await geoAgreeLbl.click();
+          await pauseAction(page, d);
+        }
       }
+    } else if (await geoAgreeLbl.isVisible().catch(() => false)) {
+      await scrollCenter(geoAgreeLbl);
+      await geoAgreeLbl.click();
       await pauseAction(page, d);
     }
 
