@@ -1516,29 +1516,53 @@ class PembaruanKeluarga extends BaseController
             // =======================================================
             // 🔔 6. JADWALKAN PENGINGAT (REMINDER LOG)
             // =======================================================
-            // Cek apakah sudah ada reminder yang pending untuk KK ini
-            $existingReminder = $this->db->table('dtsen_kk_reminder_log')
+            $createdAt = date('Y-m-d H:i:s');
+            $dueDate   = date('Y-m-d H:i:s', strtotime('+3 months', strtotime($createdAt)));
+
+            // Pastikan admin_id valid (jika sesi tidak tersedia, fallback ke pemilik usulan agar tetap terbaca di monitor)
+            $adminId = is_numeric($userId) ? (int) $userId : 0;
+            if ($adminId <= 0) {
+                $fallbackUser = $usulan['updated_by'] ?? ($usulan['created_by'] ?? 0);
+                $adminId = is_numeric($fallbackUser) ? (int) $fallbackUser : 0;
+            }
+
+            // Tutup/rapikan log pending lama milik KK ini agar tidak memicu WA/BA ganda, lalu selalu buat log baru
+            $existingPending = $this->db->table('dtsen_kk_reminder_log')
                 ->where('kk_id', $idKk)
                 ->where('status', 'pending')
                 ->get()
-                ->getRowArray();
+                ->getResultArray();
 
-            if (!$existingReminder) {
-                // 🚀 KOREKSI: Buat jadwal baru (3 bulan dari sekarang)
-                $createdAt = date('Y-m-d H:i:s');
-                $dueDate   = date('Y-m-d H:i:s', strtotime('+3 months', strtotime($createdAt)));
-
-                // Pastikan admin_id valid (jika string 'system', kita ganti jadi 0)
-                $adminId = is_numeric($userId) ? $userId : 0;
-
-                $this->db->table('dtsen_kk_reminder_log')->insert([
-                    'kk_id'      => $idKk,
-                    'admin_id'   => $adminId,
-                    'due_date'   => $dueDate,
-                    'status'     => 'pending',
-                    'created_at' => $createdAt
-                ]);
+            $printedPendingIds   = [];
+            $unprintedPendingIds = [];
+            foreach ($existingPending as $rem) {
+                if (!empty($rem['ba_id']) || !empty($rem['is_ba_printed'])) {
+                    $printedPendingIds[] = (int) $rem['id'];
+                } else {
+                    $unprintedPendingIds[] = (int) $rem['id'];
+                }
             }
+
+            if (!empty($printedPendingIds)) {
+                $this->db->table('dtsen_kk_reminder_log')
+                    ->whereIn('id', $printedPendingIds)
+                    ->update(['status' => 'sent']);
+            }
+            if (!empty($unprintedPendingIds)) {
+                $this->db->table('dtsen_kk_reminder_log')
+                    ->whereIn('id', $unprintedPendingIds)
+                    ->delete();
+            }
+
+            $this->db->table('dtsen_kk_reminder_log')->insert([
+                'kk_id'         => $idKk,
+                'admin_id'      => $adminId,
+                'due_date'      => $dueDate,
+                'status'        => 'pending',
+                'is_ba_printed' => 0,
+                'ba_id'         => null,
+                'created_at'    => $createdAt,
+            ]);
 
             $this->db->transCommit();
             return [
