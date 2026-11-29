@@ -3070,6 +3070,10 @@ class PembaruanKeluarga extends BaseController
                 'siks_sync_note'   => ($status === 'pending' && ($note === null || $note === '')) ? null : $note,
             ];
 
+            if (in_array($status, ['error', 'hold_manual'], true)) {
+                $updateData['updated_at'] = date('Y-m-d H:i:s');
+            }
+
             if ($desilRaw !== null && $desilRaw !== '' && is_numeric($desilRaw)) {
                 $desilInt = (int) $desilRaw;
                 if ($desilInt >= 1 && $desilInt <= 10) {

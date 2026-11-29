@@ -335,7 +335,33 @@ export class BpsFormFiller {
     const geo = item.geo || {};
     const d = this.config.actionDelayMs;
 
-    // Konfirmasi Provinsi & Kabupaten jika diminta ulang oleh BPS
+    // Helper pilih provinsi acak lain lalu kembali memilih provinsi target agar daftar Kabupaten/Kota memuat ulang saat jaringan lambat
+    const pickRandomOtherAndRestore = async (card, targetName, waitAfterMs = 900) => {
+      if (!card || !targetName) return;
+      const allLbls = card.locator('label');
+      const lblCount = await allLbls.count();
+      const targetLbl = await selectBestLabelOption(allLbls, targetName);
+      const candidates = [];
+
+      for (let i = 0; i < lblCount; i++) {
+        const alt = allLbls.nth(i);
+        if (!(await alt.isVisible().catch(() => false))) continue;
+        const altTxt = normalizeText(await alt.innerText().catch(() => ''));
+        if (!altTxt || altTxt.includes('lainnya') || altTxt === normalizeText(targetName)) continue;
+        candidates.push(alt);
+      }
+
+      if (candidates.length > 0) {
+        const picked = candidates[Math.floor(Math.random() * candidates.length)];
+        await picked.click();
+        await pauseAction(page, waitAfterMs);
+      }
+      if (targetLbl) {
+        await targetLbl.click();
+        await pauseAction(page, waitAfterMs);
+      }
+    };
+
     const ensureReconfirmed = async (card, targetName, labelErr) => {
       if (!card) return;
       if (targetName) {
@@ -347,40 +373,53 @@ export class BpsFormFiller {
       }
       const errVisible = await card.locator('.invalid-feedback:visible').first().isVisible().catch(() => false);
       if (errVisible) {
-        // Jika Vue belum memicu @change karena radio sudah tercentang, klik opsi lain sebentar lalu kembali
-        const allLbls = card.locator('label');
-        const lblCount = await allLbls.count();
-        let targetLbl = targetName ? await selectBestLabelOption(allLbls, targetName) : null;
-        if (!targetLbl) {
-          const checkedInp = card.locator('input[type="radio"]:checked').first();
-          const checkedId = await checkedInp.getAttribute('id').catch(() => '');
-          if (checkedId) {
-            const safeId = checkedId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-            targetLbl = card.locator(`label[for="${safeId}"]`).first();
-          }
-        }
-        for (let i = 0; i < lblCount; i++) {
-          const alt = allLbls.nth(i);
-          if (!(await alt.isVisible().catch(() => false))) continue;
-          const altTxt = normalizeText(await alt.innerText().catch(() => ''));
-          if (!altTxt || altTxt.includes('lainnya')) continue;
-          if (targetName && altTxt === normalizeText(targetName)) continue;
-          await alt.click();
-          await pauseAction(page, 180);
-          if (targetLbl) {
-            await targetLbl.click();
-            await pauseAction(page, d);
-          }
-          break;
-        }
+        await pickRandomOtherAndRestore(card, targetName, Math.max(700, d));
       }
     };
 
     const provCard = await findVisibleCard(page, /^Provinsi/i, 5000);
     await ensureReconfirmed(provCard, wil.provinsi, 'Provinsi');
 
-    const kabCard = await findVisibleCard(page, /^Kabupaten\/Kota/i, 5000);
-    await ensureReconfirmed(kabCard, wil.kabupaten, 'Kabupaten/Kota');
+    // Pastikan daftar Kabupaten/Kota sudah termuat sesuai Provinsi (bukan tertahan ACEH / provinsi acak saat jaringan lambat)
+    const kabCard = await findVisibleCard(page, /^Kabupaten\/Kota/i, 6000);
+    if (kabCard && wil.kabupaten) {
+      let kabMatched = false;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        // Tunggu sebentar jika opsi target belum muncul setelah ganti provinsi
+        const waitDeadline = Date.now() + 4500;
+        let foundInKab = await selectBestLabelOption(kabCard.locator('label'), wil.kabupaten);
+        while (!foundInKab && Date.now() < waitDeadline) {
+          const hasLainnya = (await kabCard.locator('label:has-text("Lainnya")').count().catch(() => 0)) > 0;
+          if (hasLainnya) {
+            const curTexts = normalizeText((await kabCard.locator('label').allInnerTexts().catch(() => [])).join(' '));
+            const isStuckAceh = curTexts.includes('aceh') && wil.provinsi && !normalizeText(wil.provinsi).includes('aceh');
+            if (!isStuckAceh) break;
+          }
+          await pauseAction(page, 350);
+          foundInKab = await selectBestLabelOption(kabCard.locator('label'), wil.kabupaten);
+        }
+
+        try {
+          await ensureReconfirmed(kabCard, wil.kabupaten, 'Kabupaten/Kota');
+          kabMatched = true;
+          break;
+        } catch (err) {
+          if (attempt < 2 && provCard && wil.provinsi) {
+            logWarn(
+              `[Step 1] Kabupaten "${wil.kabupaten}" belum muncul (${err.message}). Memuat ulang Provinsi acak -> "${wil.provinsi}" (percobaan ${attempt + 1}/2)...`
+            );
+            await pickRandomOtherAndRestore(provCard, wil.provinsi, 1000);
+          } else {
+            throw err;
+          }
+        }
+      }
+      if (!kabMatched) {
+        throw new FailSafeError(`Gagal memuat Kabupaten/Kota "${wil.kabupaten}" setelah reset Provinsi.`);
+      }
+    } else {
+      await ensureReconfirmed(kabCard, wil.kabupaten, 'Kabupaten/Kota');
+    }
 
     const kecCard = await findVisibleCard(page, /^Kecamatan/i, 8000);
     if (kecCard && wil.kecamatan) {

@@ -134,6 +134,56 @@ export class SindenClient {
     });
   }
 
+  /**
+   * Turunkan antrean ke urutan paling bawah di /pembaruan-keluarga/submitted
+   * dengan menekan #btnSimpanDataLokasi -> konfirmasi "Ya, Simpan Data!".
+   */
+  async bumpToBottomViaUi(usulanId) {
+    const tempPage = await this.context.newPage();
+    try {
+      await tempPage.goto(`${this.config.sindenUrl}/pembaruan-keluarga/lanjutkan/${usulanId}`, {
+        waitUntil: 'domcontentloaded',
+        timeout: this.config.stepTimeoutMs,
+      });
+
+      const saveBtn = tempPage.locator('#btnSimpanDataLokasi').first();
+      await saveBtn.waitFor({ state: 'visible', timeout: 10000 });
+
+      // Tunggu dropdown wilayah Capil terisi penuh sebelum submit agar lolos validasi client
+      await tempPage
+        .waitForFunction(
+          () => {
+            const v = document.querySelector('#rumah_village');
+            return v && v.value && v.value.trim() !== '';
+          },
+          null,
+          { timeout: 6000 }
+        )
+        .catch(() => {});
+
+      await saveBtn.scrollIntoViewIfNeeded().catch(() => {});
+      await saveBtn.click();
+
+      const confirmYaBtn = tempPage.locator('.swal2-container button.swal2-confirm').first();
+      await confirmYaBtn.waitFor({ state: 'visible', timeout: 8000 });
+
+      const saveRespPromise = tempPage
+        .waitForResponse((r) => r.url().includes('/pembaruan-keluarga/save-keluarga'), { timeout: 10000 })
+        .catch(() => null);
+
+      await confirmYaBtn.click();
+      await saveRespPromise;
+      await tempPage.waitForTimeout(500);
+      logInfo(`Usulan #${usulanId} diturunkan ke urutan bawah Submitted via #btnSimpanDataLokasi.`);
+      return true;
+    } catch (err) {
+      logWarn(`Gagal menurunkan usulan #${usulanId} via #btnSimpanDataLokasi: ${err.message}`);
+      return false;
+    } finally {
+      await tempPage.close().catch(() => {});
+    }
+  }
+
   async downloadPhotosToTmp(usulanId, fotoUrls = {}) {
     ensureRuntimeDirs();
     const page = await this.getPage();

@@ -138,10 +138,11 @@ async function main() {
         screenshot: shot,
       });
 
-      if (!(err instanceof SiksBlockedError) && !config.dryRun && items.length > 1) {
+      if (err instanceof SiksBlockedError) {
+        await sinden.bumpToBottomViaUi(item.usulan_id);
+        if (siksPage) await siksNav.dismissAnyOpenDialog(siksPage);
+      } else if (!config.dryRun && items.length > 1) {
         await siksNav.closeAfterSubmit(siksPage, bpsPage);
-      } else if (err instanceof SiksBlockedError && siksPage) {
-        await siksNav.dismissAnyOpenDialog(siksPage);
       }
     } finally {
       if (photoSession) photoSession.cleanup();
