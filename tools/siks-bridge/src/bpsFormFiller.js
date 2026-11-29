@@ -6,6 +6,7 @@ import {
   mapFasilitasBab,
   mapIjazahTertinggi,
   mapJenisAtap,
+  mapJenisBangunan,
   mapJenisDinding,
   mapJenisKelamin,
   mapJenisKloset,
@@ -22,6 +23,7 @@ import {
   mapSumberAir,
   mapSumberListrik,
   normalizeText,
+  parseDecimal,
   parseNumber,
   splitMultiList,
 } from './mapper.js';
@@ -181,24 +183,53 @@ async function selectRadioInCard(page, card, target, options = {}) {
   throw new FailSafeError(`Opsi "${target}" tidak ditemukan pada pertanyaan "${labelForError}".`);
 }
 
-async function fillTextAndSave(page, card, value, inputIndex = 0, actionDelay = 350) {
+async function fillTextInputOnly(page, card, value, inputIndex = 0) {
   if (!card) return false;
   await card.scrollIntoViewIfNeeded().catch(() => {});
-  const input = card.locator('input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), textarea').nth(inputIndex);
-  if (!(await input.isVisible().catch(() => false))) return false;
+  const input = card
+    .locator('input:not([type="radio"]):not([type="checkbox"]):not([type="file"]), textarea')
+    .nth(inputIndex);
+  try {
+    await input.waitFor({ state: 'visible', timeout: 2500 });
+  } catch {
+    return false;
+  }
   if (await input.isDisabled().catch(() => false)) return false;
 
   const strVal = String(value ?? '').trim();
   await input.fill('');
   await input.fill(strVal);
+  await input.dispatchEvent('input');
   await input.dispatchEvent('change');
   await pauseAction(page, 180);
 
+  // Fallback jika input bermasker (seperti 1111-1111-1111-1111) menolak .fill()
+  const actual = await input.inputValue().catch(() => '');
+  if (strVal !== '' && actual.replace(/\D+/g, '') === '' && /^\d+$/.test(strVal)) {
+    await input.click();
+    await input.fill('');
+    await input.pressSequentially(strVal, { delay: 15 });
+    await input.dispatchEvent('change');
+    await pauseAction(page, 180);
+  }
+  return true;
+}
+
+async function clickCardSave(page, card, actionDelay = 350) {
+  if (!card) return false;
   const saveBtn = card.locator('button.btn-regsosek:has-text("Simpan"), button:has-text("Simpan")').first();
   if ((await saveBtn.isVisible().catch(() => false)) && !(await saveBtn.isDisabled().catch(() => false))) {
     await saveBtn.click();
     await pauseAction(page, actionDelay);
+    return true;
   }
+  return false;
+}
+
+async function fillTextAndSave(page, card, value, inputIndex = 0, actionDelay = 350) {
+  const filled = await fillTextInputOnly(page, card, value, inputIndex);
+  if (!filled) return false;
+  await clickCardSave(page, card, actionDelay);
   return true;
 }
 
@@ -352,112 +383,232 @@ export class BpsFormFiller {
     const se = item.sosial_ekonomi || {};
     const d = this.config.actionDelayMs;
 
+    // 1. Jenis bangunan & keluarga lain dalam rumah
+    if (k.jenis_bangunan) {
+      const jbCard = await findVisibleCard(page, /jenis bangunan tempat tinggal/i, 4000);
+      if (jbCard) {
+        await selectRadioInCard(page, jbCard, mapJenisBangunan(k.jenis_bangunan), {
+          allowLainnya: true,
+          actionDelay: d,
+          labelForError: 'Jenis Bangunan',
+        });
+      }
+    }
+
+    const tinggalBersamaRaw = normalizeText(k.is_tinggal_bersama);
+    const adaKkLain = tinggalBersamaRaw === 'ya';
+    const bersamaCard = await findVisibleCard(page, /apakah ada keluarga lain yang tinggal/i, 4000);
+    if (bersamaCard && (tinggalBersamaRaw === 'ya' || tinggalBersamaRaw === 'tidak')) {
+      await selectRadioInCard(page, bersamaCard, adaKkLain ? /^Ya$/i : /^Tidak$/i, {
+        allowLainnya: false,
+        actionDelay: d + 200,
+        labelForError: 'Keluarga Lain Dalam Rumah',
+      });
+
+      if (adaKkLain) {
+        const jmlKk = parseNumber(k.jumlah_kk_dalam_rumah);
+        if (jmlKk > 0) {
+          const jmlKkCard = await findVisibleCard(
+            page,
+            /berapa jumlah keluarga.*tinggal dalam rumah|jumlah keluarga \(selain keluarga anda\)/i,
+            4000
+          );
+          if (jmlKkCard) {
+            await fillTextAndSave(page, jmlKkCard, jmlKk, 0, d + 200);
+          }
+        }
+
+        const kkLainList = splitMultiList(k.no_kk_lainnya)
+          .map((x) => x.replace(/\D+/g, ''))
+          .filter(Boolean);
+        if (kkLainList.length > 0) {
+          const kkLainCard = await findVisibleCard(
+            page,
+            /tuliskan nomor kk dari keluarga|nomor kk.*keluarga.*lain/i,
+            4000
+          );
+          if (kkLainCard) {
+            for (let i = 0; i < kkLainList.length; i++) {
+              await fillTextInputOnly(page, kkLainCard, kkLainList[i], i);
+            }
+            await clickCardSave(page, kkLainCard, d);
+          }
+        }
+      }
+    }
+
+    // 2. Jumlah orang dalam rumah
+    const jmlOrang = parseNumber(k.jumlah_orang_dalam_rumah);
+    if (jmlOrang > 0) {
+      const orangCard = await findVisibleCard(page, /berapa orang yang tinggal dalam 1 rumah/i, 4000);
+      if (orangCard) await fillTextAndSave(page, orangCard, jmlOrang, 0, d);
+    }
+
+    // 3. Status kepemilikan & bukti kepemilikan
+    const statusPemilik = mapStatusKepemilikan(k.status_kepemilikan || item.perumahan?.status_kepemilikan);
+    if (statusPemilik) {
+      const spCard = await findVisibleCard(page, /status kepemilikan bangunan tempat tinggal/i, 4000);
+      if (spCard) {
+        await selectRadioInCard(page, spCard, statusPemilik, {
+          allowLainnya: true,
+          actionDelay: d + 200,
+          labelForError: 'Status Kepemilikan',
+        });
+      }
+    }
+
+    const buktiPemilik = mapBuktiKepemilikan(k.bukti_kepemilikan);
+    if (buktiPemilik) {
+      const bkCard = await findVisibleCard(page, /bukti kepemilikan/i, 3000);
+      if (bkCard) {
+        await selectRadioInCard(page, bkCard, buktiPemilik, {
+          allowLainnya: true,
+          actionDelay: d,
+          labelForError: 'Bukti Kepemilikan',
+        });
+      }
+    }
+
+    // 4. Perkiraan harga sewa/bulan & luas lantai
+    const sewaVal = parseNumber(k.perkiraan_harga_sewa);
+    if (sewaVal > 0) {
+      const sewaCard = await findVisibleCard(page, /perkiraan harga sewa/i, 3000);
+      if (sewaCard) await fillTextAndSave(page, sewaCard, sewaVal, 0, d);
+    }
+
+    const luasVal = parseDecimal(k.luas_lantai);
+    if (luasVal > 0) {
+      const luasCard = await findVisibleCard(page, /luas lantai/i, 3000);
+      if (luasCard) await fillTextAndSave(page, luasCard, luasVal, 0, d);
+    }
+
+    // 5. Material rumah, sanitasi & air minum
     const radioFields = [
-      [/status kepemilikan bangunan tempat tinggal/i, mapStatusKepemilikan(k.status_kepemilikan || item.perumahan?.status_kepemilikan), 'Status Kepemilikan'],
-      [/bukti kepemilikan/i, mapBuktiKepemilikan(k.bukti_kepemilikan), 'Bukti Kepemilikan'],
       [/jenis lantai terluas/i, mapJenisLantai(k.jenis_lantai), 'Jenis Lantai'],
       [/kondisi lantai/i, mapKondisiMaterial(k.kondisi_lantai), 'Kondisi Lantai'],
       [/jenis dinding terluas/i, mapJenisDinding(k.jenis_dinding), 'Jenis Dinding'],
       [/kondisi dinding/i, mapKondisiMaterial(k.kondisi_dinding), 'Kondisi Dinding'],
       [/jenis atap terluas/i, mapJenisAtap(k.jenis_atap), 'Jenis Atap'],
       [/kondisi atap/i, mapKondisiMaterial(k.kondisi_atap), 'Kondisi Atap'],
-      [/sumber air minum utama/i, mapSumberAir(k.sumber_air), 'Sumber Air Minum'],
-      [/kepemilikan dan penggunaan fasilitas tempat buang air besar/i, mapFasilitasBab(s.fasilitas_bab), 'Fasilitas BAB'],
+      [/fasilitas tempat buang air besar|\bBAB\b/i, mapFasilitasBab(s.fasilitas_bab), 'Fasilitas BAB', true],
       [/jenis kloset/i, mapJenisKloset(s.jenis_kloset), 'Jenis Kloset'],
       [/tempat pembuangan akhir tinja/i, mapPembuanganTinja(s.pembuangan_tinja), 'Pembuangan Tinja'],
+      [/sumber air minum utama/i, mapSumberAir(k.sumber_air), 'Sumber Air Minum'],
       [/sumber penerangan utama/i, mapSumberListrik(k.sumber_listrik), 'Sumber Listrik'],
     ];
 
-    for (const [qRe, mappedVal, label] of radioFields) {
+    for (const [qRe, mappedVal, label, forceConfirm] of radioFields) {
       if (!mappedVal) continue;
-      const card = await findVisibleCard(page, qRe, 2500);
+      const card = await findVisibleCard(page, qRe, 3500);
       if (card) {
         await selectRadioInCard(page, card, mappedVal, {
           allowLainnya: true,
-          actionDelay: d,
+          forceConfirm: Boolean(forceConfirm),
+          actionDelay: d + (forceConfirm ? 250 : 0),
           labelForError: label,
         });
       }
     }
 
-    if (k.luas_lantai) {
-      const luasCard = await findVisibleCard(page, /luas lantai/i, 2500);
-      if (luasCard) await fillTextAndSave(page, luasCard, parseNumber(k.luas_lantai), 0, d);
+    // 6. Listrik: jumlah meteran -> IDPEL / No Meter / Daya per meteran
+    const dayaList = splitMultiList(k.daya_listrik);
+    const idpelList = splitMultiList(k.nomor_pelanggan);
+    const meterList = splitMultiList(k.nomor_meter);
+    const jmlMeteran = parseNumber(k.jumlah_meteran_listrik) || Math.max(dayaList.length, idpelList.length, meterList.length);
+
+    if (jmlMeteran > 0) {
+      const jmlMeterCard = await findVisibleCard(page, /jumlah meteran listrik/i, 3500);
+      if (jmlMeterCard) {
+        await fillTextAndSave(page, jmlMeterCard, jmlMeteran, 0, d + 250);
+      }
     }
 
-    // Listrik: meteran / IDPEL / daya
-    if (k.daya_listrik || k.nomor_pelanggan || k.nomor_meter) {
-      const dayaList = splitMultiList(k.daya_listrik);
-      const idpelList = splitMultiList(k.nomor_pelanggan);
-      const meterList = splitMultiList(k.nomor_meter);
+    const totalMeterLoops = Math.max(jmlMeteran, dayaList.length, idpelList.length, meterList.length);
+    for (let mIdx = 0; mIdx < totalMeterLoops; mIdx++) {
+      const meterRe = new RegExp(`daya pada meteran listrik ke-${mIdx + 1}\\b|daya pada meteran listrik|daya terpasang`, 'i');
+      const meterCard = await findVisibleCard(page, meterRe, 3500);
+      if (!meterCard) continue;
 
-      const idpelCard = await findVisibleCard(page, /IDPEL|nomor pelanggan/i, 2500);
-      if (idpelCard && idpelList.length > 0) {
-        for (let i = 0; i < idpelList.length; i++) {
-          await fillTextAndSave(page, idpelCard, idpelList[i], i, d);
-        }
+      if (idpelList[mIdx]) {
+        await fillTextInputOnly(page, meterCard, idpelList[mIdx], 0);
       }
-
-      const meterCard = await findVisibleCard(page, /nomor meter/i, 2500);
-      if (meterCard && meterList.length > 0) {
-        for (let i = 0; i < meterList.length; i++) {
-          await fillTextAndSave(page, meterCard, meterList[i], i, d);
-        }
+      if (meterList[mIdx]) {
+        await fillTextInputOnly(page, meterCard, meterList[mIdx], 1);
       }
-
-      const dayaCard = await findVisibleCard(page, /daya terpasang/i, 2500);
-      if (dayaCard && dayaList.length > 0) {
-        await selectRadioInCard(page, dayaCard, mapDayaListrik(dayaList[0]), {
+      if (dayaList[mIdx]) {
+        await selectRadioInCard(page, meterCard, mapDayaListrik(dayaList[mIdx]), {
           allowLainnya: true,
           actionDelay: d,
-          labelForError: 'Daya Listrik',
+          labelForError: `Daya Listrik ke-${mIdx + 1}`,
         });
       }
+      await clickCardSave(page, meterCard, d);
     }
 
-    // Pengeluaran rumah tangga
+    // 7. Pengeluaran rumah tangga
     const expFields = [
       [/pengeluaran.*listrik/i, se.pengeluaran_listrik],
       [/pengeluaran.*pulsa/i, se.pengeluaran_pulsa],
       [/pengeluaran.*internet/i, se.pengeluaran_internet],
-      [/makanan.*minuman|konsumsi makanan/i, se.pengeluaran_makan_mingguan],
-      [/non.?makanan.*sebulan|per bulan/i, se.pengeluaran_non_makan_bulanan],
-      [/non.?makanan.*setahun|per tahun/i, se.pengeluaran_non_makan_tahunan],
+      [/pengeluaran makanan.*seminggu|makanan keluarga selama seminggu|makanan.*minuman|konsumsi makanan/i, se.pengeluaran_makan_mingguan],
+      [/pengeluaran (?:bukan|non)[- ]?makanan.*sebulan|bukan makanan rutin keluarga selama sebulan/i, se.pengeluaran_non_makan_bulanan],
+      [/pengeluaran (?:bukan|non)[- ]?makanan.*setahun|bukan makanan rutin keluarga selama setahun/i, se.pengeluaran_non_makan_tahunan],
     ];
     for (const [qRe, rawVal] of expFields) {
       if (rawVal === null || rawVal === undefined || rawVal === '') continue;
-      const card = await findVisibleCard(page, qRe, 2000);
+      const card = await findVisibleCard(page, qRe, 2500);
       if (card) await fillTextAndSave(page, card, parseNumber(rawVal), 0, d);
     }
 
-    // Pendapatan (Ada / Tidak Ada + nominal + Simpan)
+    // 8. Pendapatan (Ada / Tidak Ada + tunggu input muncul + nominal + Simpan)
     const incFields = [
-      [/gaji|upah/i, se.pendapatan_gaji, 'Pendapatan Gaji'],
-      [/usaha/i, se.pendapatan_usaha, 'Pendapatan Usaha'],
-      [/pendapatan lainnya/i, se.pendapatan_lainnya, 'Pendapatan Lainnya'],
+      [/dari pekerjaan|gaji|upah/i, se.pendapatan_gaji, 'Pendapatan Gaji'],
+      [/dari usaha|pendapatan.*usaha/i, se.pendapatan_usaha, 'Pendapatan Usaha'],
+      [/penerimaan lain|pendapatan lainnya/i, se.pendapatan_lainnya, 'Pendapatan Lainnya'],
     ];
     for (const [qRe, rawVal, label] of incFields) {
-      const card = await findVisibleCard(page, qRe, 2000);
+      const card = await findVisibleCard(page, qRe, 2500);
       if (!card) continue;
       const num = parseNumber(rawVal);
       if (num > 0) {
-        await selectRadioInCard(page, card, /^Ada$/i, { allowLainnya: false, actionDelay: d, labelForError: label });
+        await selectRadioInCard(page, card, /^Ada$/i, { allowLainnya: false, actionDelay: d + 200, labelForError: label });
         await fillTextAndSave(page, card, num, 0, d);
       } else {
         await selectRadioInCard(page, card, /Tidak Ada/i, { allowLainnya: false, actionDelay: d, labelForError: label });
       }
     }
 
-    // Opsi B Disetujui: Unggah ulang 3 foto dari SINDEN ke slot BPS
-    const uploadInputs = page.locator('.upload-card input[type="file"]');
-    const uploadCount = await uploadInputs.count();
+    // 9. Opsi B Disetujui: Unggah ulang 3 foto dari SINDEN ke slot BPS
+    let uploadInputs = page.locator('.upload-card input[type="file"]');
+    let uploadCount = await uploadInputs.count();
+    if (uploadCount === 0) {
+      uploadInputs = page.locator('input[type="file"]');
+      uploadCount = await uploadInputs.count();
+    }
+
     const slotOrder = ['depan', 'dalam', 'kamar_mandi'];
     for (let i = 0; i < Math.min(uploadCount, slotOrder.length); i++) {
-      const filePath = photoFiles?.[slotOrder[i]];
-      if (!filePath) continue;
-      logInfo(`[Step 2] Mengunggah ulang foto slot "${slotOrder[i]}"`);
-      await uploadInputs.nth(i).setInputFiles(filePath);
-      await pauseAction(page, 1200);
+      const slot = slotOrder[i];
+      const filePath = photoFiles?.[slot];
+      if (!filePath) {
+        logWarn(`[Step 2] Foto slot "${slot}" tidak tersedia dari SINDEN, dilewati.`);
+        continue;
+      }
+
+      logInfo(`[Step 2] Mengunggah ulang foto slot "${slot}"`);
+      const inputEl = uploadInputs.nth(i);
+      await inputEl.scrollIntoViewIfNeeded().catch(() => {});
+
+      const uploadRespPromise = page
+        .waitForResponse(
+          (r) => r.url().includes('bps.go.id') && ['POST', 'PUT'].includes(r.request().method()),
+          { timeout: 10000 }
+        )
+        .catch(() => null);
+
+      await inputEl.setInputFiles(filePath);
+      await uploadRespPromise;
+      await pauseAction(page, 1500);
     }
 
     await assertZeroInvalidFeedback(page, 'Step 2 (Keterangan Perumahan)');

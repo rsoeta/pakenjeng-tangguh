@@ -3,21 +3,28 @@ import assert from 'node:assert/strict';
 import {
   buildSlsRegex,
   decideDesilAction,
+  mapBuktiKepemilikan,
   mapDayaListrik,
   mapDisabilitasFlags,
   mapFasilitasBab,
   mapIjazahTertinggi,
   mapJenisAtap,
+  mapJenisBangunan,
   mapJenisDinding,
   mapJenisKelamin,
   mapJenisKloset,
   mapJenisLantai,
+  mapKondisiMaterial,
   mapLapanganUsaha,
   mapPartisipasiSekolah,
+  mapPembuanganTinja,
   mapPenyakitKronis,
   mapStatusKeberadaan,
+  mapStatusKepemilikan,
   mapStatusPekerjaan,
+  mapSumberAir,
   mapSumberListrik,
+  parseDecimal,
 } from '../src/mapper.js';
 
 test('buildSlsRegex cocok dengan RT/RW meskipun nama dusun memiliki typo', () => {
@@ -28,6 +35,16 @@ test('buildSlsRegex cocok dengan RT/RW meskipun nama dusun memiliki typo', () =>
 });
 
 test('mapping perumahan SINDEN -> BPS menangani perbedaan ejaan dan kategori', () => {
+  assert.equal(parseDecimal('45.5'), 45.5);
+  assert.equal(parseDecimal('45,5'), 45.5);
+  assert.equal(mapJenisBangunan('Rumah Tunggal'), 'Rumah Tunggal');
+  assert.equal(mapStatusKepemilikan('Milik Sendiri'), 'Milik Sendiri');
+  assert.equal(mapBuktiKepemilikan('SHM'), 'SHM');
+  assert.equal(
+    mapBuktiKepemilikan('Surat bukti lainnya (Girik, Letter C, dll)'),
+    'Surat bukti lainnya (Girik, Letter C, dll)'
+  );
+  assert.equal(mapKondisiMaterial('Rusak Ringan'), 'Rusak Ringan');
   assert.equal(mapJenisLantai('Ubin/tegal/teraso'), 'Ubin/tegel/teraso');
   assert.equal(mapJenisLantai('Kayu'), 'Kayu/papan');
   assert.equal(mapJenisDinding('Kayu/papan/gypsum/GRC/calciboard'), 'Kayu/Papan/Gypsum/GRC/Calciboard');
@@ -41,6 +58,9 @@ test('mapping perumahan SINDEN -> BPS menangani perbedaan ejaan dan kategori', (
     'Ada, digunakan bersama oleh anggota keluarga dari beberapa rumah'
   );
   assert.equal(mapJenisKloset('Cemplung'), 'Cemplung/cubluk');
+  assert.equal(mapPembuanganTinja('Tangki septik'), 'Tangki septik');
+  assert.equal(mapPembuanganTinja('IPAL'), 'IPAL');
+  assert.equal(mapSumberAir('Air isi ulang'), 'Air isi ulang');
   assert.equal(mapSumberListrik('Listrik non-PLN'), 'Listrik Non-PLN');
   assert.equal(mapDayaListrik('1300'), '1.300 watt');
   assert.equal(mapDayaListrik('> 2200'), '> 2.200 watt');

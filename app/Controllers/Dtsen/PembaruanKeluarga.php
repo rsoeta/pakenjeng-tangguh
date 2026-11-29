@@ -2908,6 +2908,7 @@ class PembaruanKeluarga extends BaseController
                     kk.no_kk AS master_no_kk, kk.kepala_keluarga AS master_kepala,
                     r.kode_desa AS master_kode_desa, r.rw AS master_rw, r.rt AS master_rt,
                     r.latitude AS master_lat, r.longitude AS master_lng,
+                    r.foto_rumah AS master_foto_rumah, r.foto_rumah_dalam AS master_foto_dalam, r.foto_kamar_mandi AS master_foto_kamar_mandi,
                     se.kategori_desil
                 ')
                 ->join('dtsen_kk kk', 'kk.id_kk = u.dtsen_kk_id', 'left')
@@ -2958,7 +2959,16 @@ class PembaruanKeluarga extends BaseController
                 $sanitasi  = $perumahan['sanitasi'] ?? [];
                 $wilayah   = $perumahan['wilayah'] ?? [];
                 $geo       = $payload['geo'] ?? [];
-                $foto      = $payload['foto'] ?? [];
+                $foto      = is_array($payload['foto'] ?? null) ? $payload['foto'] : [];
+                if (empty($foto['depan']) && !empty($row['master_foto_rumah'])) {
+                    $foto['depan'] = $row['master_foto_rumah'];
+                }
+                if (empty($foto['dalam']) && !empty($row['master_foto_dalam'])) {
+                    $foto['dalam'] = $row['master_foto_dalam'];
+                }
+                if (empty($foto['kamar_mandi']) && empty($foto['mck']) && !empty($row['master_foto_kamar_mandi'])) {
+                    $foto['kamar_mandi'] = $row['master_foto_kamar_mandi'];
+                }
 
                 $noKk = trim((string) ($perumahan['no_kk'] ?? $row['no_kk_target'] ?? $row['master_no_kk'] ?? ''));
                 $noKkDigits = preg_replace('/\D+/', '', $noKk);

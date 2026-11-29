@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { TMP_DIR, ensureRuntimeDirs } from './config.js';
-import { logInfo } from './logger.js';
+import { logInfo, logWarn } from './logger.js';
 
 function getHost(urlStr) {
   try {
@@ -164,6 +164,8 @@ export class SindenClient {
         fs.writeFileSync(outPath, Buffer.from(result.base64, 'base64'));
         downloaded[slot] = outPath;
         createdPaths.push(outPath);
+      } else {
+        logWarn(`Gagal mengunduh foto slot "${slot}" (${absUrl}): HTTP ${result.status || 'unknown'}`);
       }
     }
 

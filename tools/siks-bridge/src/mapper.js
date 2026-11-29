@@ -12,6 +12,25 @@ export function parseNumber(val) {
   return cleaned ? Number(cleaned) : 0;
 }
 
+export function parseDecimal(val) {
+  if (val === null || val === undefined || val === '') return 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const normalized = String(val).trim().replace(',', '.').replace(/[^\d.]/g, '');
+  const num = Number(normalized);
+  return Number.isFinite(num) ? num : 0;
+}
+
+export function mapJenisBangunan(val) {
+  const norm = normalizeText(val);
+  if (!norm) return '';
+  if (norm.includes('rumah tunggal')) return 'Rumah Tunggal';
+  if (norm.includes('apartemen')) return 'Apartemen';
+  if (norm.includes('rumah susun')) return 'Rumah Susun';
+  if (norm.includes('rumah deret')) return 'Rumah Deret';
+  if (norm.includes('lain')) return 'Lainnya';
+  return String(val).trim();
+}
+
 export function splitMultiList(val) {
   if (Array.isArray(val)) {
     return val.map((v) => String(v).trim()).filter(Boolean);
@@ -40,9 +59,12 @@ export function buildSlsRegex(rt, rw) {
 export function mapStatusKepemilikan(val) {
   const norm = normalizeText(val);
   if (!norm) return '';
-  if (norm.includes('milik sendiri')) return 'Milik sendiri';
-  if (norm.includes('kontrak') || norm.includes('sewa')) return 'Kontrak/sewa';
-  if (norm.includes('bebas sewa') || norm.includes('menumpang')) return 'Bebas sewa';
+  if (norm.includes('milik sendiri')) return 'Milik Sendiri';
+  if (norm.includes('kontrak') || norm.includes('sewa')) {
+    if (norm.includes('bebas')) return 'Bebas Sewa';
+    return 'Kontrak/Sewa';
+  }
+  if (norm.includes('bebas sewa') || norm.includes('menumpang')) return 'Bebas Sewa';
   if (norm.includes('dinas')) return 'Dinas';
   if (norm.includes('lain')) return 'Lainnya';
   return String(val).trim();
@@ -51,17 +73,16 @@ export function mapStatusKepemilikan(val) {
 export function mapBuktiKepemilikan(val) {
   const norm = normalizeText(val);
   if (!norm) return '';
-  if (norm.includes('shm') || norm.includes('sertifikat hak milik') || norm.includes('atas nama anggota keluarga')) {
-    return 'SHM atas nama anggota keluarga';
+  if (norm === 'shm' || (norm.includes('shm') && !norm.includes('selain') && !norm.includes('bukan'))) {
+    return 'SHM';
   }
-  if (norm.includes('bukan shm') || norm.includes('atas nama selain') || norm.includes('shm bukan')) {
-    return 'SHM bukan atas nama anggota keluarga dengan perjanjian';
+  if (norm.includes('selain shm') || norm.includes('shgb') || norm.includes('shsrs') || norm.includes('bukan shm')) {
+    return 'Sertifikat selain SHM (SHGB, SHSRS)';
   }
-  if (norm.includes('surat lainnya') || norm.includes('girik') || norm.includes('akta') || norm.includes('petok')) {
-    return 'Lainnya';
+  if (norm.includes('surat') || norm.includes('girik') || norm.includes('letter c') || norm.includes('akta') || norm.includes('petok')) {
+    return 'Surat bukti lainnya (Girik, Letter C, dll)';
   }
-  if (norm.includes('tidak punya')) return 'Tidak punya';
-  if (norm.includes('lain')) return 'Lainnya';
+  if (norm.includes('tidak punya')) return 'Tidak Punya';
   return String(val).trim();
 }
 
@@ -117,15 +138,18 @@ export function mapJenisAtap(val) {
 export function mapKondisiMaterial(val) {
   const norm = normalizeText(val);
   if (!norm) return '';
-  if (norm.includes('bagus') || norm.includes('kualitas tinggi')) return 'Bagus/kualitas tinggi';
-  if (norm.includes('jelek') || norm.includes('kualitas rendah')) return 'Jelek/kualitas rendah';
+  if (norm === 'baik' || norm.includes('bagus') || norm.includes('kualitas tinggi')) return 'Baik';
+  if (norm.includes('rusak ringan')) return 'Rusak Ringan';
+  if (norm.includes('rusak sedang')) return 'Rusak Sedang';
+  if (norm.includes('rusak berat') || norm.includes('jelek') || norm.includes('kualitas rendah')) return 'Rusak Berat';
   return String(val).trim();
 }
 
 export function mapSumberAir(val) {
   const norm = normalizeText(val);
   if (!norm) return '';
-  if (norm.includes('bermerk') || norm.includes('isi ulang')) return 'Air kemasan bermerk/isi ulang';
+  if (norm.includes('bermerk')) return 'Air kemasan bermerk';
+  if (norm.includes('isi ulang')) return 'Air isi ulang';
   if (norm.includes('leding') || norm.includes('pdam')) return 'Leding';
   if (norm.includes('sumur bor') || norm.includes('pompa')) return 'Sumur bor/pompa';
   if (norm.includes('sumur terlindung')) return 'Sumur terlindung';
@@ -169,7 +193,8 @@ export function mapJenisKloset(val) {
 export function mapPembuanganTinja(val) {
   const norm = normalizeText(val);
   if (!norm) return '';
-  if (norm.includes('tangki septik') || norm.includes('ipal') || norm.includes('spal')) return 'Tangki septik/IPAL/SPAL';
+  if (norm.includes('tangki septik')) return 'Tangki septik';
+  if (norm.includes('ipal') || norm.includes('spal')) return 'IPAL';
   if (norm.includes('lubang tanah')) return 'Lubang tanah';
   if (norm.includes('kolam') || norm.includes('sawah') || norm.includes('sungai') || norm.includes('danau') || norm.includes('laut')) {
     return 'Kolam/sawah/sungai/danau/laut';
