@@ -617,19 +617,25 @@ export class BpsFormFiller {
       if (alamatCard) await fillTextAndSave(page, alamatCard, perum.alamat, 0, d);
     }
 
-    // Alamat sesuai KK
-    const sesuaiCard = await findVisibleCard(page, /apakah alamat di atas sesuai/i, 4000);
+    // Alamat sesuai KK (BPS terbaru: "Apakah alamat tempat tinggal saat ini sesuai dengan Kartu Keluarga?")
+    const sesuaiCard = await findVisibleCard(
+      page,
+      /apakah alamat .*sesuai dengan (?:kk|kartu keluarga)/i,
+      6000
+    );
     if (sesuaiCard) {
       const targetSesuai = normalizeText(perum.is_alamat_sesuai_kk) === 'tidak' ? 'Tidak sesuai' : 'Ya, sesuai';
       await selectRadioInCard(page, sesuaiCard, targetSesuai, {
         allowLainnya: false,
-        actionDelay: d,
+        actionDelay: d + 200,
         labelForError: 'Kesesuaian Alamat KK',
       });
+    } else {
+      throw new FailSafeError('Pertanyaan "Apakah alamat tempat tinggal saat ini sesuai dengan Kartu Keluarga?" tidak ditemukan di Step 1.');
     }
 
-    // Geotag Lat & Lng + checkbox pernyataan
-    const geoCard = await findVisibleCard(page, /titik lokasi|koordinat|geotag|peta/i, 4000);
+    // Geotag Lat & Lng + checkbox pernyataan (terkadang baru tampil setelah kesesuaian alamat dipilih)
+    const geoCard = await findVisibleCard(page, /titik lokasi|koordinat|geotag|peta/i, 5000);
     if (geoCard && geo.lat && geo.lng) {
       const latInput = geoCard.locator('input[placeholder*="-6"], input[type="text"]').first();
       const lngInput = geoCard.locator('input[placeholder*="106"], input[type="text"]').nth(1);
