@@ -68,11 +68,11 @@ async function findVisibleCard(page, matcher, timeoutMs = 8000) {
     for (let i = 0; i < count; i++) {
       const card = cards.nth(i);
       if (!(await card.isVisible().catch(() => false))) continue;
-      const qText = await card
-        .locator('.question')
-        .first()
-        .innerText()
-        .catch(async () => card.innerText().catch(() => ''));
+      const qLoc = card.locator('.question').first();
+      const qCount = await qLoc.count().catch(() => 0);
+      const qText = qCount > 0
+        ? await qLoc.innerText({ timeout: 500 }).catch(() => '')
+        : await card.innerText({ timeout: 500 }).catch(() => '');
       if (matchTarget(qText, matcher)) {
         return card;
       }
@@ -790,7 +790,9 @@ export class BpsFormFiller {
       if (pCard) await selectRadioInCard(page, pCard, partSekolah, { allowLainnya: false, actionDelay: d });
     }
 
-    const ijazah = mapIjazahTertinggi(edu.ijazah_tertinggi || id.pendidikan_terakhir);
+    const ijazah =
+      mapIjazahTertinggi(edu.ijazah_tertinggi) ||
+      mapIjazahTertinggi(id.pendidikan_terakhir);
     if (ijazah) {
       const iCard = await findVisibleCard(page, /ijazah.*sttb.*tertinggi|ijazah.*tertinggi|ijazah yang dimiliki/i, 1500);
       if (iCard) {

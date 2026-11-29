@@ -74,13 +74,17 @@ test('mapping anggota keluarga & pendidikan menormalisasi nilai SINDEN -> BPS', 
   assert.equal(mapJenisKelamin('L'), 'Laki-Laki');
   assert.equal(mapJenisKelamin('P'), 'Perempuan');
   assert.equal(mapHubunganKeluarga('Kepala Keluarga'), 'Kepala keluarga');
+  assert.equal(mapHubunganKeluarga('1'), 'Kepala keluarga');
+  assert.equal(mapHubunganKeluarga('3'), 'Istri/suami');
+  assert.equal(mapHubunganKeluarga('4'), 'Anak');
   assert.equal(mapStatusKawin('Belum kawin'), 'Belum Kawin');
+  assert.equal(mapStatusKawin('2'), 'Kawin/Nikah');
   assert.equal(mapRekeningAktif('Ya, untuk pribadi'), 'Ya untuk pribadi');
   assert.equal(mapPartisipasiSekolah('Belum Pernah Sekolah'), 'Tidak/belum pernah sekolah');
   assert.equal(mapIjazahTertinggi('MTS'), 'SMP/Sederajat');
   assert.equal(mapIjazahTertinggi('SMK'), 'SMA/Sederajat');
   assert.equal(mapIjazahTertinggi('DI/D2/D3'), 'Diploma (D1/D2/D3)');
-  assert.equal(mapIjazahTertinggi('Tidak Punya Ijazah SD'), 'Tidak punya ijazah SD');
+  assert.equal(mapIjazahTertinggi('Tidak Punya Ijazah SD'), 'Tidak Punya Ijazah SD');
   assert.equal(mapLapanganUsaha('Buruh Pertanian/Perkebunan'), 'Buruh Pertanian/Kehutanan');
   assert.equal(
     mapStatusPekerjaan('PNS/TNI/POLRI/BUMN/BUMD/Anggota Legislatif'),

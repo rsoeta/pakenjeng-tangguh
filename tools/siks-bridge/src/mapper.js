@@ -254,28 +254,33 @@ export function mapJenisKelamin(val) {
 }
 
 export function mapStatusKawin(val) {
-  const norm = normalizeText(val);
+  const raw = String(val ?? '').trim();
+  const norm = normalizeText(raw);
   if (!norm) return '';
-  if (norm.includes('belum kawin')) return 'Belum Kawin';
-  if (norm.includes('kawin') && !norm.includes('cerai') && !norm.includes('belum')) return 'Kawin/Nikah';
-  if (norm.includes('cerai hidup')) return 'Cerai Hidup';
-  if (norm.includes('cerai mati')) return 'Cerai Mati';
-  return String(val).trim();
+  if (raw === '1' || norm.includes('belum kawin')) return 'Belum Kawin';
+  if (raw === '2' || (norm.includes('kawin') && !norm.includes('cerai') && !norm.includes('belum'))) {
+    return 'Kawin/Nikah';
+  }
+  if (raw === '3' || norm.includes('cerai hidup')) return 'Cerai Hidup';
+  if (raw === '4' || norm.includes('cerai mati')) return 'Cerai Mati';
+  if (raw === '5' || norm.includes('tidak terdefinisi')) return '';
+  return raw;
 }
 
 export function mapHubunganKeluarga(val) {
-  const norm = normalizeText(val);
-  if (!norm) return '';
-  if (norm.includes('kepala')) return 'Kepala keluarga';
-  if (norm.includes('istri') || norm.includes('suami')) return 'Istri/suami';
-  if (norm === 'anak') return 'Anak';
-  if (norm.includes('menantu')) return 'Menantu';
-  if (norm.includes('cucu')) return 'Cucu';
-  if (norm.includes('orang tua') || norm.includes('mertua')) return 'Orang tua/mertua';
-  if (norm.includes('famili')) return 'Famili lain';
-  if (norm.includes('pembantu') || norm.includes('sopir')) return 'Pembantu/sopir';
-  if (norm.includes('lain')) return 'Lainnya';
-  return String(val).trim();
+  const raw = String(val ?? '').trim();
+  const norm = normalizeText(raw);
+  if (!norm || raw === '0' || norm.includes('blm ditentukan')) return '';
+  if (raw === '1' || norm.includes('kepala')) return 'Kepala keluarga';
+  if (raw === '2' || raw === '3' || norm.includes('istri') || norm.includes('suami')) return 'Istri/suami';
+  if (raw === '4' || norm === 'anak') return 'Anak';
+  if (raw === '5' || norm.includes('menantu')) return 'Menantu';
+  if (raw === '6' || norm.includes('cucu')) return 'Cucu';
+  if (raw === '7' || raw === '8' || norm.includes('orang tua') || norm.includes('mertua')) return 'Orang tua/mertua';
+  if (raw === '9' || norm.includes('famili')) return 'Famili lain';
+  if (raw === '10' || norm.includes('pembantu') || norm.includes('sopir')) return 'Pembantu/sopir';
+  if (raw === '11' || norm.includes('lain')) return 'Lainnya';
+  return raw;
 }
 
 export function mapRekeningAktif(val) {
@@ -298,9 +303,10 @@ export function mapPartisipasiSekolah(val) {
 }
 
 export function mapIjazahTertinggi(val) {
-  const norm = normalizeText(val);
-  if (!norm) return '';
-  if (norm.includes('tidak punya ijazah sd') || norm.includes('belum tamat')) return 'Tidak punya ijazah SD';
+  const raw = String(val ?? '').trim();
+  const norm = normalizeText(raw);
+  if (!norm || /^\d+$/.test(raw) || norm === 'belum ditentukan') return '';
+  if (norm.includes('tidak punya ijazah sd') || norm.includes('belum tamat')) return 'Tidak Punya Ijazah SD';
   if (['sd', 'mi', 'paket a', 'sdlb', 'sd/sederajat'].includes(norm) || norm.includes('sd/sederajat')) {
     return 'SD/Sederajat';
   }
@@ -317,7 +323,7 @@ export function mapIjazahTertinggi(val) {
   if (norm.includes('profesi')) return 'Profesi';
   if (norm === 's2' || norm.includes('magister')) return 'S2';
   if (norm === 's3' || norm.includes('doktor')) return 'S3';
-  return String(val).trim();
+  return raw;
 }
 
 export function mapLapanganUsaha(val, lapanganUsahaLainnya = '') {
