@@ -86,9 +86,29 @@ export class SiksNavigator {
     return page;
   }
 
+  async dismissAnyOpenDialog(siksPage) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const dialog = siksPage.locator('.MuiDialog-root:visible').first();
+      if (!(await dialog.isVisible().catch(() => false))) return;
+
+      logInfo('Menutup dialog/modal SIKS-NG yang masih terbuka...');
+      const closeBtn = dialog
+        .locator('button:has-text("Tutup"), button:has-text("Batal"), button[aria-label="close"], button:has(svg[data-testid="CloseIcon"])')
+        .first();
+      if (await closeBtn.isVisible().catch(() => false)) {
+        await closeBtn.click();
+      } else {
+        await siksPage.keyboard.press('Escape');
+      }
+      await dialog.waitFor({ state: 'hidden', timeout: 4000 }).catch(() => {});
+      await siksPage.waitForTimeout(300);
+    }
+  }
+
   async searchAndOpenForm(noKk) {
     const siksPage = await this.getSiksPage();
     await siksPage.bringToFront();
+    await this.dismissAnyOpenDialog(siksPage);
 
     let capturedDesilXhr = null;
     const responseHandler = async (resp) => {
@@ -109,10 +129,13 @@ export class SiksNavigator {
     siksPage.on('response', responseHandler);
 
     try {
-      // Pastikan tab "Pembaruan DTSEN" aktif
+      // Pastikan tab "Pembaruan DTSEN" aktif (klik hanya jika belum terpilih)
       const tabBtn = siksPage.locator('button[role="tab"]:has-text("Pembaruan DTSEN")').first();
       if (await tabBtn.isVisible().catch(() => false)) {
-        await tabBtn.click();
+        const isSelected = await tabBtn.getAttribute('aria-selected').catch(() => 'false');
+        if (isSelected !== 'true') {
+          await tabBtn.click();
+        }
       }
 
       // Isi input pencarian No KK
