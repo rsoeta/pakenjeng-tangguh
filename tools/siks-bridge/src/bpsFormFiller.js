@@ -644,15 +644,21 @@ export class BpsFormFiller {
       { match: /Lahan Lainnya/i, qty: parseNumber(aset.luas_sawah), nilai: parseNumber(aset.nilai_sawah) },
     ];
 
-    const subCards = page.locator('.question-card-filled .d-flex.flex-column.justify-content-center, .question-card-filled');
+    // Pilih HANYA sub-kartu daun aset (bukan kartu pembungkus luar agar input Tidak Bergerak tidak tertukar)
+    const subCards = page.locator('.question-card-filled.d-flex.flex-column.justify-content-center');
     const subCount = await subCards.count();
 
     for (const spec of specs) {
       let targetCard = null;
       for (let i = 0; i < subCount; i++) {
         const c = subCards.nth(i);
-        const txt = await c.innerText().catch(() => '');
-        if (spec.match.test(txt)) {
+        if (!(await c.isVisible().catch(() => false))) continue;
+        const qText = await c
+          .locator('.question')
+          .first()
+          .innerText()
+          .catch(async () => c.innerText().catch(() => ''));
+        if (spec.match.test(qText)) {
           targetCard = c;
           break;
         }
@@ -660,15 +666,12 @@ export class BpsFormFiller {
       if (!targetCard) continue;
 
       if (spec.qty > 0) {
-        await selectRadioInCard(page, targetCard, /^Ya$/i, { allowLainnya: false, actionDelay: 200 });
-        const inputs = targetCard.locator('input[type="text"], input[type="number"]');
-        if ((await inputs.count()) >= 1) {
-          await inputs.nth(0).fill(String(spec.qty));
+        await selectRadioInCard(page, targetCard, /^Ya$/i, { allowLainnya: false, actionDelay: 250 });
+        await fillTextInputOnly(page, targetCard, spec.qty, 0);
+        if (spec.nilai !== undefined && spec.nilai > 0) {
+          await fillTextInputOnly(page, targetCard, spec.nilai, 1);
         }
-        if (spec.nilai !== undefined && (await inputs.count()) >= 2) {
-          await inputs.nth(1).fill(String(spec.nilai));
-        }
-        await pauseAction(page, d);
+        await clickCardSave(page, targetCard, d);
       } else {
         await selectRadioInCard(page, targetCard, /^Tidak$/i, { allowLainnya: false, actionDelay: 200 });
       }
