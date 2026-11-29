@@ -165,7 +165,13 @@ async function selectRadioInCard(page, card, target, options = {}) {
   }
 
   await scrollCenter(card);
-  const directLbl = await selectBestLabelOption(card.locator('label'), target);
+  await card.locator('label').first().waitFor({ state: 'visible', timeout: 2000 }).catch(() => {});
+
+  let directLbl = await selectBestLabelOption(card.locator('label'), target);
+  if (!directLbl) {
+    await pauseAction(page, 350);
+    directLbl = await selectBestLabelOption(card.locator('label'), target);
+  }
 
   if (directLbl) {
     const forId = await directLbl.getAttribute('for');
@@ -186,7 +192,10 @@ async function selectRadioInCard(page, card, target, options = {}) {
     if (ok) return true;
   }
 
-  throw new FailSafeError(`Opsi "${target}" tidak ditemukan pada pertanyaan "${labelForError}".`);
+  const avail = await card.locator('label').allInnerTexts().catch(() => []);
+  throw new FailSafeError(
+    `Opsi "${target}" tidak ditemukan pada pertanyaan "${labelForError}" (opsi terlihat: ${avail.map((s) => s.trim()).filter(Boolean).join(', ') || 'kosong'}).`
+  );
 }
 
 async function fillTextInputOnly(page, card, value, inputIndex = 0) {
@@ -795,7 +804,11 @@ export class BpsFormFiller {
 
     const jk = mapJenisKelamin(id.jenis_kelamin);
     if (jk && jkCard) {
-      await selectRadioInCard(page, jkCard, jk, { allowLainnya: false, actionDelay: d });
+      await selectRadioInCard(page, jkCard, jk, {
+        allowLainnya: false,
+        actionDelay: d,
+        labelForError: `Jenis Kelamin (${member.nama})`,
+      });
     }
 
     const hub = mapHubunganKeluarga(id.hubungan || member.hubungan);
@@ -814,13 +827,25 @@ export class BpsFormFiller {
     const kawin = mapStatusKawin(id.status_kawin);
     if (kawin) {
       const kCard = await findVisibleCard(page, /status perkawinan/i, 1500);
-      if (kCard) await selectRadioInCard(page, kCard, kawin, { allowLainnya: false, actionDelay: d });
+      if (kCard) {
+        await selectRadioInCard(page, kCard, kawin, {
+          allowLainnya: false,
+          actionDelay: d,
+          labelForError: `Status Perkawinan (${member.nama})`,
+        });
+      }
     }
 
     const partSekolah = mapPartisipasiSekolah(edu.partisipasi_sekolah);
     if (partSekolah) {
       const pCard = await findVisibleCard(page, /status partisipasi sekolah|partisipasi sekolah/i, 1500);
-      if (pCard) await selectRadioInCard(page, pCard, partSekolah, { allowLainnya: false, actionDelay: d });
+      if (pCard) {
+        await selectRadioInCard(page, pCard, partSekolah, {
+          allowLainnya: false,
+          actionDelay: d,
+          labelForError: `Partisipasi Sekolah (${member.nama})`,
+        });
+      }
     }
 
     const ijazah =
