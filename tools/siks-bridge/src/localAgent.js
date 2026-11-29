@@ -1,0 +1,383 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { BRIDGE_ROOT, parseConfig } from './config.js';
+import { logError, logInfo, logWarn } from './logger.js';
+
+const TOKEN_FILE = path.join(BRIDGE_ROOT, '.agent-token');
+const MAX_LOG_LINES = 100;
+
+function loadOrCreateToken(configToken) {
+  if (configToken && configToken.trim().length >= 16) {
+    return configToken.trim();
+  }
+  if (fs.existsSync(TOKEN_FILE)) {
+    const existing = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
+    if (existing.length >= 16) return existing;
+  }
+  const generated = crypto.randomBytes(24).toString('hex');
+  fs.writeFileSync(TOKEN_FILE, `${generated}\n`, { encoding: 'utf8', mode: 0o600 });
+  return generated;
+}
+
+function getAllowedOrigins(config) {
+  const allowed = new Set([
+    'https://sinden.pasirlangu.desa.id',
+    'http://localhost:8080',
+    'http://127.0.0.1:8080',
+  ]);
+  try {
+    allowed.add(new URL(config.sindenUrl).origin);
+  } catch {
+    // Abaikan jika format SINDEN_URL tidak standar
+  }
+  return allowed;
+}
+
+function timingSafeEquals(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+async function isCdpReachable(cdpUrl) {
+  try {
+    const resp = await fetch(`${cdpUrl.replace(/\/+$/, '')}/json/version`);
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+function launchBrowserCdp(config) {
+  const psScript = path.join(BRIDGE_ROOT, 'start-browser.ps1');
+  const child = spawn(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      psScript,
+      '-SindenUrl',
+      config.sindenUrl,
+      '-SiksUrl',
+      config.siksUrl,
+    ],
+    {
+      cwd: BRIDGE_ROOT,
+      detached: true,
+      stdio: 'ignore',
+      shell: false,
+    }
+  );
+  child.unref();
+}
+
+function readJsonBody(req, maxBytes = 16384) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Payload terlalu besar'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error('Body bukan JSON valid'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, statusCode, payload, corsOrigin = '') {
+  const headers = {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  };
+  if (corsOrigin) {
+    headers['Access-Control-Allow-Origin'] = corsOrigin;
+    headers['Vary'] = 'Origin';
+  }
+  res.writeHead(statusCode, headers);
+  res.end(JSON.stringify(payload));
+}
+
+async function main() {
+  const config = parseConfig();
+  const port = config.localAgentPort || 47822;
+  const token = loadOrCreateToken(config.localAgentToken);
+  const allowedOrigins = getAllowedOrigins(config);
+
+  const state = {
+    busy: false,
+    child: null,
+    pid: null,
+    mode: '',
+    targetKk: '',
+    usulanId: 0,
+    startedAt: '',
+    finishedAt: '',
+    exitCode: null,
+    logs: [],
+  };
+
+  function pushLog(line) {
+    const clean = String(line || '').trimEnd();
+    if (!clean) return;
+    state.logs.push(clean);
+    if (state.logs.length > MAX_LOG_LINES) {
+      state.logs.splice(0, state.logs.length - MAX_LOG_LINES);
+    }
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const origin = req.headers.origin ? String(req.headers.origin) : '';
+
+    // Tolak origin lain (blokir akses situs eksternal / CSRF)
+    if (origin && !allowedOrigins.has(origin)) {
+      sendJson(res, 403, { ok: false, message: 'Origin tidak diizinkan oleh Local Bridge Agent.' });
+      return;
+    }
+
+    const corsOrigin = origin && allowedOrigins.has(origin) ? origin : '';
+
+    if (req.method === 'OPTIONS') {
+      const headers = {
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type, X-Bridge-Token',
+        'Access-Control-Allow-Private-Network': 'true',
+        'Access-Control-Max-Age': '600',
+        Vary: 'Origin',
+      };
+      if (corsOrigin) headers['Access-Control-Allow-Origin'] = corsOrigin;
+      res.writeHead(204, headers);
+      res.end();
+      return;
+    }
+
+    const urlObj = new URL(req.url || '/', `http://127.0.0.1:${port}`);
+    const pathname = urlObj.pathname;
+
+    if (req.method === 'GET' && pathname === '/health') {
+      const browserReady = await isCdpReachable(config.cdpUrl);
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          busy: state.busy,
+          browserReady,
+          pid: state.pid,
+          mode: state.mode,
+          exitCode: state.exitCode,
+        },
+        corsOrigin
+      );
+      return;
+    }
+
+    // Semua endpoint selain /health wajib token lokal
+    const reqToken = req.headers['x-bridge-token'];
+    if (!timingSafeEquals(reqToken, token)) {
+      sendJson(res, 401, { ok: false, message: 'Token Local Bridge Agent tidak valid.' }, corsOrigin);
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/status') {
+      const browserReady = await isCdpReachable(config.cdpUrl);
+      sendJson(
+        res,
+        200,
+        {
+          ok: true,
+          busy: state.busy,
+          browserReady,
+          pid: state.pid,
+          mode: state.mode,
+          targetKk: state.targetKk,
+          usulanId: state.usulanId,
+          startedAt: state.startedAt,
+          finishedAt: state.finishedAt,
+          exitCode: state.exitCode,
+          logs: state.logs.slice(-60),
+        },
+        corsOrigin
+      );
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/open-browser') {
+      const ready = await isCdpReachable(config.cdpUrl);
+      if (!ready) {
+        launchBrowserCdp(config);
+        pushLog('[AGENT] Meluncurkan Edge CDP (port 9222)...');
+      }
+      sendJson(res, 200, { ok: true, alreadyOpen: ready }, corsOrigin);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/stop') {
+      if (!state.busy || !state.child) {
+        sendJson(res, 200, { ok: true, message: 'Tidak ada proses berjalan.' }, corsOrigin);
+        return;
+      }
+      pushLog('[AGENT] Menghentikan proses runner atas permintaan operator...');
+      state.child.kill('SIGTERM');
+      sendJson(res, 200, { ok: true, message: 'Sinyal henti dikirim ke runner.' }, corsOrigin);
+      return;
+    }
+
+    if (req.method === 'POST' && pathname === '/run') {
+      if (state.busy) {
+        sendJson(res, 409, { ok: false, message: 'Runner sedang memproses antrean lain.' }, corsOrigin);
+        return;
+      }
+
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        sendJson(res, 400, { ok: false, message: err.message }, corsOrigin);
+        return;
+      }
+
+      const mode = body.mode === 'dry-run' ? 'dry-run' : body.mode === 'auto' ? 'auto' : '';
+      if (!mode) {
+        sendJson(res, 400, { ok: false, message: 'Mode harus "dry-run" atau "auto".' }, corsOrigin);
+        return;
+      }
+
+      const rawKk = body.kk !== undefined && body.kk !== null ? String(body.kk).trim() : '';
+      const kk = rawKk ? rawKk.replace(/\D+/g, '') : '';
+      if (rawKk && !/^\d{16}$/.test(kk)) {
+        sendJson(res, 400, { ok: false, message: 'Nomor KK harus 16 digit angka.' }, corsOrigin);
+        return;
+      }
+
+      const usulanId = body.usulan_id ? Number(body.usulan_id) : 0;
+      if (body.usulan_id && (!Number.isInteger(usulanId) || usulanId <= 0)) {
+        sendJson(res, 400, { ok: false, message: 'usulan_id tidak valid.' }, corsOrigin);
+        return;
+      }
+
+      const limit = body.limit ? Math.max(1, Math.min(50, Number(body.limit) || 5)) : 5;
+      let targetSindenUrl = config.sindenUrl;
+      if (body.sinden_url) {
+        try {
+          const parsedUrl = new URL(String(body.sinden_url));
+          if (!allowedOrigins.has(parsedUrl.origin)) {
+            sendJson(res, 403, { ok: false, message: 'sinden_url di luar origin yang diizinkan.' }, corsOrigin);
+            return;
+          }
+          targetSindenUrl = parsedUrl.origin;
+        } catch {
+          sendJson(res, 400, { ok: false, message: 'sinden_url tidak valid.' }, corsOrigin);
+          return;
+        }
+      }
+
+      const cdpOk = await isCdpReachable(config.cdpUrl);
+      if (!cdpOk) {
+        sendJson(
+          res,
+          412,
+          {
+            ok: false,
+            message: 'Browser CDP (port 9222) belum aktif. Klik "Buka Browser" atau jalankan .\\start-browser.ps1 lalu login SINDEN & SIKS-NG.',
+          },
+          corsOrigin
+        );
+        return;
+      }
+
+      const runnerArgs = ['src/runner.js'];
+      if (mode === 'dry-run') runnerArgs.push('--dry-run');
+      if (kk) runnerArgs.push(`--kk=${kk}`);
+      else if (usulanId) runnerArgs.push(`--usulan-id=${usulanId}`);
+      else runnerArgs.push(`--limit=${limit}`);
+      if (body.include_hold) runnerArgs.push('--include-hold');
+      runnerArgs.push(`--sinden-url=${targetSindenUrl}`);
+
+      state.busy = true;
+      state.mode = mode;
+      state.targetKk = kk;
+      state.usulanId = usulanId;
+      state.startedAt = new Date().toISOString();
+      state.finishedAt = '';
+      state.exitCode = null;
+      state.logs = [`[AGENT] Memulai runner (${mode}${kk ? ' KK ' + kk.slice(0, 6) + '******' + kk.slice(-4) : ' limit=' + limit})...`];
+
+      const child = spawn(process.execPath, runnerArgs, {
+        cwd: BRIDGE_ROOT,
+        shell: false,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      state.child = child;
+      state.pid = child.pid;
+
+      child.stdout.on('data', (chunk) => {
+        for (const ln of chunk.toString('utf8').split(/\r?\n/)) {
+          if (ln.trim()) {
+            pushLog(ln);
+            console.log(ln);
+          }
+        }
+      });
+
+      child.stderr.on('data', (chunk) => {
+        for (const ln of chunk.toString('utf8').split(/\r?\n/)) {
+          if (ln.trim()) {
+            pushLog(`[ERR] ${ln}`);
+            console.error(ln);
+          }
+        }
+      });
+
+      child.on('close', (code) => {
+        state.busy = false;
+        state.child = null;
+        state.pid = null;
+        state.exitCode = code;
+        state.finishedAt = new Date().toISOString();
+        pushLog(`[AGENT] Runner selesai dengan kode keluar: ${code}`);
+      });
+
+      sendJson(res, 202, { ok: true, pid: child.pid, mode }, corsOrigin);
+      return;
+    }
+
+    sendJson(res, 404, { ok: false, message: 'Endpoint tidak ditemukan.' }, corsOrigin);
+  });
+
+  server.listen(port, '127.0.0.1', () => {
+    logInfo(`Local Bridge Agent aktif pada http://127.0.0.1:${port}`);
+    logInfo(`Origin diizinkan: ${Array.from(allowedOrigins).join(', ')}`);
+    logInfo(`TOKEN BRIDGE LOKAL (simpan di browser SINDEN Anda): ${token}`);
+    logWarn('Jangan bagikan token ini dan biarkan jendela ini tetap terbuka saat memicu dari web SINDEN.');
+  });
+
+  server.on('error', (err) => {
+    logError(`Gagal menjalankan Local Bridge Agent: ${err.message}`);
+    process.exit(1);
+  });
+}
+
+main();

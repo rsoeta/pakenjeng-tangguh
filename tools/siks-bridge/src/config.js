@@ -51,6 +51,7 @@ Opsi:
   --usulan-id=<angka>   Proses hanya 1 usulan_id tertentu
   --limit=<angka>       Batasi jumlah KK per sesi (default: 20, max: 200)
   --include-hold        Sertakan usulan berstatus hold_manual / error
+  --fast                Gunakan jeda lebih singkat (mode cepat)
   --sinden-url=<url>    URL SINDEN (default: https://sinden.pasirlangu.desa.id)
   --siks-url=<url>      URL SIKS-NG (default: https://siks.kemensos.go.id/dtsen-list-pemutakhiran-bps-form)
   --cdp=<url>           Endpoint Chrome DevTools Protocol (default: http://127.0.0.1:9222)
@@ -66,10 +67,15 @@ export function parseConfig(argv = process.argv.slice(2)) {
     sindenUrl: getEnv('SINDEN_URL', 'https://sinden.pasirlangu.desa.id').replace(/\/+$/, ''),
     siksUrl: getEnv('SIKS_URL', 'https://siks.kemensos.go.id/dtsen-list-pemutakhiran-bps-form'),
     cdpUrl: getEnv('CDP_URL', 'http://127.0.0.1:9222'),
-    actionDelayMs: Number(getEnv('ACTION_DELAY_MS', 400)) || 400,
-    betweenKkDelayMs: Number(getEnv('BETWEEN_KK_DELAY_MS', 2500)) || 2500,
+    actionDelayMs: Number(getEnv('ACTION_DELAY_MS', 850)) || 850,
+    humanMinDelayMs: Number(getEnv('HUMAN_MIN_DELAY_MS', 650)) || 650,
+    humanMaxDelayMs: Number(getEnv('HUMAN_MAX_DELAY_MS', 1350)) || 1350,
+    betweenKkDelayMs: Number(getEnv('BETWEEN_KK_DELAY_MS', 3500)) || 3500,
     stepTimeoutMs: Number(getEnv('STEP_TIMEOUT_MS', 25000)) || 25000,
+    localAgentPort: Number(getEnv('LOCAL_AGENT_PORT', 47822)) || 47822,
+    localAgentToken: getEnv('LOCAL_AGENT_TOKEN', ''),
     dryRun: false,
+    fast: false,
     kk: '',
     usulanId: 0,
     limit: 20,
@@ -82,6 +88,12 @@ export function parseConfig(argv = process.argv.slice(2)) {
       cfg.help = true;
     } else if (arg === '--dry-run') {
       cfg.dryRun = true;
+    } else if (arg === '--fast') {
+      cfg.fast = true;
+      cfg.actionDelayMs = 350;
+      cfg.humanMinDelayMs = 250;
+      cfg.humanMaxDelayMs = 450;
+      cfg.betweenKkDelayMs = 2000;
     } else if (arg === '--include-hold') {
       cfg.includeHold = true;
     } else if (arg.startsWith('--kk=')) {

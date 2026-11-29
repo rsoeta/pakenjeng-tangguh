@@ -1,5 +1,6 @@
 <?= $this->extend('templates/index'); ?>
 <?= $this->section('content'); ?>
+<?php $isSiksOperator = ((int) (session()->get('role_id') ?? 99)) <= 3; ?>
 
 <div class="content-wrapper mt-0">
     <?= $this->include('dtsen/se/layout_nav') ?>
@@ -7,11 +8,44 @@
     <section class="content">
         <div class="card shadow-sm border-danger">
             <div class="card-body">
-                <div class="d-flex justify-content-end mb-2">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <?php if ($isSiksOperator): ?>
+                        <div class="d-flex flex-wrap align-items-center gap-2" id="siksBridgeToolbar">
+                            <span id="bridgeAgentStatus" class="badge bg-secondary">⚪ Bridge Lokal: Memeriksa...</span>
+                            <button type="button" id="btnBridgeToken" class="btn btn-outline-dark btn-sm" title="Atur Token Local Bridge Agent">
+                                <i class="fas fa-key"></i> Token
+                            </button>
+                            <button type="button" id="btnBridgeOpenBrowser" class="btn btn-outline-info btn-sm" title="Buka Browser Debug (Port 9222)">
+                                <i class="fas fa-window-restore"></i> Buka Browser
+                            </button>
+                            <button type="button" id="btnBridgeDryRunBatch" class="btn btn-outline-primary btn-sm" disabled>
+                                <i class="fas fa-vial"></i> Dry-Run (5)
+                            </button>
+                            <button type="button" id="btnBridgeAutoBatch" class="btn btn-success btn-sm" disabled>
+                                <i class="fas fa-paper-plane"></i> Kirim Batch (5)
+                            </button>
+                            <button type="button" id="btnBridgeStop" class="btn btn-danger btn-sm d-none">
+                                <i class="fas fa-stop"></i> Hentikan
+                            </button>
+                        </div>
+                    <?php else: ?>
+                        <div></div>
+                    <?php endif; ?>
+
                     <button id="btnReloadSubmitted" class="btn btn-outline-warning btn-sm">
                         <i class="fas fa-sync-alt"></i> Muat Ulang
                     </button>
                 </div>
+
+                <?php if ($isSiksOperator): ?>
+                    <div id="bridgeLogPanel" class="card bg-dark text-light mb-3 d-none">
+                        <div class="card-header py-1 px-3 d-flex justify-content-between align-items-center">
+                            <small class="fw-bold"><i class="fas fa-terminal me-1"></i> Log Eksekusi Bridge Lokal</small>
+                            <button type="button" id="btnCloseBridgeLog" class="btn btn-sm btn-link text-light p-0 text-decoration-none">&times;</button>
+                        </div>
+                        <pre id="bridgeLogContent" class="mb-0 p-2 small" style="max-height: 180px; overflow-y: auto; white-space: pre-wrap; font-size: 0.78rem;"></pre>
+                    </div>
+                <?php endif; ?>
 
                 <table id="tableSubmitted" class="table table-striped table-hover nowrap w-100">
                     <thead class="text-center bg-info text-dark">
@@ -185,6 +219,17 @@
                         const st = (status || 'pending').toString();
                         const note = escapeHtmlAttr(row.siks_sync_note || '');
                         const desilInfo = row.siks_desil_last ? `<div class="small text-muted mt-1">SIKS D${parseInt(row.siks_desil_last, 10)}</div>` : '';
+                        const noKkSafe = escapeHtmlAttr(row.no_kk_target || '');
+                        const rowTriggerBtns = `
+                            <?php if ($isSiksOperator): ?>
+                            <button type="button" class="btn btn-outline-primary btn-xs ms-1 btnRunSiksRow" data-id="${row.id}" data-kk="${noKkSafe}" data-mode="dry-run" title="Dry-Run KK ini di PC lokal">
+                                <i class="fas fa-vial"></i>
+                            </button>
+                            <button type="button" class="btn btn-outline-success btn-xs ms-1 btnRunSiksRow" data-id="${row.id}" data-kk="${noKkSafe}" data-mode="auto" title="Kirim otomatis KK ini ke SIKS-NG & BPS">
+                                <i class="fas fa-paper-plane"></i>
+                            </button>
+                            <?php endif; ?>
+                        `;
 
                         if (st === 'hold_manual') {
                             return `
@@ -192,6 +237,7 @@
                                 <button type="button" class="btn btn-outline-secondary btn-xs ms-1 btnResetSiks" data-id="${row.id}" title="Reset ke antrean SIKS-NG">
                                     <i class="fas fa-redo"></i>
                                 </button>
+                                ${rowTriggerBtns}
                                 ${desilInfo}
                             `;
                         }
@@ -202,11 +248,12 @@
                                 <button type="button" class="btn btn-outline-secondary btn-xs ms-1 btnResetSiks" data-id="${row.id}" title="Reset ke antrean SIKS-NG">
                                     <i class="fas fa-redo"></i>
                                 </button>
+                                ${rowTriggerBtns}
                                 ${desilInfo}
                             `;
                         }
 
-                        return `<span class="badge bg-info text-dark">Antre</span>${desilInfo}`;
+                        return `<span class="badge bg-info text-dark">Antre</span>${rowTriggerBtns}${desilInfo}`;
                     }
                 },
 
@@ -377,6 +424,209 @@
                 }
             });
         });
+
+        <?php if ($isSiksOperator): ?>
+        // ========================= 🖥️ LOCAL BRIDGE AGENT CLIENT (127.0.0.1:47822) =========================
+        const BRIDGE_URL = 'http://127.0.0.1:47822';
+        const BRIDGE_TOKEN_KEY = 'sinden_siks_bridge_token';
+        let bridgePollTimer = null;
+        let bridgeWasBusy = false;
+
+        function getBridgeToken() {
+            return (localStorage.getItem(BRIDGE_TOKEN_KEY) || '').trim();
+        }
+
+        async function askBridgeToken() {
+            const { value: token } = await Swal.fire({
+                title: 'Token Local Bridge Agent',
+                input: 'password',
+                inputLabel: 'Masukkan token dari jendela start-agent.ps1 (tersimpan hanya di browser PC ini)',
+                inputValue: getBridgeToken(),
+                inputPlaceholder: 'Tempel 48-karakter token lokal...',
+                showCancelButton: true,
+                confirmButtonText: 'Simpan Token',
+                cancelButtonText: 'Batal'
+            });
+            if (typeof token === 'string' && token.trim().length >= 16) {
+                localStorage.setItem(BRIDGE_TOKEN_KEY, token.trim());
+                Swal.fire({ icon: 'success', title: 'Token tersimpan lokal', timer: 1200, showConfirmButton: false, toast: true, position: 'top' });
+                return token.trim();
+            }
+            return '';
+        }
+
+        function setBridgeUiState(online, data = {}) {
+            const $badge = $('#bridgeAgentStatus');
+            const busy = Boolean(data.busy);
+            if (!online) {
+                $badge.attr('class', 'badge bg-secondary').text('⚪ Bridge Lokal: Offline');
+                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch').prop('disabled', true);
+                $('#btnBridgeStop').addClass('d-none');
+                return;
+            }
+            if (busy) {
+                $badge.attr('class', 'badge bg-warning text-dark').text('🟡 Bridge Lokal: Berjalan...');
+                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch').prop('disabled', true);
+                $('#btnBridgeStop').removeClass('d-none');
+            } else {
+                const cdpText = data.browserReady ? 'Siap (Browser OK)' : 'Siap (Browser Belum Dibuka)';
+                $badge.attr('class', data.browserReady ? 'badge bg-success' : 'badge bg-info text-dark').text(`🟢 Bridge Lokal: ${cdpText}`);
+                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch').prop('disabled', false);
+                $('#btnBridgeStop').addClass('d-none');
+            }
+        }
+
+        async function refreshBridgeHealth() {
+            try {
+                const resp = await fetch(`${BRIDGE_URL}/health`, { method: 'GET' });
+                if (!resp.ok) throw new Error('offline');
+                const data = await resp.json();
+                setBridgeUiState(true, data);
+                if (data.busy && !bridgePollTimer) {
+                    startBridgeStatusPolling();
+                }
+                return data;
+            } catch {
+                setBridgeUiState(false);
+                return null;
+            }
+        }
+
+        async function fetchBridgeStatus() {
+            const token = getBridgeToken();
+            if (!token) return null;
+            try {
+                const resp = await fetch(`${BRIDGE_URL}/status`, {
+                    headers: { 'X-Bridge-Token': token }
+                });
+                if (!resp.ok) return null;
+                const data = await resp.json();
+                setBridgeUiState(true, data);
+                if (Array.isArray(data.logs) && data.logs.length > 0) {
+                    $('#bridgeLogPanel').removeClass('d-none');
+                    const el = document.getElementById('bridgeLogContent');
+                    el.textContent = data.logs.join('\n');
+                    el.scrollTop = el.scrollHeight;
+                }
+                if (data.busy) {
+                    bridgeWasBusy = true;
+                } else if (bridgeWasBusy) {
+                    bridgeWasBusy = false;
+                    stopBridgeStatusPolling();
+                    tableSubmitted.ajax.reload(null, false);
+                }
+                return data;
+            } catch {
+                stopBridgeStatusPolling();
+                setBridgeUiState(false);
+                return null;
+            }
+        }
+
+        function startBridgeStatusPolling() {
+            if (bridgePollTimer) return;
+            bridgeWasBusy = true;
+            fetchBridgeStatus();
+            bridgePollTimer = setInterval(fetchBridgeStatus, 1800);
+        }
+
+        function stopBridgeStatusPolling() {
+            if (bridgePollTimer) {
+                clearInterval(bridgePollTimer);
+                bridgePollTimer = null;
+            }
+        }
+
+        async function triggerLocalRunner(payload) {
+            let token = getBridgeToken();
+            if (!token) {
+                token = await askBridgeToken();
+                if (!token) return;
+            }
+
+            if (payload.mode === 'auto') {
+                const confirm = await Swal.fire({
+                    title: 'Kirim Otomatis ke SIKS-NG?',
+                    text: payload.kk ? `KK ${payload.kk} akan diisi dan dikirim hingga BPS + Apply SINDEN.` : `Antrean (maks ${payload.limit || 5} KK) akan diproses otomatis.`,
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, Jalankan',
+                    cancelButtonText: 'Batal'
+                });
+                if (!confirm.isConfirmed) return;
+            }
+
+            try {
+                const resp = await fetch(`${BRIDGE_URL}/run`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Bridge-Token': token
+                    },
+                    body: JSON.stringify({
+                        ...payload,
+                        sinden_url: window.location.origin
+                    })
+                });
+                const res = await resp.json().catch(() => ({}));
+                if (resp.status === 401) {
+                    await askBridgeToken();
+                    return;
+                }
+                if (!resp.ok || !res.ok) {
+                    Swal.fire('Gagal Memicu Bridge', res.message || `HTTP ${resp.status}`, 'warning');
+                    return;
+                }
+                $('#bridgeLogPanel').removeClass('d-none');
+                startBridgeStatusPolling();
+            } catch {
+                Swal.fire('Bridge Lokal Offline', 'Jalankan ".\\start-agent.ps1" di folder tools/siks-bridge pada PC Anda terlebih dahulu.', 'warning');
+            }
+        }
+
+        $('#btnBridgeToken').on('click', askBridgeToken);
+        $('#btnCloseBridgeLog').on('click', () => $('#bridgeLogPanel').addClass('d-none'));
+
+        $('#btnBridgeOpenBrowser').on('click', async function() {
+            let token = getBridgeToken();
+            if (!token) token = await askBridgeToken();
+            if (!token) return;
+            try {
+                const resp = await fetch(`${BRIDGE_URL}/open-browser`, {
+                    method: 'POST',
+                    headers: { 'X-Bridge-Token': token }
+                });
+                if (resp.status === 401) { await askBridgeToken(); return; }
+                Swal.fire({ icon: 'info', title: 'Browser Debug Diluncurkan', text: 'Silakan login ke SINDEN & SIKS-NG bila belum login.', timer: 2500, showConfirmButton: false });
+                setTimeout(refreshBridgeHealth, 2500);
+            } catch {
+                Swal.fire('Bridge Lokal Offline', 'Jalankan ".\\start-agent.ps1" di PC Anda terlebih dahulu.', 'warning');
+            }
+        });
+
+        $('#btnBridgeDryRunBatch').on('click', () => triggerLocalRunner({ mode: 'dry-run', limit: 5 }));
+        $('#btnBridgeAutoBatch').on('click', () => triggerLocalRunner({ mode: 'auto', limit: 5 }));
+
+        $('#btnBridgeStop').on('click', async function() {
+            const token = getBridgeToken();
+            if (!token) return;
+            await fetch(`${BRIDGE_URL}/stop`, {
+                method: 'POST',
+                headers: { 'X-Bridge-Token': token }
+            }).catch(() => {});
+        });
+
+        $(document).on('click', '.btnRunSiksRow', function() {
+            const btn = $(this);
+            const kk = String(btn.data('kk') || '').replace(/\D+/g, '');
+            const idUsulan = Number(btn.data('id') || 0);
+            const mode = btn.data('mode') === 'auto' ? 'auto' : 'dry-run';
+            triggerLocalRunner({ mode, kk, usulan_id: idUsulan });
+        });
+
+        refreshBridgeHealth();
+        setInterval(refreshBridgeHealth, 12000);
+        <?php endif; ?>
 
     });
 </script>

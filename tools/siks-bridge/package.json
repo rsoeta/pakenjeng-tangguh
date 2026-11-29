@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node src/runner.js",
     "dry-run": "node src/runner.js --dry-run",
+    "agent": "node src/localAgent.js",
     "test": "node --test tests/mapper.test.js",
     "install-agent-browser": "npm install -g agent-browser"
   },

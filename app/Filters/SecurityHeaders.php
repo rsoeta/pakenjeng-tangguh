@@ -168,13 +168,17 @@ class SecurityHeaders implements FilterInterface
         }
 
         // Profile 4: Legacy internal authenticated dashboards (full CDN + inline compatibility + clickjacking/base protection)
+        $isSubmittedBridgePage = ($path === 'pembaruan-keluarga/submitted');
+        $bridgeConnectSrc = $isSubmittedBridgePage ? ' http://127.0.0.1:47822 http://localhost:47822' : '';
+        $profile4Upgrade  = $isSubmittedBridgePage ? '' : $upgrade;
+
         return implode('; ', [
             "default-src 'self'",
             "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.datatables.net https://code.jquery.com https://unpkg.com https://ajax.googleapis.com https://code.highcharts.com https://kit.fontawesome.com https://challenges.cloudflare.com",
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.datatables.net https://unpkg.com https://code.ionicframework.com https://use.fontawesome.com",
             "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com https://use.fontawesome.com https://code.ionicframework.com https://cdn.jsdelivr.net",
             "img-src 'self' data: blob: https:",
-            "connect-src 'self' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.datatables.net https://unpkg.com https://server.arcgisonline.com https://challenges.cloudflare.com https://*.tile.openstreetmap.org",
+            "connect-src 'self' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://cdn.datatables.net https://unpkg.com https://server.arcgisonline.com https://challenges.cloudflare.com https://*.tile.openstreetmap.org{$bridgeConnectSrc}",
             "frame-src 'self' blob: data: https://challenges.cloudflare.com https://www.google.com",
             "worker-src 'self' blob:",
             "child-src 'self' blob:",
@@ -184,6 +188,6 @@ class SecurityHeaders implements FilterInterface
             "base-uri 'self'",
             "object-src 'none'",
             "form-action 'self'",
-        ]) . $upgrade;
+        ]) . $profile4Upgrade;
     }
 }

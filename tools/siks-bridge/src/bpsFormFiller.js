@@ -51,12 +51,20 @@ function matchTarget(text, target) {
   return normText === normTarget || normText.includes(normTarget);
 }
 
-async function pauseAction(page, delayMs = 350) {
-  await page.waitForTimeout(delayMs);
+function randomInt(min, max) {
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+async function pauseAction(page, delayMs = 700) {
+  const jitter = randomInt(Math.round(delayMs * 0.8), Math.round(delayMs * 1.25));
+  await page.waitForTimeout(Math.max(150, jitter));
 }
 
 async function scrollCenter(locator) {
-  await locator.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' })).catch(() => {});
+  await locator
+    .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'smooth' }))
+    .catch(() => {});
+  await new Promise((r) => setTimeout(r, 220));
 }
 
 async function findVisibleCard(page, matcher, timeoutMs = 8000) {
@@ -223,20 +231,25 @@ async function fillTextInputOnly(page, card, value, inputIndex = 0) {
   if (await input.isDisabled().catch(() => false)) return false;
 
   const strVal = String(value ?? '').trim();
+  await input.click().catch(() => {});
   await input.fill('');
-  await input.fill(strVal);
+  if (strVal.length > 0 && strVal.length <= 36) {
+    await input.pressSequentially(strVal, { delay: randomInt(32, 62) });
+  } else {
+    await input.fill(strVal);
+  }
   await input.dispatchEvent('input');
   await input.dispatchEvent('change');
-  await pauseAction(page, 180);
+  await pauseAction(page, 320);
 
-  // Fallback jika input bermasker (seperti 1111-1111-1111-1111) menolak .fill()
+  // Fallback jika input bermasker (seperti 1111-1111-1111-1111) menolak isi awal
   const actual = await input.inputValue().catch(() => '');
   if (strVal !== '' && actual.replace(/\D+/g, '') === '' && /^\d+$/.test(strVal)) {
     await input.click();
     await input.fill('');
-    await input.pressSequentially(strVal, { delay: 15 });
+    await input.pressSequentially(strVal, { delay: randomInt(40, 70) });
     await input.dispatchEvent('change');
-    await pauseAction(page, 180);
+    await pauseAction(page, 280);
   }
   return true;
 }
@@ -336,11 +349,10 @@ export class BpsFormFiller {
     const d = this.config.actionDelayMs;
 
     // Helper pilih provinsi acak lain lalu kembali memilih provinsi target agar daftar Kabupaten/Kota memuat ulang saat jaringan lambat
-    const pickRandomOtherAndRestore = async (card, targetName, waitAfterMs = 900) => {
+    const pickRandomOtherAndRestore = async (card, targetName, waitAfterMs = 1100) => {
       if (!card || !targetName) return;
       const allLbls = card.locator('label');
       const lblCount = await allLbls.count();
-      const targetLbl = await selectBestLabelOption(allLbls, targetName);
       const candidates = [];
 
       for (let i = 0; i < lblCount; i++) {
@@ -353,11 +365,21 @@ export class BpsFormFiller {
 
       if (candidates.length > 0) {
         const picked = candidates[Math.floor(Math.random() * candidates.length)];
+        const respOther = page
+          .waitForResponse((r) => r.url().includes('bps.go.id') && r.request().method() === 'GET', { timeout: 5000 })
+          .catch(() => null);
         await picked.click();
+        await respOther;
         await pauseAction(page, waitAfterMs);
       }
-      if (targetLbl) {
-        await targetLbl.click();
+
+      const freshTargetLbl = await selectBestLabelOption(card.locator('label'), targetName);
+      if (freshTargetLbl) {
+        const respTarget = page
+          .waitForResponse((r) => r.url().includes('bps.go.id') && r.request().method() === 'GET', { timeout: 6000 })
+          .catch(() => null);
+        await freshTargetLbl.click();
+        await respTarget;
         await pauseAction(page, waitAfterMs);
       }
     };
@@ -373,29 +395,22 @@ export class BpsFormFiller {
       }
       const errVisible = await card.locator('.invalid-feedback:visible').first().isVisible().catch(() => false);
       if (errVisible) {
-        await pickRandomOtherAndRestore(card, targetName, Math.max(700, d));
+        await pickRandomOtherAndRestore(card, targetName, Math.max(900, d));
       }
     };
 
     const provCard = await findVisibleCard(page, /^Provinsi/i, 5000);
     await ensureReconfirmed(provCard, wil.provinsi, 'Provinsi');
 
-    // Pastikan daftar Kabupaten/Kota sudah termuat sesuai Provinsi (bukan tertahan ACEH / provinsi acak saat jaringan lambat)
+    // Pastikan daftar Kabupaten/Kota sudah termuat sesuai Provinsi (tunggu hingga Kabupaten target muncul atau reset Provinsi bila gagal)
     const kabCard = await findVisibleCard(page, /^Kabupaten\/Kota/i, 6000);
     if (kabCard && wil.kabupaten) {
       let kabMatched = false;
       for (let attempt = 0; attempt < 3; attempt++) {
-        // Tunggu sebentar jika opsi target belum muncul setelah ganti provinsi
-        const waitDeadline = Date.now() + 4500;
+        const waitDeadline = Date.now() + 7500;
         let foundInKab = await selectBestLabelOption(kabCard.locator('label'), wil.kabupaten);
         while (!foundInKab && Date.now() < waitDeadline) {
-          const hasLainnya = (await kabCard.locator('label:has-text("Lainnya")').count().catch(() => 0)) > 0;
-          if (hasLainnya) {
-            const curTexts = normalizeText((await kabCard.locator('label').allInnerTexts().catch(() => [])).join(' '));
-            const isStuckAceh = curTexts.includes('aceh') && wil.provinsi && !normalizeText(wil.provinsi).includes('aceh');
-            if (!isStuckAceh) break;
-          }
-          await pauseAction(page, 350);
+          await pauseAction(page, 450);
           foundInKab = await selectBestLabelOption(kabCard.locator('label'), wil.kabupaten);
         }
 
@@ -408,7 +423,7 @@ export class BpsFormFiller {
             logWarn(
               `[Step 1] Kabupaten "${wil.kabupaten}" belum muncul (${err.message}). Memuat ulang Provinsi acak -> "${wil.provinsi}" (percobaan ${attempt + 1}/2)...`
             );
-            await pickRandomOtherAndRestore(provCard, wil.provinsi, 1000);
+            await pickRandomOtherAndRestore(provCard, wil.provinsi, 1200);
           } else {
             throw err;
           }
@@ -1176,8 +1191,15 @@ export class BpsFormFiller {
         const saveMemberNext = page.locator('button:has-text("Selanjutnya")').last();
         if ((await saveMemberNext.isVisible().catch(() => false)) && !(await saveMemberNext.isDisabled().catch(() => false))) {
           await scrollCenter(saveMemberNext);
+          await pauseAction(page, 400);
           await saveMemberNext.click();
-          await dismissSaveDialogIfAny(page, 5000);
+          await dismissSaveDialogIfAny(page, 12000);
+          // Tunggu form individu menutup atau tombol Simpan Data tampil sebelum lanjut ke anggota berikutnya
+          await page
+            .locator('button:has-text("Simpan Data")')
+            .first()
+            .waitFor({ state: 'visible', timeout: 2500 })
+            .catch(() => {});
           await pauseAction(page, 500);
         }
 
@@ -1228,11 +1250,13 @@ export class BpsFormFiller {
 
     await assertZeroInvalidFeedback(page, 'Step 4 (Daftar Keluarga)');
     if (!page.url().includes('/ringkasan')) {
+      const hasSimpanData = await page.locator('button:has-text("Simpan Data")').first().isVisible().catch(() => false);
+      const finalStep4Sel = hasSimpanData ? 'button:has-text("Simpan Data")' : 'button:has-text("Selanjutnya")';
       await clickSelanjutnyaAndWait(
         page,
         '/ringkasan',
         this.config.stepTimeoutMs,
-        'button:has-text("Simpan Data"), button:has-text("Selanjutnya")'
+        finalStep4Sel
       );
     }
   }

@@ -62,3 +62,24 @@ Jika Kemensos/BPS mengubah layout/teks pertanyaan:
 ```powershell
 agent-browser --cdp 9222 snapshot -i
 ```
+
+## 6. Pemicu Langsung dari Web SINDEN (Local Bridge Agent)
+
+Untuk menjalankan Dry-Run atau Auto-Submit langsung dari halaman `/pembaruan-keluarga/submitted` di web SINDEN (tanpa mengetik perintah berulang kali di terminal):
+
+1. Jalankan launcher agent di komputer operator (akan membuka browser CDP jika belum aktif dan menyalakan server lokal `http://127.0.0.1:47822`):
+```powershell
+cd C:\laragon\www\sinden\tools\siks-bridge
+.\start-agent.ps1
+```
+2. Saat pertama kali dijalankan, agent akan membuat file `.agent-token` (di-ignore Git) dan menampilkan token lokalnya di terminal.
+3. Buka halaman `/pembaruan-keluarga/submitted` di SINDEN, klik tombol **Token Bridge** (`🔑 Token`), lalu tempel token tersebut (disimpan hanya di `localStorage` browser operator).
+4. Setelah status berubah menjadi **Bridge Aktif**, operator dapat klik:
+   - **Dry-Run 5 KK** / **Auto-Submit 5 KK** untuk batch antrean teratas.
+   - Tombol **Dry-Run** / **Kirim SIKS** pada masing-masing baris KK.
+   - **Buka Browser** untuk membuka browser profil khusus operator atau **Stop** untuk menghentikan proses runner yang sedang berjalan.
+
+### Ritme Pengisian (Human-like vs `--fast`)
+- Secara default, pengisian form berjalan dengan jeda natural antar aksi (`ACTION_DELAY_MS=850`, jitter `650..1350ms`, scroll halus, jeda mengetik karakter, dan `BETWEEN_KK_DELAY_MS=3500`) agar stabil di jaringan lambat dan terlihat wajar.
+- Untuk mempercepat pengujian lokal jika diperlukan, tambahkan flag `--fast` pada CLI (`node src/runner.js --dry-run --fast --kk=...`).
+
