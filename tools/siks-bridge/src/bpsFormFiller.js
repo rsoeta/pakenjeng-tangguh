@@ -253,7 +253,11 @@ async function assertZeroInvalidFeedback(page, stepName) {
 
 async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs) {
   const nextBtn = page.locator('button:has-text("Selanjutnya")').last();
+  await nextBtn.waitFor({ state: 'visible', timeout: timeoutMs });
   await nextBtn.scrollIntoViewIfNeeded().catch(() => {});
+  if (await nextBtn.isDisabled().catch(() => false)) {
+    throw new FailSafeError(`Tombol "Selanjutnya" menuju ${nextUrlPart} masih nonaktif (masih ada field wajib belum lengkap).`);
+  }
   await nextBtn.click();
   await page.waitForURL((u) => u.toString().includes(nextUrlPart), { timeout: timeoutMs });
   await page.waitForSelector('.question-card-filled, .question-card, .card', { timeout: timeoutMs });
@@ -579,6 +583,13 @@ export class BpsFormFiller {
     }
 
     // 9. Opsi B Disetujui: Unggah ulang 3 foto dari SINDEN ke slot BPS
+    // Tunggu elemen upload muncul karena baru dirender setelah kartu pendapatan dijawab
+    await page
+      .locator('.upload-card input[type="file"], input[type="file"]')
+      .first()
+      .waitFor({ state: 'attached', timeout: 6000 })
+      .catch(() => {});
+
     let uploadInputs = page.locator('.upload-card input[type="file"]');
     let uploadCount = await uploadInputs.count();
     if (uploadCount === 0) {
@@ -950,10 +961,35 @@ export class BpsFormFiller {
   }
 
   async fillAllSteps(bpsPage, item, photoFiles, { dryRun = false } = {}) {
-    await this.fillStep1Keluarga(bpsPage, item);
-    await this.fillStep2Perumahan(bpsPage, item, photoFiles);
-    await this.fillStep3Aset(bpsPage, item);
-    await this.fillStep4Anggota(bpsPage, item);
-    return this.finalizeRingkasan(bpsPage, item, { dryRun });
+    const visited = new Set();
+
+    for (let stepHop = 0; stepHop < 6; stepHop++) {
+      const currentUrl = bpsPage.url();
+      logInfo(`Halaman aktif BPS: ${currentUrl}`);
+
+      if (currentUrl.includes('/keterangan-keluarga')) {
+        if (visited.has('step1')) throw new FailSafeError('Terjebak berulang di Step 1 (/keterangan-keluarga).');
+        visited.add('step1');
+        await this.fillStep1Keluarga(bpsPage, item);
+      } else if (currentUrl.includes('/keterangan-perumahan')) {
+        if (visited.has('step2')) throw new FailSafeError('Terjebak berulang di Step 2 (/keterangan-perumahan).');
+        visited.add('step2');
+        await this.fillStep2Perumahan(bpsPage, item, photoFiles);
+      } else if (currentUrl.includes('/kepemilikan-aset')) {
+        if (visited.has('step3')) throw new FailSafeError('Terjebak berulang di Step 3 (/kepemilikan-aset).');
+        visited.add('step3');
+        await this.fillStep3Aset(bpsPage, item);
+      } else if (currentUrl.includes('/daftar-keluarga')) {
+        if (visited.has('step4')) throw new FailSafeError('Terjebak berulang di Step 4 (/daftar-keluarga).');
+        visited.add('step4');
+        await this.fillStep4Anggota(bpsPage, item);
+      } else if (currentUrl.includes('/ringkasan')) {
+        return this.finalizeRingkasan(bpsPage, item, { dryRun });
+      } else {
+        throw new FailSafeError(`Halaman form BPS tidak dikenali: ${currentUrl}`);
+      }
+    }
+
+    throw new FailSafeError('Navigasi step BPS tidak mencapai halaman /ringkasan.');
   }
 }

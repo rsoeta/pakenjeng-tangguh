@@ -177,18 +177,17 @@ export class SiksNavigator {
           const text = document.body?.innerText || '';
           const direct = text.match(/(?:posisi\s+desil|desil\s+keluarga|desil)\s*[:\-]?\s*(10|[1-9])\b/i);
           if (direct) return Number(direct[1]);
-          return null;
+
+          const svgTexts = Array.from(document.querySelectorAll('svg text, svg tspan'))
+            .map((el) => (el.textContent || '').trim())
+            .join(' ');
+          const svgMatch = svgTexts.match(/desil\s*[:\-]?\s*(10|[1-9])\b/i);
+          return svgMatch ? Number(svgMatch[1]) : null;
         });
         if (desilSiks !== null) desilSource = 'dom';
       }
 
-      if (desilSiks !== null) {
-        logInfo(`Desil live SIKS-NG terbaca (${desilSource}): Desil ${desilSiks}`);
-      } else {
-        logWarn('Desil live SIKS-NG tidak terbaca otomatis dari grafik/XHR.');
-      }
-
-      // Buka form BPS dengan menangkap tab popup baru
+      // Buka form BPS dengan menangkap tab popup baru (listener XHR tetap aktif selama klik)
       await resultBtn.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
 
       const [bpsPage] = await Promise.all([
@@ -200,6 +199,17 @@ export class SiksNavigator {
       await bpsPage.waitForSelector('.question-card-filled, .question-card', {
         timeout: this.config.stepTimeoutMs,
       });
+
+      if (desilSiks === null && capturedDesilXhr !== null) {
+        desilSiks = capturedDesilXhr;
+        desilSource = 'xhr_after_click';
+      }
+
+      if (desilSiks !== null) {
+        logInfo(`Desil live SIKS-NG terbaca (${desilSource}): Desil ${desilSiks}`);
+      } else {
+        logWarn('Desil live SIKS-NG tidak terbaca otomatis dari grafik/XHR.');
+      }
 
       return { siksPage, bpsPage, desilSiks, desilSource };
     } finally {
