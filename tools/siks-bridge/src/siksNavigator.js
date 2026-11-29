@@ -8,6 +8,15 @@ export class SiksBlockedError extends Error {
   }
 }
 
+export class SiksAlreadySubmittedError extends Error {
+  constructor(message, code = 'SV-DTSENBE-APU-BPS-003', desilSiks = null) {
+    super(message);
+    this.name = 'SiksAlreadySubmittedError';
+    this.code = code;
+    this.desilSiks = desilSiks;
+  }
+}
+
 function getHost(urlStr) {
   try {
     return new URL(urlStr).host.toLowerCase();
@@ -183,7 +192,9 @@ export class SiksNavigator {
       if (desilSiks === null) {
         desilSiks = await siksPage.evaluate(() => {
           const text = document.body?.innerText || '';
-          const direct = text.match(/(?:posisi\s+desil|desil\s+keluarga|desil)\s*[:\-]?\s*(10|[1-9])\b/i);
+          const direct = text.match(
+            /(?:(?:posisi|kategori)\s+desil|desil(?:\s+(?:keluarga|nasional|dtsen))?)\s*[:\-]?\s*(10|[1-9])\b/i
+          );
           if (direct) return Number(direct[1]);
 
           const svgTexts = Array.from(document.querySelectorAll('svg text, svg tspan'))
@@ -200,17 +211,30 @@ export class SiksNavigator {
 
       const pagePromise = this.context.waitForEvent('page', { timeout: this.config.stepTimeoutMs });
       const alertPromise = siksPage
-        .locator('text=/SV-DTSENBE-[A-Z0-9-]+|Permintaan tidak dapat diproses/i')
+        .locator('text=/SV-DTSENBE-[A-Z0-9-]+|Permintaan tidak dapat diproses|sudah dikerjakan\\s+pada periode ini/i')
         .first()
         .waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs })
         .then(async () => {
-          await siksPage.waitForTimeout(250);
-          const bodyTxt = await siksPage.locator('.MuiDialog-root, .MuiSnackbar-root, .MuiAlert-root').last().innerText().catch(
-            async () => siksPage.evaluate(() => document.body?.innerText || '')
-          );
+          await siksPage.waitForTimeout(300);
+          const bodyTxt = await siksPage
+            .locator('.MuiDialog-root, .MuiSnackbar-root, .MuiAlert-root')
+            .last()
+            .innerText()
+            .catch(async () => siksPage.evaluate(() => document.body?.innerText || ''));
           const codeMatch = String(bodyTxt).match(/SV-DTSENBE-[A-Z0-9-]+/i);
           const code = codeMatch ? codeMatch[0].toUpperCase() : 'SIKS_ALERT';
-          return { blocked: true, code, detail: `SIKS-NG menolak permintaan (${code})` };
+          const alreadySubmitted =
+            code === 'SV-DTSENBE-APU-BPS-003' ||
+            /sudah dikerjakan\s+pada periode ini/i.test(String(bodyTxt));
+
+          return {
+            blocked: true,
+            alreadySubmitted,
+            code,
+            detail: alreadySubmitted
+              ? `Data keluarga sudah dikerjakan di SIKS-NG pada periode aktif (${code})`
+              : `SIKS-NG menolak permintaan (${code})`,
+          };
         });
 
       await resultBtn.click();
@@ -220,7 +244,13 @@ export class SiksNavigator {
       ]);
 
       if (raceResult?.blocked) {
+        if (desilSiks === null && capturedDesilXhr !== null) {
+          desilSiks = capturedDesilXhr;
+        }
         await this.dismissAnyOpenDialog(siksPage);
+        if (raceResult.alreadySubmitted) {
+          throw new SiksAlreadySubmittedError(raceResult.detail, raceResult.code, desilSiks);
+        }
         throw new SiksBlockedError(raceResult.detail, raceResult.code);
       }
 

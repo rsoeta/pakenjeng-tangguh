@@ -3,7 +3,7 @@ import { ensureRuntimeDirs, parseConfig, printHelp } from './config.js';
 import { appendRunCsv, logError, logInfo, logWarn, maskKkForConsole, saveScreenshot } from './logger.js';
 import { decideDesilAction } from './mapper.js';
 import { SindenClient } from './sindenClient.js';
-import { SiksBlockedError, SiksNavigator } from './siksNavigator.js';
+import { SiksAlreadySubmittedError, SiksBlockedError, SiksNavigator } from './siksNavigator.js';
 import { BpsFormFiller, FailSafeError } from './bpsFormFiller.js';
 
 async function main() {
@@ -112,6 +112,70 @@ async function main() {
         `Selesai KK ${maskedKk}: status=synced | desil_sinden=${item.kategori_desil_sinden ?? '-'} | desil_siks=${desilSiks ?? '-'} | action=${completeRes?.desil_action}`
       );
     } catch (err) {
+      if (err instanceof SiksAlreadySubmittedError) {
+        desilSiks = err.desilSiks ?? desilSiks;
+        logWarn(
+          `KK ${maskedKk} sudah dikerjakan di SIKS-NG (${err.code}). Menjalankan Terapkan Data & Update Desil di SINDEN (desil_siks=${desilSiks ?? 'tidak terbaca'})...`
+        );
+
+        if (config.dryRun) {
+          const desilPlan = decideDesilAction(desilSiks, item.kategori_desil_sinden);
+          appendRunCsv({
+            usulan_id: item.usulan_id,
+            no_kk: item.no_kk,
+            kepala_keluarga: item.kepala_keluarga,
+            mode: modeLabel,
+            status: 'dry_run_already_submitted',
+            desil_sinden: item.kategori_desil_sinden ?? '',
+            desil_siks: desilSiks ?? '',
+            desil_action: desilPlan,
+            note: `${err.message} | rencana=${desilPlan}`,
+            screenshot: '',
+          });
+          logInfo(`[DRY-RUN] Melewati Apply SINDEN untuk ${maskedKk}; pada mode penuh akan Apply & ${desilPlan}.`);
+        } else {
+          try {
+            const completeRes = await sinden.completeUsulan(
+              item.usulan_id,
+              desilSiks,
+              `Sudah dikerjakan pada periode aktif SIKS-NG (${err.code}) — Terapkan Data & Update Desil otomatis`
+            );
+
+            appendRunCsv({
+              usulan_id: item.usulan_id,
+              no_kk: item.no_kk,
+              kepala_keluarga: item.kepala_keluarga,
+              mode: modeLabel,
+              status: 'synced',
+              desil_sinden: item.kategori_desil_sinden ?? '',
+              desil_siks: desilSiks ?? '',
+              desil_action: completeRes?.desil_action || '',
+              note: completeRes?.note || err.message,
+              screenshot: '',
+            });
+
+            logInfo(
+              `Selesai KK ${maskedKk} (${err.code}): status=synced | desil_sinden=${item.kategori_desil_sinden ?? '-'} | desil_siks=${desilSiks ?? '-'} | action=${completeRes?.desil_action}`
+            );
+          } catch (completeErr) {
+            logError(`Gagal menyelesaikan Apply/Desil untuk ${maskedKk} (${err.code}): ${completeErr.message}`);
+            await sinden
+              .updateStatus(
+                item.usulan_id,
+                'error',
+                `${err.message} | Gagal Terapkan Data/Desil: ${completeErr.message}`,
+                desilSiks
+              )
+              .catch(() => {});
+          }
+        }
+
+        if (idx < items.length - 1) {
+          await new Promise((r) => setTimeout(r, Math.min(1200, config.betweenKkDelayMs)));
+        }
+        continue;
+      }
+
       const isHold = err instanceof FailSafeError;
       const errStatus = isHold ? 'hold_manual' : 'error';
       const activePage = bpsPage && !bpsPage.isClosed() ? bpsPage : siksPage;
