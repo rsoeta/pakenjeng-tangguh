@@ -649,22 +649,22 @@ export class BpsFormFiller {
       { label: 'Lahan Lainnya', match: /Lahan Lainnya/i, qty: parseNumber(aset.luas_sawah), nilai: parseNumber(aset.nilai_sawah) },
     ];
 
-    // Pilih HANYA sub-kartu daun aset dan tunggu hidrasi halaman selesai
-    const subCards = page.locator('.question-card-filled.d-flex.flex-column.justify-content-center');
+    // Pilih HANYA sub-kartu daun aset (baik belum terisi .question-card maupun sudah terisi .question-card-filled)
+    const subCards = page.locator(
+      '.question-card.d-flex.flex-column.justify-content-center, .question-card-filled.d-flex.flex-column.justify-content-center'
+    );
     await subCards.first().waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
     await pauseAction(page, 800);
-    const subCount = await subCards.count();
+
+    const getSubCardText = async (card) =>
+      card.innerText({ timeout: 1000 }).catch(() => '');
 
     const applyAsetSpec = async (spec, forceConfirm = false) => {
+      const subCount = await subCards.count();
       let targetCard = null;
       for (let i = 0; i < subCount; i++) {
         const c = subCards.nth(i);
-        if (!(await c.isVisible().catch(() => false))) continue;
-        const qText = await c
-          .locator('.question')
-          .first()
-          .innerText({ timeout: 1000 })
-          .catch(async () => c.innerText({ timeout: 1000 }).catch(() => ''));
+        const qText = await getSubCardText(c);
         if (spec.match.test(qText)) {
           targetCard = c;
           break;
@@ -701,15 +701,12 @@ export class BpsFormFiller {
       await applyAsetSpec(spec, false);
     }
 
-    // Verifikasi ulang: jika ada kartu yang ter-reset oleh hidrasi awal (tidak ada radio terpilih / input kosong), klik paksa ulang
+    // Verifikasi ulang: jika ada kartu yang belum terpilih atau input kosong, klik paksa ulang
+    const subCountAfter = await subCards.count();
     for (const spec of specs) {
-      for (let i = 0; i < subCount; i++) {
+      for (let i = 0; i < subCountAfter; i++) {
         const c = subCards.nth(i);
-        const qText = await c
-          .locator('.question')
-          .first()
-          .innerText({ timeout: 1000 })
-          .catch(async () => c.innerText({ timeout: 1000 }).catch(() => ''));
+        const qText = await getSubCardText(c);
         if (!spec.match.test(qText)) continue;
         const checkedCount = await c.locator('input[type="radio"]:checked').count().catch(() => 0);
         if (checkedCount === 0) {
