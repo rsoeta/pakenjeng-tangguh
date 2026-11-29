@@ -257,14 +257,47 @@ async function assertZeroInvalidFeedback(page, stepName) {
   }
 }
 
+async function dismissSaveDialogIfAny(page, waitMs = 4500) {
+  const modal = page.locator('.modal.fade.show').first();
+  try {
+    await modal.waitFor({ state: 'visible', timeout: waitMs });
+  } catch {
+    return false;
+  }
+
+  const okBtn = modal
+    .locator('button:has-text("Tutup"), button:has-text("Oke"), button:has-text("OK"), button:has-text("Ya")')
+    .first();
+  if (await okBtn.isVisible().catch(() => false)) {
+    await okBtn.click();
+    await modal.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => {});
+    await pauseAction(page, 450);
+    return true;
+  }
+  return false;
+}
+
 async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs) {
   const nextBtn = page.locator('button:has-text("Selanjutnya")').last();
   await nextBtn.waitFor({ state: 'visible', timeout: timeoutMs });
-  await nextBtn.scrollIntoViewIfNeeded().catch(() => {});
+  await scrollCenter(nextBtn);
   if (await nextBtn.isDisabled().catch(() => false)) {
     throw new FailSafeError(`Tombol "Selanjutnya" menuju ${nextUrlPart} masih nonaktif (masih ada field wajib belum lengkap).`);
   }
   await nextBtn.click();
+
+  // Jika BPS menampilkan modal konfirmasi simpan sebelum berpindah URL, tutup otomatis lalu cek lagi
+  for (let i = 0; i < 2; i++) {
+    if (page.url().includes(nextUrlPart)) break;
+    const dismissed = await dismissSaveDialogIfAny(page, 3000);
+    if (!dismissed) break;
+    if (!page.url().includes(nextUrlPart) && (await nextBtn.isVisible().catch(() => false))) {
+      if (!(await nextBtn.isDisabled().catch(() => false))) {
+        await nextBtn.click().catch(() => {});
+      }
+    }
+  }
+
   await page.waitForURL((u) => u.toString().includes(nextUrlPart), { timeout: timeoutMs });
   await page.waitForSelector('.question-card-filled, .question-card, .card', { timeout: timeoutMs });
   await pauseAction(page, 600);
@@ -1015,8 +1048,24 @@ export class BpsFormFiller {
         }
         await pauseAction(page, 600);
         await this.fillSingleMemberForm(page, matched);
+
+        // Simpan perubahan anggota dengan tombol Selanjutnya -> tutup alert "Data anggota keluarga berhasil disimpan!"
+        const saveMemberNext = page.locator('button:has-text("Selanjutnya")').last();
+        if ((await saveMemberNext.isVisible().catch(() => false)) && !(await saveMemberNext.isDisabled().catch(() => false))) {
+          await scrollCenter(saveMemberNext);
+          await saveMemberNext.click();
+          await dismissSaveDialogIfAny(page, 5000);
+          await pauseAction(page, 500);
+        }
+
+        if (page.url().includes('/ringkasan')) {
+          return;
+        }
       }
 
+      if (page.url().includes('/ringkasan')) {
+        return;
+      }
       if (matchedIds.size >= anggotaList.length && anggotaList.length > 0) {
         break;
       }
@@ -1031,6 +1080,10 @@ export class BpsFormFiller {
       await pauseAction(page, 500);
     }
 
+    if (page.url().includes('/ringkasan')) {
+      return;
+    }
+
     // Anggota baru SINDEN yang belum ada di carousel BPS
     const unmatched = anggotaList.filter((m) => !matchedIds.has(m.id || m.nik || m.nama));
     if (unmatched.length > 0) {
@@ -1041,6 +1094,7 @@ export class BpsFormFiller {
         }
         await selectRadioInCard(page, moreCard, /^Ya$/i, { allowLainnya: false, actionDelay: 500 });
         await this.runTambahAnggotaWizard(page, newMember);
+        await dismissSaveDialogIfAny(page, 3000);
       }
     }
 
@@ -1050,7 +1104,9 @@ export class BpsFormFiller {
     }
 
     await assertZeroInvalidFeedback(page, 'Step 4 (Daftar Keluarga)');
-    await clickSelanjutnyaAndWait(page, '/ringkasan', this.config.stepTimeoutMs);
+    if (!page.url().includes('/ringkasan')) {
+      await clickSelanjutnyaAndWait(page, '/ringkasan', this.config.stepTimeoutMs);
+    }
   }
 
   async finalizeRingkasan(page, item, { dryRun }) {
