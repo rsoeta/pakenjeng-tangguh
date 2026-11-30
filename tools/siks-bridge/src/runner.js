@@ -1,6 +1,6 @@
 import { chromium } from 'playwright-core';
 import { ensureRuntimeDirs, parseConfig, printHelp } from './config.js';
-import { appendRunCsv, logError, logInfo, logWarn, maskKkForConsole, saveScreenshot } from './logger.js';
+import { appendRunCsv, formatHumanError, logError, logInfo, logWarn, maskKkForConsole, saveScreenshot } from './logger.js';
 import { decideDesilAction, parseSiksPeriode } from './mapper.js';
 import { SindenClient } from './sindenClient.js';
 import { SiksAlreadySubmittedError, SiksBlockedError, SiksNavigator } from './siksNavigator.js';
@@ -185,11 +185,12 @@ async function main() {
       const errStatus = isHold ? 'hold_manual' : 'error';
       const activePage = bpsPage && !bpsPage.isClosed() ? bpsPage : siksPage;
       const shot = await saveScreenshot(activePage, `${errStatus}_${item.no_kk}`);
+      const friendlyNote = formatHumanError(err.message);
 
       logWarn(`KK ${maskedKk} ditandai ${errStatus}: ${err.message}`);
 
       try {
-        await sinden.updateStatus(item.usulan_id, errStatus, err.message, desilSiks);
+        await sinden.updateStatus(item.usulan_id, errStatus, friendlyNote, desilSiks);
       } catch (statusErr) {
         logError(`Gagal mencatat status ${errStatus} ke SINDEN: ${statusErr.message}`);
       }
@@ -203,7 +204,7 @@ async function main() {
         desil_sinden: item.kategori_desil_sinden ?? '',
         desil_siks: desilSiks ?? '',
         desil_action: '',
-        note: err.message,
+        note: friendlyNote,
         screenshot: shot,
       });
 

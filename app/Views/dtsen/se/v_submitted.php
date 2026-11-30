@@ -463,6 +463,119 @@
             });
         }
 
+        function humanizeSiksNote(rawNote) {
+            const raw = String(rawNote || '').trim();
+            if (!raw) {
+                return {
+                    badge: '',
+                    message: 'Belum ada rincian kendala untuk usulan ini.',
+                    advice: '',
+                    technical: ''
+                };
+            }
+
+            const bpsMatch = raw.match(/^(.*?)\s+masih memiliki error validasi BPS:\s*(.+)$/is);
+            if (bpsMatch) {
+                return {
+                    badge: bpsMatch[1].trim(),
+                    sectionLabel: 'Pesan dari Form BPS:',
+                    message: bpsMatch[2].trim(),
+                    advice: 'Silakan perbaiki data keluarga di SINDEN terlebih dahulu, lalu klik "Reset ke Antre" untuk mencoba ulang.',
+                    technical: ''
+                };
+            }
+
+            if (/page\.waitForURL|waiting for navigation/i.test(raw)) {
+                return {
+                    badge: 'Koneksi / Halaman Lambat',
+                    sectionLabel: 'Penjelasan:',
+                    message: 'Halaman formulir BPS gagal berpindah atau terlalu lama dimuat.',
+                    advice: 'Biasanya server Kemensos/BPS sedang sibuk atau koneksi internet melambat. Klik "Reset ke Antre" lalu coba kirim ulang beberapa saat lagi.',
+                    technical: raw
+                };
+            }
+
+            if (/waitForEvent.*page|waiting for event "page"/i.test(raw)) {
+                return {
+                    badge: 'Tab Form BPS Tidak Terbuka',
+                    sectionLabel: 'Penjelasan:',
+                    message: 'Tab formulir BPS tidak kunjung muncul setelah tombol Pemutakhiran Data diklik.',
+                    advice: 'Pastikan sesi login SIKS-NG masih aktif dan pop-up browser diizinkan, lalu klik "Reset ke Antre" dan coba lagi.',
+                    technical: raw
+                };
+            }
+
+            if (/locator\.waitFor.*Selanjutnya|Tombol navigasi.*Selanjutnya.*nonaktif/i.test(raw)) {
+                return {
+                    badge: 'Isian Form Belum Lengkap',
+                    sectionLabel: 'Penjelasan:',
+                    message: 'Tombol "Selanjutnya" di formulir BPS belum muncul/aktif karena masih ada kolom wajib yang belum terisi.',
+                    advice: 'Klik "Perbaiki Data SINDEN" untuk mengecek kelengkapan alamat, koordinat, rumah, atau anggota keluarga.',
+                    technical: raw
+                };
+            }
+
+            if (/Timeout\s+\d+ms\s+exceeded|waitForSelector|locator\.waitFor/i.test(raw)) {
+                return {
+                    badge: 'Batas Waktu Tunggu Habis',
+                    sectionLabel: 'Penjelasan:',
+                    message: 'Halaman SIKS-NG atau BPS membutuhkan waktu terlalu lama untuk merespons.',
+                    advice: 'Klik "Reset ke Antre" dan jalankan ulang saat koneksi ke server Kemensos/BPS lebih stabil.',
+                    technical: raw
+                };
+            }
+
+            if (/Target page, context or browser has been closed|Target closed|Execution context was destroyed/i.test(raw)) {
+                return {
+                    badge: 'Jendela Browser Terputus',
+                    sectionLabel: 'Penjelasan:',
+                    message: 'Tab atau jendela browser tertutup sebelum pengisian selesai.',
+                    advice: 'Pastikan jendela browser operator tetap terbuka selama proses berlangsung, lalu klik "Reset ke Antre".',
+                    technical: raw
+                };
+            }
+
+            const optMatch = raw.match(/Opsi "([^"]+)" tidak ditemukan pada pertanyaan "([^"]+)"/i);
+            if (optMatch) {
+                return {
+                    badge: 'Pilihan Tidak Cocok di Form BPS',
+                    sectionLabel: 'Penjelasan:',
+                    message: `Pilihan "${optMatch[1]}" di SINDEN tidak tersedia pada pertanyaan "${optMatch[2]}" di Form BPS.`,
+                    advice: 'Klik "Perbaiki Data SINDEN" untuk menyesuaikan data agar cocok dengan pilihan pada Form BPS.',
+                    technical: raw
+                };
+            }
+
+            if (/SV-DTSENBE-|SIKS-NG menolak permintaan/i.test(raw)) {
+                return {
+                    badge: 'Server SIKS-NG Sedang Sibuk',
+                    sectionLabel: 'Penjelasan:',
+                    message: 'Server Kemensos (SIKS-NG) sedang membatasi atau menolak permintaan untuk data ini sementara waktu.',
+                    advice: 'Tunggu beberapa saat lalu klik "Reset ke Antre" untuk mencoba kirim ulang.',
+                    technical: raw
+                };
+            }
+
+            if (/belum login|sesi.*(?:habis|berakhir)|redirect ke \/login/i.test(raw)) {
+                return {
+                    badge: 'Sesi Login Berakhir',
+                    sectionLabel: 'Penjelasan:',
+                    message: 'Akun SINDEN atau SIKS-NG di browser operator sudah keluar (logout otomatis).',
+                    advice: 'Silakan login kembali di jendela browser khusus operator, lalu klik "Reset ke Antre".',
+                    technical: raw
+                };
+            }
+
+            const cleaned = raw.split(/\n=+\s*logs\s*=+/i)[0].trim();
+            return {
+                badge: '',
+                sectionLabel: 'Keterangan:',
+                message: cleaned || raw,
+                advice: '',
+                technical: cleaned !== raw ? raw : ''
+            };
+        }
+
         $(document).on('click', '.btnShowSiksNote', function() {
             const btn = $(this);
             const idUsulan = Number(btn.attr('data-id') || 0);
@@ -473,31 +586,37 @@
             const maskedKk = rawKk.length > 8 ? escapeHtmlAttr(rawKk.substring(0, 8) + '*'.repeat(rawKk.length - 8)) : escapeHtmlAttr(rawKk || '-');
 
             const statusMeta = status === 'error'
-                ? { label: 'Error Sinkronisasi', icon: 'error', boxClass: 'alert-danger' }
+                ? { label: 'Kendala Pengiriman SIKS-NG', icon: 'error', boxClass: 'alert-danger' }
                 : status === 'hold_manual'
-                ? { label: 'Hold Manual (Perlu Cek)', icon: 'warning', boxClass: 'alert-warning text-dark' }
+                ? { label: 'Perlu Pengecekan Manual', icon: 'warning', boxClass: 'alert-warning text-dark' }
                 : { label: 'Catatan Antrean SIKS-NG', icon: 'info', boxClass: 'alert-info text-dark' };
 
-            const bpsMatch = rawNote.match(/^(.*?)\s+masih memiliki error validasi BPS:\s*(.+)$/is);
-            let detailHtml = '';
-            if (bpsMatch) {
-                const stepLocation = escapeHtmlAttr(bpsMatch[1].trim());
-                const bpsMessage = escapeHtmlAttr(bpsMatch[2].trim());
-                detailHtml = `
-                    <div class="mb-2">
-                        <span class="badge bg-secondary">${stepLocation}</span>
-                    </div>
-                    <div class="alert ${statusMeta.boxClass} mb-0 text-start" style="user-select: text;">
-                        <div class="fw-semibold small text-uppercase mb-1">Pesan dari Form BPS:</div>
-                        <div>${bpsMessage}</div>
-                    </div>
-                `;
-            } else {
-                const safeNote = escapeHtmlAttr(rawNote || 'Belum ada rincian pesan error.');
-                detailHtml = `
-                    <div class="alert ${statusMeta.boxClass} mb-0 text-start" style="user-select: text; white-space: pre-wrap;">${safeNote}</div>
-                `;
-            }
+            const parsed = humanizeSiksNote(rawNote);
+            const badgeHtml = parsed.badge
+                ? `<div class="mb-2"><span class="badge bg-secondary">${escapeHtmlAttr(parsed.badge)}</span></div>`
+                : '';
+            const sectionLabelHtml = parsed.sectionLabel
+                ? `<div class="fw-semibold small text-uppercase mb-1">${escapeHtmlAttr(parsed.sectionLabel)}</div>`
+                : '';
+            const adviceHtml = parsed.advice
+                ? `<div class="mt-2 pt-2 border-top small"><i class="fas fa-lightbulb me-1"></i> <strong>Saran:</strong> ${escapeHtmlAttr(parsed.advice)}</div>`
+                : '';
+            const technicalHtml = parsed.technical
+                ? `<details class="mt-2 text-start small text-muted">
+                        <summary style="cursor: pointer;">Lihat detail teknis (untuk admin IT)</summary>
+                        <pre class="bg-light border rounded p-2 mt-1 mb-0" style="white-space: pre-wrap; font-size: 0.75rem; user-select: text;">${escapeHtmlAttr(parsed.technical)}</pre>
+                   </details>`
+                : '';
+
+            const detailHtml = `
+                ${badgeHtml}
+                <div class="alert ${statusMeta.boxClass} mb-0 text-start" style="user-select: text;">
+                    ${sectionLabelHtml}
+                    <div>${escapeHtmlAttr(parsed.message)}</div>
+                    ${adviceHtml}
+                </div>
+                ${technicalHtml}
+            `;
 
             Swal.fire({
                 icon: statusMeta.icon,

@@ -28,6 +28,32 @@ export function maskKkForConsole(kk) {
   return `${s.slice(0, 6)}******${s.slice(-4)}`;
 }
 
+/**
+ * Menyederhanakan pesan error teknis Playwright agar mudah dipahami operator di web SINDEN.
+ */
+export function formatHumanError(rawMsg) {
+  const raw = String(rawMsg || '').trim();
+  if (!raw) return 'Terjadi kendala saat sinkronisasi ke SIKS-NG / BPS.';
+
+  if (/page\.waitForURL|waiting for navigation/i.test(raw)) {
+    return 'Halaman formulir BPS gagal berpindah atau terlalu lama dimuat (koneksi ke server Kemensos/BPS lambat). Silakan Reset ke Antre dan coba lagi.';
+  }
+  if (/waitForEvent.*page|waiting for event "page"/i.test(raw)) {
+    return 'Tab formulir BPS tidak kunjung terbuka dari SIKS-NG. Pastikan sesi login SIKS-NG aktif lalu coba ulang.';
+  }
+  if (/locator\.waitFor.*Selanjutnya/i.test(raw)) {
+    return 'Tombol "Selanjutnya" pada formulir BPS belum muncul karena masih ada kolom wajib yang belum lengkap.';
+  }
+  if (/Timeout\s+\d+ms\s+exceeded|waitForSelector|locator\.waitFor/i.test(raw)) {
+    return 'Server SIKS-NG atau BPS terlalu lama merespons (batas waktu habis). Silakan Reset ke Antre dan coba beberapa saat lagi.';
+  }
+  if (/Target page, context or browser has been closed|Target closed|Execution context was destroyed/i.test(raw)) {
+    return 'Tab atau jendela browser tertutup sebelum pengisian selesai. Jangan menutup tab saat proses berjalan.';
+  }
+
+  return raw.split(/\n=+\s*logs\s*=+/i)[0].trim() || raw;
+}
+
 export function logInfo(msg) {
   console.log(`[${new Date().toISOString()}] INFO  ${msg}`);
 }
