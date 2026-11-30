@@ -18,11 +18,15 @@
                             <button type="button" id="btnBridgeOpenBrowser" class="btn btn-outline-info btn-sm" title="Buka Browser Debug (Port 9222)">
                                 <i class="fas fa-window-restore"></i> Buka Browser
                             </button>
+                            <div class="input-group input-group-sm" style="width: auto;" title="Jumlah maksimal KK yang diproses saat Dry-Run atau Kirim Batch (1-200)">
+                                <span class="input-group-text">Batch KK</span>
+                                <input type="number" id="bridgeBatchLimit" class="form-control text-center" value="5" min="1" max="200" step="1" style="width: 72px;" aria-label="Jumlah KK untuk Dry-Run dan Kirim Batch">
+                            </div>
                             <button type="button" id="btnBridgeDryRunBatch" class="btn btn-outline-primary btn-sm" disabled>
-                                <i class="fas fa-vial"></i> Dry-Run (5)
+                                <i class="fas fa-vial"></i> Dry-Run (<span class="bridge-limit-label">5</span>)
                             </button>
                             <button type="button" id="btnBridgeAutoBatch" class="btn btn-success btn-sm" disabled>
-                                <i class="fas fa-paper-plane"></i> Kirim Batch (5)
+                                <i class="fas fa-paper-plane"></i> Kirim Batch (<span class="bridge-limit-label">5</span>)
                             </button>
                             <button type="button" id="btnBridgeStop" class="btn btn-danger btn-sm d-none">
                                 <i class="fas fa-stop"></i> Hentikan
@@ -655,8 +659,35 @@
         // ========================= 🖥️ LOCAL BRIDGE AGENT CLIENT (127.0.0.1:47822) =========================
         const BRIDGE_URL = 'http://127.0.0.1:47822';
         const BRIDGE_TOKEN_KEY = 'sinden_siks_bridge_token';
+        const BRIDGE_LIMIT_KEY = 'sinden_siks_batch_limit';
         let bridgePollTimer = null;
         let bridgeWasBusy = false;
+
+        function clampBatchLimit(val) {
+            const parsed = parseInt(val, 10);
+            if (!Number.isFinite(parsed) || parsed < 1) return 5;
+            return Math.min(200, parsed);
+        }
+
+        function syncBatchLimitUi(persist = false) {
+            const $input = $('#bridgeBatchLimit');
+            const raw = ($input.val() || '').toString().trim();
+            const valid = clampBatchLimit(raw);
+            if (persist || raw !== '') {
+                $('.bridge-limit-label').text(valid);
+            }
+            if (persist) {
+                $input.val(valid);
+                localStorage.setItem(BRIDGE_LIMIT_KEY, String(valid));
+            }
+            return valid;
+        }
+
+        (function initBridgeBatchLimit() {
+            const savedLimit = clampBatchLimit(localStorage.getItem(BRIDGE_LIMIT_KEY) || 5);
+            $('#bridgeBatchLimit').val(savedLimit);
+            $('.bridge-limit-label').text(savedLimit);
+        })();
 
         function getBridgeToken() {
             return (localStorage.getItem(BRIDGE_TOKEN_KEY) || '').trim();
@@ -687,17 +718,18 @@
             if (!online) {
                 $badge.attr('class', 'badge bg-secondary').text('⚪ Bridge Lokal: Offline');
                 $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch').prop('disabled', true);
+                $('#bridgeBatchLimit').prop('disabled', false);
                 $('#btnBridgeStop').addClass('d-none');
                 return;
             }
             if (busy) {
                 $badge.attr('class', 'badge bg-warning text-dark').text('🟡 Bridge Lokal: Berjalan...');
-                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch').prop('disabled', true);
+                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch, #bridgeBatchLimit').prop('disabled', true);
                 $('#btnBridgeStop').removeClass('d-none');
             } else {
                 const cdpText = data.browserReady ? 'Siap (Browser OK)' : 'Siap (Browser Belum Dibuka)';
                 $badge.attr('class', data.browserReady ? 'badge bg-success' : 'badge bg-info text-dark').text(`🟢 Bridge Lokal: ${cdpText}`);
-                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch').prop('disabled', false);
+                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch, #bridgeBatchLimit').prop('disabled', false);
                 $('#btnBridgeStop').addClass('d-none');
             }
         }
@@ -830,8 +862,10 @@
             }
         });
 
-        $('#btnBridgeDryRunBatch').on('click', () => triggerLocalRunner({ mode: 'dry-run', limit: 5 }));
-        $('#btnBridgeAutoBatch').on('click', () => triggerLocalRunner({ mode: 'auto', limit: 5 }));
+        $('#bridgeBatchLimit').on('input', () => syncBatchLimitUi(false));
+        $('#bridgeBatchLimit').on('change blur', () => syncBatchLimitUi(true));
+        $('#btnBridgeDryRunBatch').on('click', () => triggerLocalRunner({ mode: 'dry-run', limit: syncBatchLimitUi(true) }));
+        $('#btnBridgeAutoBatch').on('click', () => triggerLocalRunner({ mode: 'auto', limit: syncBatchLimitUi(true) }));
 
         $('#btnBridgeStop').on('click', async function() {
             const token = getBridgeToken();

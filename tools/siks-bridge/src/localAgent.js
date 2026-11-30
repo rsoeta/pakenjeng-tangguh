@@ -277,7 +277,7 @@ async function main() {
         return;
       }
 
-      const limit = body.limit ? Math.max(1, Math.min(50, Number(body.limit) || 5)) : 5;
+      const limit = body.limit ? Math.max(1, Math.min(200, Number(body.limit) || 5)) : 5;
       let targetSindenUrl = config.sindenUrl;
       if (body.sinden_url) {
         try {
