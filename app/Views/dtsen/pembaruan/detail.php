@@ -573,10 +573,13 @@ $safeDesil = $kategori_desil ?? $payload['kategori_desil'] ?? '';
                 btn.innerHTML = '<i class="fas fa-sync-alt me-1"></i> Sync';
 
                 if (res.status === 'changed') {
+                    const isSameDesilNewPeriod = res.periode_added || (res.from !== null && Number(res.from) === Number(res.to));
                     Swal.fire({
                         icon: 'success',
-                        title: 'Desil Berubah',
-                        html: `Dari <b>${res.from ?? '-'}</b> menjadi <b>${res.to}</b>`,
+                        title: isSameDesilNewPeriod ? 'Periode Desil Diperbarui' : 'Desil Berubah',
+                        html: isSameDesilNewPeriod
+                            ? `Desil tetap <b>${res.to}</b>, tercatat untuk <b>${res.periode ?? ''}</b>`
+                            : `Dari <b>${res.from ?? '-'}</b> menjadi <b>${res.to}</b>`,
                         timer: 1800,
                         showConfirmButton: false
                     });
@@ -712,12 +715,15 @@ $safeDesil = $kategori_desil ?? $payload['kategori_desil'] ?? '';
                 btn.disabled = false;
                 btn.innerHTML = '<i class="fas fa-sync-alt me-1"></i> Sync';
 
-                // ✅ SUCCESS - ADA PERUBAHAN
+                // ✅ SUCCESS - ADA PERUBAHAN ATAU PENAMBAHAN PERIODE BERJALAN
                 if (res.status === 'changed') {
+                    const isSameDesilNewPeriod = res.periode_added || (res.from !== null && Number(res.from) === Number(res.to));
                     Swal.fire({
                         icon: 'success',
-                        title: 'Desil Berubah',
-                        html: `Dari <b>${res.from ?? '-'}</b> menjadi <b>${res.to}</b><br><small>${res.periode}</small>`,
+                        title: isSameDesilNewPeriod ? 'Periode Desil Diperbarui' : 'Desil Berubah',
+                        html: isSameDesilNewPeriod
+                            ? `Desil tetap <b>${res.to}</b>, tercatat untuk <b>${res.periode ?? ''}</b>`
+                            : `Dari <b>${res.from ?? '-'}</b> menjadi <b>${res.to}</b><br><small>${res.periode}</small>`,
                         showConfirmButton: false,
                         timer: 1800,
                         timerProgressBar: true

@@ -1133,10 +1133,13 @@ $isEditableUser = ($roleId <= 4);
                     btn.innerHTML = '<i class="fas fa-sync-alt me-1"></i> Sync';
 
                     if (res.status === 'changed') {
+                        const isSameDesilNewPeriod = res.periode_added || (res.from !== null && Number(res.from) === Number(res.to));
                         Swal.fire({
                             icon: 'success',
-                            title: 'Desil Berubah',
-                            html: `Dari <b>${res.from ?? '-'}</b> menjadi <b>${res.to}</b><br><small>${res.periode ?? ''}</small>`,
+                            title: isSameDesilNewPeriod ? 'Periode Desil Diperbarui' : 'Desil Berubah',
+                            html: isSameDesilNewPeriod
+                                ? `Desil tetap <b>${res.to}</b>, tercatat untuk <b>${res.periode ?? ''}</b>`
+                                : `Dari <b>${res.from ?? '-'}</b> menjadi <b>${res.to}</b><br><small>${res.periode ?? ''}</small>`,
                             timer: 1800,
                             showConfirmButton: false
                         });

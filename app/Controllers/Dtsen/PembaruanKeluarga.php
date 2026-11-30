@@ -2521,7 +2521,9 @@ class PembaruanKeluarga extends BaseController
             $lastHistory = $db->table('dtsen_desil_history')
                 ->select('desil')
                 ->where('id_kk', $id_kk)
-                ->orderBy('created_at', 'DESC')
+                ->orderBy('tahun', 'DESC')
+                ->orderBy('triwulan', 'DESC')
+                ->orderBy('id', 'DESC')
                 ->get()
                 ->getRowArray();
 
@@ -2529,18 +2531,20 @@ class PembaruanKeluarga extends BaseController
                 ? (int) $lastHistory['desil']
                 : null;
 
-            // Jika belum pernah ada histori atau berubah
-            if ($lastDesil === null || $lastDesil !== $desilNasional) {
-                $periode = getPeriodeDesil();
+            $periode = getPeriodeDesil();
 
-                $exists = $db->table('dtsen_desil_history')
-                    ->where([
-                        'id_kk'    => $id_kk,
-                        'tahun'    => $periode['tahun'],
-                        'triwulan' => $periode['triwulan'],
-                    ])
-                    ->get()
-                    ->getRow();
+            $exists = $db->table('dtsen_desil_history')
+                ->where([
+                    'id_kk'    => $id_kk,
+                    'tahun'    => $periode['tahun'],
+                    'triwulan' => $periode['triwulan'],
+                ])
+                ->get()
+                ->getRow();
+
+            // Simpan ke histori bila belum ada histori, nilai Desil berubah, atau periode Triwulan berjalan belum tercatat
+            if ($lastDesil === null || $lastDesil !== $desilNasional || !$exists) {
+                $isPeriodeAdded = ($lastDesil !== null && $lastDesil === $desilNasional && !$exists);
 
                 if ($exists) {
                     $db->table('dtsen_desil_history')
@@ -2576,11 +2580,12 @@ class PembaruanKeluarga extends BaseController
                 ], $histRows);
 
                 return [
-                    'status'  => 'changed',
-                    'from'    => $lastDesil,
-                    'to'      => $desilNasional,
-                    'periode' => $periode['label'],
-                    'history' => $history,
+                    'status'        => 'changed',
+                    'periode_added' => $isPeriodeAdded,
+                    'from'          => $lastDesil,
+                    'to'            => $desilNasional,
+                    'periode'       => $periode['label'],
+                    'history'       => $history,
                 ];
             }
 
