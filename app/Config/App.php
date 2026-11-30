@@ -18,11 +18,17 @@ class App extends BaseConfig
 
 		$this->cookieSecure = $isHttps;
 
-		// Deteksi baseURL otomatis berdasarkan host
-		if (empty($this->baseURL) || $this->baseURL === 'http://localhost:8080/') {
+		// Deteksi baseURL otomatis berdasarkan host, dan pastikan skema HTTPS saat request via TLS/proxy HTTPS
+		if (empty($this->baseURL) || rtrim($this->baseURL, '/') === 'http://localhost:8080') {
 			$scheme = $isHttps ? 'https' : 'http';
 			$host   = $_SERVER['HTTP_HOST'] ?? 'localhost';
 			$this->baseURL = "{$scheme}://{$host}/";
+		} elseif (
+			$isHttps
+			&& str_starts_with(strtolower($this->baseURL), 'http://')
+			&& !preg_match('#^http://(localhost|127\.0\.0\.1)(:|/|$)#i', $this->baseURL)
+		) {
+			$this->baseURL = 'https://' . substr($this->baseURL, 7);
 		}
 	}
 

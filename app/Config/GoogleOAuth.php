@@ -53,9 +53,24 @@ class GoogleOAuth extends BaseConfig
 
     public function getRedirectUri(): string
     {
-        return $this->redirectUri !== ''
+        $uri = $this->redirectUri !== ''
             ? $this->redirectUri
             : base_url('auth/google/callback');
+
+        $isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
+            || ((int) ($_SERVER['SERVER_PORT'] ?? 0) === 443)
+            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https'
+            || str_contains(strtolower((string) ($_SERVER['HTTP_CF_VISITOR'] ?? '')), '"scheme":"https"');
+
+        if (
+            $isHttps
+            && str_starts_with(strtolower($uri), 'http://')
+            && !preg_match('#^http://(localhost|127\.0\.0\.1)(:|/|$)#i', $uri)
+        ) {
+            $uri = 'https://' . substr($uri, 7);
+        }
+
+        return $uri;
     }
 
     public function isConfigured(): bool

@@ -58,9 +58,15 @@ self.addEventListener('fetch', (event) => {
         return;
     }
 
-    // Jangan cache endpoint dynamic API / AJAX / debugbar / OAuth redirects
+    // Jangan cache endpoint dynamic API / AJAX / debugbar / Auth & OAuth pages
     if (
         url.pathname.startsWith('/auth/') ||
+        url.pathname === '/login' ||
+        url.pathname === '/register' ||
+        url.pathname === '/lupa-password' ||
+        url.pathname === '/requestReset' ||
+        url.pathname === '/reset-password' ||
+        url.pathname === '/logout' ||
         url.pathname.includes('data') ||
         url.pathname.includes('save') ||
         url.pathname.includes('update') ||

@@ -48,7 +48,7 @@
         </div>
 
         <div class="mb-2 mb-compact">
-            <div class="cf-turnstile" data-sitekey="0x4AAAAAADhc27Fwr9L8O_Sb" data-theme="light" data-size="flexible"></div>
+            <div class="cf-turnstile" data-sitekey="<?= esc((string) (env('TURNSTILE_SITE_KEY') ?: '0x4AAAAAADhc27Fwr9L8O_Sb'), 'attr'); ?>" data-theme="light" data-size="flexible"></div>
         </div>
 
         <button type="submit" class="btn btn-primary w-100">Reset Password</button>

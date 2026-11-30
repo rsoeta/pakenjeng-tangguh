@@ -53,7 +53,7 @@
 
         <!-- <div class="g-recaptcha" data-sitekey="6LctvBomAAAAAGjg0x7rNMuW9c5BOZfP-ev4E6b5"></div> -->
         <div class="mb-2">
-            <div class="cf-turnstile" data-sitekey="0x4AAAAAADhc27Fwr9L8O_Sb" data-theme="light" data-size="flexible"></div>
+            <div class="cf-turnstile" data-sitekey="<?= esc((string) (env('TURNSTILE_SITE_KEY') ?: '0x4AAAAAADhc27Fwr9L8O_Sb'), 'attr'); ?>" data-theme="light" data-size="flexible"></div>
         </div>
 
         <button type="submit" class="btn btn-primary w-100">Masuk</button>

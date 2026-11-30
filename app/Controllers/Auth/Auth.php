@@ -65,49 +65,19 @@ class Auth extends BaseController
             $user = $model->where('email', $this->request->getVar('email'))->first();
 
             // === 🧩 Validasi Cloudflare Turnstile ===
-            $isDev = (ENVIRONMENT === 'development');
-            $captchaVerified = false;
-
-            if ($isDev) {
-                // 🔹 Skip Turnstile di local/dev
-                $captchaVerified = true;
-            } else {
-                $turnstileResponse = $this->request->getPost('cf-turnstile-response');
-
-                if (!empty($turnstileResponse)) {
-                    $secretKey = '0x4AAAAAADhc2-aRqsdZlCENE-iIH2rie7k'; // Ganti dengan secret key milikmu
-                    $verifyUrl = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
-
-                    $curl = curl_init();
-                    curl_setopt($curl, CURLOPT_URL, $verifyUrl);
-                    curl_setopt($curl, CURLOPT_POST, true);
-                    curl_setopt($curl, CURLOPT_POSTFIELDS, [
-                        'secret'   => $secretKey,
-                        'response' => $turnstileResponse,
-                        'remoteip' => $this->request->getIPAddress()
-                    ]);
-                    curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
-                    $response = curl_exec($curl);
-                    curl_close($curl);
-
-                    $responseData = json_decode($response);
-                    if (isset($responseData->success) && $responseData->success === true) {
-                        $captchaVerified = true;
-                    }
-                }
-            }
+            $turnstileCheck = $this->verifyTurnstileToken();
 
             // === 🧩 Jika Turnstile valid (atau dilewati di dev) ===
-            if ($captchaVerified) {
+            if ($turnstileCheck['ok']) {
                 return $this->completeUserLogin($user);
-            } else {
-                // === Turnstile gagal diverifikasi ===
-                session()->setFlashdata('message', [
-                    'type' => 'error',
-                    'text' => 'Verifikasi keamanan gagal. Silakan coba lagi.'
-                ]);
-                return redirect()->to('/login')->withInput();
             }
+
+            // === Turnstile gagal diverifikasi ===
+            session()->setFlashdata('message', [
+                'type' => 'error',
+                'text' => $turnstileCheck['message'],
+            ]);
+            return redirect()->to('/login')->withInput();
         }
 
         $data = [
@@ -241,6 +211,85 @@ class Auth extends BaseController
             'google_oauth_code_verifier',
             'google_oauth_created_at',
         ]);
+    }
+
+    /**
+     * Verifikasi token Cloudflare Turnstile pada environment non-development.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    private function verifyTurnstileToken(): array
+    {
+        if (ENVIRONMENT === 'development') {
+            return ['ok' => true, 'message' => ''];
+        }
+
+        $turnstileResponse = trim((string) $this->request->getPost('cf-turnstile-response'));
+        if ($turnstileResponse === '') {
+            log_message('warning', '[Turnstile] Token kosong pada ' . current_url() . ' IP ' . $this->request->getIPAddress());
+            return [
+                'ok'      => false,
+                'message' => 'Verifikasi keamanan (Captcha) belum selesai. Silakan tunggu hingga centang selesai lalu coba lagi.',
+            ];
+        }
+
+        $envSecret = env('TURNSTILE_SECRET_KEY');
+        $secretKey = (is_string($envSecret) && trim($envSecret) !== '')
+            ? trim($envSecret)
+            : '0x4AAAAAADhc2-aRqsdZlCENE-iIH2rie7k';
+        $verifyUrl = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+
+        $cfConnectingIp = trim((string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? ''));
+        $clientIp = filter_var($cfConnectingIp, FILTER_VALIDATE_IP) !== false
+            ? $cfConnectingIp
+            : $this->request->getIPAddress();
+
+        $payload = [
+            'secret'   => $secretKey,
+            'response' => $turnstileResponse,
+        ];
+        if (is_string($clientIp) && filter_var($clientIp, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false) {
+            $payload['remoteip'] = $clientIp;
+        }
+
+        $curl = curl_init();
+        curl_setopt_array($curl, [
+            CURLOPT_URL            => $verifyUrl,
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => http_build_query($payload),
+            CURLOPT_HTTPHEADER     => ['Content-Type: application/x-www-form-urlencoded'],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT        => 10,
+        ]);
+
+        $response  = curl_exec($curl);
+        $curlErrno = curl_errno($curl);
+        $curlError = curl_error($curl);
+        $httpCode  = (int) curl_getinfo($curl, CURLINFO_HTTP_CODE);
+
+        if ($response === false || $curlErrno !== 0) {
+            log_message('error', "[Turnstile] cURL error ({$curlErrno}) HTTP {$httpCode}: {$curlError}");
+            return [
+                'ok'      => false,
+                'message' => 'Gagal menghubungi layanan verifikasi keamanan. Silakan coba lagi.',
+            ];
+        }
+
+        $responseData = json_decode((string) $response);
+        if (isset($responseData->success) && $responseData->success === true) {
+            return ['ok' => true, 'message' => ''];
+        }
+
+        $errorCodes = isset($responseData->{'error-codes'}) && is_array($responseData->{'error-codes'})
+            ? implode(', ', $responseData->{'error-codes'})
+            : 'unknown';
+        log_message('warning', "[Turnstile] Verifikasi ditolak HTTP {$httpCode} pada " . current_url() . " codes=[{$errorCodes}]");
+
+        return [
+            'ok'      => false,
+            'message' => 'Verifikasi keamanan gagal. Silakan muat ulang halaman dan coba lagi.',
+        ];
     }
 
     private function completeUserLogin(array $user)
@@ -411,42 +460,14 @@ class Auth extends BaseController
                 ]);
             } else {
                 // === 🧩 Validasi Cloudflare Turnstile ===
-                $isDev = (ENVIRONMENT === 'development');
-                $captchaVerified = false;
+                $turnstileCheck = $this->verifyTurnstileToken();
 
-                if ($isDev) {
-                    $captchaVerified = true;
-                } else {
-                    $turnstileResponse = $this->request->getPost('cf-turnstile-response');
-                    if (!empty($turnstileResponse)) {
-                        $secretKey = '0x4AAAAAADhc2-aRqsdZlCENE-iIH2rie7k'; // Ganti dengan secret key milikmu
-                        $verifyUrl = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
-
-                        $curl = curl_init();
-                        curl_setopt($curl, CURLOPT_URL, $verifyUrl);
-                        curl_setopt($curl, CURLOPT_POST, true);
-                        curl_setopt($curl, CURLOPT_POSTFIELDS, [
-                            'secret'   => $secretKey,
-                            'response' => $turnstileResponse,
-                            'remoteip' => $this->request->getIPAddress()
-                        ]);
-                        curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
-                        $response = curl_exec($curl);
-                        curl_close($curl);
-
-                        $responseData = json_decode($response);
-                        if (isset($responseData->success) && $responseData->success === true) {
-                            $captchaVerified = true;
-                        }
-                    }
-                }
-
-                if (!$captchaVerified) {
+                if (!$turnstileCheck['ok']) {
                     session()->setFlashdata('message', [
                         'type' => 'error',
-                        'text' => 'Verifikasi keamanan gagal. Silakan coba lagi.'
+                        'text' => $turnstileCheck['message'],
                     ]);
-                    return redirect()->back()->withInput();
+                    return redirect()->to('/register')->withInput();
                 }
 
                 // === Simpan user ke database ===
@@ -456,21 +477,30 @@ class Auth extends BaseController
                 $kode_kec = substr($this->request->getVar('kelurahan'), 0, 8);
 
                 $newData = [
-                    'nik' => $this->request->getVar('nik'),
-                    'fullname' => $this->request->getVar('fullname'),
-                    'email' => $this->request->getVar('email'),
-                    'kode_desa' => $this->request->getVar('kelurahan'),
-                    'kode_kec' => $kode_kec,
-                    'kode_kab' => $kode_kab,
-                    'status' => 0,
-                    'level' => $this->request->getVar('no_rw'),
-                    'nope' => $this->request->getVar('nope'),
-                    'role_id' => 99, // Role default untuk pendaftar biasa
-                    'password' => $this->request->getVar('password'),
+                    'nik'        => $this->request->getVar('nik'),
+                    'fullname'   => $this->request->getVar('fullname'),
+                    'email'      => $this->request->getVar('email'),
+                    'kode_desa'  => $this->request->getVar('kelurahan'),
+                    'kode_kec'   => $kode_kec,
+                    'kode_kab'   => $kode_kab,
+                    'status'     => 0,
+                    'level'      => $this->request->getVar('no_rw'),
+                    'nope'       => $this->request->getVar('nope'),
+                    'opr_sch'    => '',
+                    'role_id'    => 99, // Role default untuk pendaftar biasa
+                    'password'   => $this->request->getVar('password'),
                     'created_at' => date('Y-m-d H:i:s'),
                 ];
 
-                $model->save($newData);
+                if ($model->save($newData) === false) {
+                    log_message('error', '[Register] Gagal menyimpan user baru: ' . json_encode($model->errors()));
+                    session()->setFlashdata('message', [
+                        'type' => 'error',
+                        'text' => 'Registrasi gagal disimpan. Silakan periksa data Anda atau hubungi Admin.',
+                    ]);
+                    return redirect()->to('/register')->withInput();
+                }
+
                 $session = session();
                 $session->setFlashdata('message', [
                     'type' => 'success',
@@ -500,40 +530,12 @@ class Auth extends BaseController
         }
 
         // === 🧩 Validasi Cloudflare Turnstile ===
-        $isDev = (ENVIRONMENT === 'development');
-        $captchaVerified = false;
+        $turnstileCheck = $this->verifyTurnstileToken();
 
-        if ($isDev) {
-            $captchaVerified = true;
-        } else {
-            $turnstileResponse = $this->request->getPost('cf-turnstile-response');
-            if (!empty($turnstileResponse)) {
-                $secretKey = '0x4AAAAAADhc2-aRqsdZlCENE-iIH2rie7k'; // Ganti dengan secret key milikmu
-                $verifyUrl = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
-
-                $curl = curl_init();
-                curl_setopt($curl, CURLOPT_URL, $verifyUrl);
-                curl_setopt($curl, CURLOPT_POST, true);
-                curl_setopt($curl, CURLOPT_POSTFIELDS, [
-                    'secret'   => $secretKey,
-                    'response' => $turnstileResponse,
-                    'remoteip' => $this->request->getIPAddress()
-                ]);
-                curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
-                $response = curl_exec($curl);
-                curl_close($curl);
-
-                $responseData = json_decode($response);
-                if (isset($responseData->success) && $responseData->success === true) {
-                    $captchaVerified = true;
-                }
-            }
-        }
-
-        if (!$captchaVerified) {
+        if (!$turnstileCheck['ok']) {
             session()->setFlashdata('message', [
                 'type' => 'error',
-                'text' => 'Verifikasi keamanan gagal. Silakan coba lagi.'
+                'text' => $turnstileCheck['message'],
             ]);
             return redirect()->back()->withInput();
         }

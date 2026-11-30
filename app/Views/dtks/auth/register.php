@@ -24,9 +24,21 @@
             <?= session()->get('success'); ?>
         </div>
     <?php endif; ?>
-    <?php if (session()->get('message')): ?>
+    <?php $flashMessage = session()->getFlashdata('message'); ?>
+    <?php if (is_array($flashMessage) && !empty($flashMessage['text'])): ?>
+        <?php
+        $alertClass = match ($flashMessage['type'] ?? 'warning') {
+            'success' => 'alert-success',
+            'error'   => 'alert-danger',
+            default   => 'alert-warning',
+        };
+        ?>
+        <div class="alert <?= $alertClass; ?> text-center py-2 small" role="alert">
+            <?= esc($flashMessage['text']); ?>
+        </div>
+    <?php elseif (is_string($flashMessage) && trim($flashMessage) !== ''): ?>
         <div class="alert alert-warning text-center py-2 small" role="alert">
-            <?= session()->get('message'); ?>
+            <?= esc($flashMessage); ?>
         </div>
     <?php endif; ?>
     <?php if (isset($validation)): ?>
@@ -89,7 +101,7 @@
         </div>
 
         <div class="mb-2 mb-compact">
-            <div class="cf-turnstile" data-sitekey="0x4AAAAAADhc27Fwr9L8O_Sb" data-theme="light" data-size="flexible"></div>
+            <div class="cf-turnstile" data-sitekey="<?= esc((string) (env('TURNSTILE_SITE_KEY') ?: '0x4AAAAAADhc27Fwr9L8O_Sb'), 'attr'); ?>" data-theme="light" data-size="flexible"></div>
         </div>
         <button type="submit" class="btn btn-primary w-100">Daftar</button>
     </form>
