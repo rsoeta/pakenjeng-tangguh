@@ -78,22 +78,48 @@ export class SiksNavigator {
     this.siksHost = getHost(config.siksUrl);
   }
 
-  async getSiksPage() {
+  async closeStaleTabs({ keepPage = null } = {}) {
     const pages = this.context.pages().filter((p) => !p.isClosed());
-    let page = pages.find((p) => getHost(p.url()) === this.siksHost);
+    const toClose = pages.filter((p) => {
+      if (keepPage && p === keepPage) return false;
+      const url = p.url();
+      const host = getHost(url);
+      return host.includes('bps.go.id') || (host === this.siksHost && url.includes('dtsen-list-pemutakhiran-bps-form'));
+    });
 
-    if (!page) {
-      page = await this.context.newPage();
-      await page.goto(this.config.siksUrl, {
-        waitUntil: 'domcontentloaded',
-        timeout: this.config.stepTimeoutMs,
-      });
-    } else if (!page.url().includes('dtsen-list-pemutakhiran-bps-form')) {
-      await page.goto(this.config.siksUrl, {
-        waitUntil: 'domcontentloaded',
-        timeout: this.config.stepTimeoutMs,
-      });
+    // Pastikan minimal masih ada 1 tab tersisa agar jendela browser CDP tidak ikut tertutup
+    const remainingCount = pages.length - toClose.length;
+    if (remainingCount <= 0) {
+      await this.context.newPage();
     }
+
+    for (const p of toClose) {
+      await p.close().catch(() => {});
+    }
+  }
+
+  async getSiksPage({ forceFresh = true } = {}) {
+    if (!forceFresh) {
+      const pages = this.context.pages().filter((p) => !p.isClosed());
+      const existing = pages.find((p) => getHost(p.url()) === this.siksHost);
+      if (existing) {
+        if (!existing.url().includes('dtsen-list-pemutakhiran-bps-form')) {
+          await existing.goto(this.config.siksUrl, {
+            waitUntil: 'domcontentloaded',
+            timeout: this.config.stepTimeoutMs,
+          });
+        }
+        return existing;
+      }
+    }
+
+    // Selalu buka tab SIKS-NG baru dan tutup tab SIKS-NG/BPS lama agar React state & riwayat KK sebelumnya bersih total
+    const page = await this.context.newPage();
+    await this.closeStaleTabs({ keepPage: page });
+    await page.goto(this.config.siksUrl, {
+      waitUntil: 'domcontentloaded',
+      timeout: this.config.stepTimeoutMs,
+    });
 
     const url = page.url().toLowerCase();
     if (url.includes('/login') || url.includes('sso')) {
@@ -136,7 +162,7 @@ export class SiksNavigator {
   }
 
   async searchAndOpenForm(noKk) {
-    const siksPage = await this.getSiksPage();
+    const siksPage = await this.getSiksPage({ forceFresh: true });
     await siksPage.bringToFront();
     await this.dismissAnyOpenDialog(siksPage);
 
@@ -355,22 +381,26 @@ export class SiksNavigator {
     }
   }
 
-  async closeAfterSubmit(siksPage, bpsPage) {
-    try {
-      if (bpsPage && !bpsPage.isClosed()) {
-        await bpsPage.close();
+  async closeAfterSubmit(siksPage, bpsPage, { keepBpsOpen = false } = {}) {
+    if (!keepBpsOpen) {
+      try {
+        if (bpsPage && !bpsPage.isClosed()) {
+          await bpsPage.close();
+        }
+      } catch {
+        // Abaikan jika sudah tertutup
       }
-    } catch {
-      // Abaikan jika sudah tertutup
     }
 
     try {
       if (siksPage && !siksPage.isClosed()) {
-        await siksPage.bringToFront();
         await this.dismissAnyOpenDialog(siksPage);
+        await this.closeStaleTabs({ keepPage: keepBpsOpen ? bpsPage : null });
+      } else {
+        await this.closeStaleTabs({ keepPage: keepBpsOpen ? bpsPage : null });
       }
     } catch {
-      // Abaikan jika modal sudah tertutup
+      // Abaikan jika tab/modal sudah tertutup
     }
   }
 }

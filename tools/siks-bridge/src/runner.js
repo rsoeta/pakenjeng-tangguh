@@ -85,6 +85,9 @@ async function main() {
           screenshot: fillRes.screenshot || '',
         });
         logInfo(`[DRY-RUN] Selesai aman untuk KK ${maskedKk}. Tab BPS dibiarkan terbuka untuk inspeksi.`);
+        await siksNav.closeAfterSubmit(siksPage, bpsPage, {
+          keepBpsOpen: idx === items.length - 1,
+        });
         continue;
       }
 
@@ -176,7 +179,10 @@ async function main() {
         }
 
         if (idx < items.length - 1) {
+          await siksNav.closeAfterSubmit(siksPage, bpsPage);
           await new Promise((r) => setTimeout(r, Math.min(1200, config.betweenKkDelayMs)));
+        } else {
+          await siksNav.closeAfterSubmit(siksPage, bpsPage);
         }
         continue;
       }
@@ -210,8 +216,8 @@ async function main() {
 
       if (err instanceof SiksBlockedError) {
         await sinden.bumpToBottomViaUi(item.usulan_id);
-        if (siksPage) await siksNav.dismissAnyOpenDialog(siksPage);
-      } else if (!config.dryRun && items.length > 1) {
+        await siksNav.closeAfterSubmit(siksPage, bpsPage);
+      } else {
         await siksNav.closeAfterSubmit(siksPage, bpsPage);
       }
     } finally {

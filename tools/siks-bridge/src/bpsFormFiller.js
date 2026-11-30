@@ -398,6 +398,23 @@ export class BpsFormFiller {
     const geo = item.geo || {};
     const d = this.config.actionDelayMs;
 
+    // Pastikan tab BPS yang terbuka benar-benar milik KK target (bukan sisa KK sebelumnya)
+    const kkCardCheck = await findVisibleCard(page, /Nomor Kartu Keluarga|\bKK\b/i, 4000);
+    if (kkCardCheck && item.no_kk) {
+      const actualKkVal = await kkCardCheck
+        .locator('input:not([type="radio"]):not([type="checkbox"])')
+        .first()
+        .inputValue()
+        .catch(() => '');
+      const actualDigits = String(actualKkVal || '').replace(/\D+/g, '');
+      const expectedDigits = String(item.no_kk || '').replace(/\D+/g, '');
+      if (actualDigits.length === 16 && expectedDigits.length === 16 && actualDigits !== expectedDigits) {
+        throw new FailSafeError(
+          `Form BPS yang terbuka milik KK lain (${actualDigits.slice(0, 6)}******${actualDigits.slice(-4)}), bukan KK target ${expectedDigits.slice(0, 6)}******${expectedDigits.slice(-4)}.`
+        );
+      }
+    }
+
     // Helper pilih opsi acak lain lalu kembali memilih opsi target (termasuk lewat modal "Lainnya") agar daftar wilayah turunan memuat ulang saat jaringan lambat
     const pickRandomOtherAndRestore = async (
       card,
