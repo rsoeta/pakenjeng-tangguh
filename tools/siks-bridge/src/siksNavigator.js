@@ -1,4 +1,5 @@
 import { logInfo, logWarn } from './logger.js';
+import { extractDesilFromChartData } from './mapper.js';
 
 export class SiksBlockedError extends Error {
   constructor(message, code = 'SIKS_BLOCKED') {
@@ -183,11 +184,70 @@ export class SiksNavigator {
         cardArea.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }),
       ]);
 
-      // Tunggu sebentar jika grafik Desil XHR sedang dimuat
-      await siksPage.waitForTimeout(1000);
+      // Tunggu sebentar agar grafik Desil Nasional (<canvas> React Chart.js) & XHR sempat dimuat
+      let desilSiks = null;
+      let desilSource = 'none';
+      let desilPeriode = '';
 
-      let desilSiks = capturedDesilXhr;
-      let desilSource = desilSiks !== null ? 'xhr' : 'none';
+      const readCanvasChartList = async () =>
+        siksPage
+          .evaluate(() => {
+            const results = [];
+            const canvases = Array.from(document.querySelectorAll('canvas'));
+            for (const c of canvases) {
+              const globalChart = window.Chart?.getChart?.(c);
+              if (globalChart?.data?.datasets) {
+                results.push(globalChart.data);
+              }
+              const keys = Object.getOwnPropertyNames(c);
+              const reactKey = keys.find(
+                (k) => k.startsWith('__reactFiber$') || k.startsWith('__reactProps$')
+              );
+              if (reactKey) {
+                let cur = c[reactKey];
+                for (let depth = 0; depth < 10 && cur; depth++) {
+                  const props = cur.memoizedProps || cur;
+                  if (props?.data?.datasets) {
+                    results.push(props.data);
+                    break;
+                  }
+                  if (props?.datasets) {
+                    results.push(props);
+                    break;
+                  }
+                  cur = cur.return;
+                }
+              }
+            }
+            return results;
+          })
+          .catch(() => []);
+
+      const canvasDeadline = Date.now() + 2600;
+      while (Date.now() < canvasDeadline) {
+        const chartList = await readCanvasChartList();
+        for (const chartData of chartList) {
+          const parsed = extractDesilFromChartData(chartData);
+          if (parsed && parsed.desil !== null) {
+            desilSiks = parsed.desil;
+            desilPeriode = parsed.periode || '';
+            desilSource = desilPeriode ? `chart_canvas (${desilPeriode})` : 'chart_canvas';
+            break;
+          }
+        }
+        if (desilSiks !== null) break;
+        if (capturedDesilXhr !== null) {
+          desilSiks = capturedDesilXhr;
+          desilSource = 'xhr';
+          break;
+        }
+        await siksPage.waitForTimeout(350);
+      }
+
+      if (desilSiks === null && capturedDesilXhr !== null) {
+        desilSiks = capturedDesilXhr;
+        desilSource = 'xhr';
+      }
 
       if (desilSiks === null) {
         desilSiks = await siksPage.evaluate(() => {
@@ -244,8 +304,23 @@ export class SiksNavigator {
       ]);
 
       if (raceResult?.blocked) {
+        if (desilSiks === null) {
+          const chartListAfter = await readCanvasChartList();
+          for (const chartData of chartListAfter) {
+            const parsed = extractDesilFromChartData(chartData);
+            if (parsed && parsed.desil !== null) {
+              desilSiks = parsed.desil;
+              desilSource = parsed.periode ? `chart_canvas (${parsed.periode})` : 'chart_canvas';
+              break;
+            }
+          }
+        }
         if (desilSiks === null && capturedDesilXhr !== null) {
           desilSiks = capturedDesilXhr;
+          desilSource = 'xhr';
+        }
+        if (desilSiks !== null) {
+          logInfo(`Desil live SIKS-NG terbaca (${desilSource}): Desil ${desilSiks}`);
         }
         await this.dismissAnyOpenDialog(siksPage);
         if (raceResult.alreadySubmitted) {

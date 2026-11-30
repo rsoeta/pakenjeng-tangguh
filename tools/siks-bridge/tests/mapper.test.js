@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildSlsRegex,
   decideDesilAction,
+  extractDesilFromChartData,
   mapBuktiKepemilikan,
   mapDayaListrik,
   mapDisabilitasFlags,
@@ -124,4 +125,24 @@ test('parseAsetQty mengabaikan string rentang lama SINDEN (KURANG DARI 1000 M2, 
   assert.equal(parseAsetQty('0'), 0);
   assert.equal(parseAsetQty('2'), 2);
   assert.equal(parseAsetQty(3), 3);
+});
+
+test('extractDesilFromChartData membaca Desil terbaru dari React Chart.js canvas SIKS-NG', () => {
+  const sample = {
+    labels: ['Ver 1 2025', 'Ver 4 2025', 'Ver 3.2 2026', 'Ver 4 2026'],
+    datasets: [
+      {
+        label: 'Desil',
+        data: ['5', '4', '4', '4'],
+      },
+    ],
+  };
+  assert.deepEqual(extractDesilFromChartData(sample), { desil: 4, periode: 'Ver 4 2026' });
+
+  const withTrailingNull = {
+    labels: ['Ver 3 2026', 'Ver 4 2026'],
+    datasets: [{ label: 'Desil', data: ['2', null] }],
+  };
+  assert.deepEqual(extractDesilFromChartData(withTrailingNull), { desil: 2, periode: 'Ver 3 2026' });
+  assert.equal(extractDesilFromChartData({ labels: [], datasets: [{ label: 'Desil', data: ['0', ''] }] }), null);
 });

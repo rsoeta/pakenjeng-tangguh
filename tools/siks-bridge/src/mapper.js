@@ -449,6 +449,36 @@ export function mapDisabilitasFlags(raw) {
   return flags;
 }
 
+/**
+ * Mengekstrak nilai Desil terbaru (1..10) beserta label periode dari objek data Chart.js
+ * pada canvas grafik "Desil Nasional" SIKS-NG.
+ */
+export function extractDesilFromChartData(chartData) {
+  if (!chartData || !Array.isArray(chartData.datasets) || chartData.datasets.length === 0) {
+    return null;
+  }
+
+  const labels = Array.isArray(chartData.labels) ? chartData.labels : [];
+  const preferred =
+    chartData.datasets.find((ds) => /desil/i.test(String(ds?.label || ''))) ||
+    chartData.datasets[0];
+
+  const series = Array.isArray(preferred?.data) ? preferred.data : [];
+  for (let i = series.length - 1; i >= 0; i--) {
+    const raw = series[i];
+    if (raw === null || raw === undefined) continue;
+    const match = String(raw).trim().match(/^(?:desil\s*)?(10|[1-9])$/i);
+    if (match) {
+      return {
+        desil: Number(match[1]),
+        periode: labels[i] ? String(labels[i]).trim() : '',
+      };
+    }
+  }
+
+  return null;
+}
+
 export function decideDesilAction(desilSiks, desilSinden) {
   const parsedSiks = Number.isInteger(desilSiks) && desilSiks >= 1 && desilSiks <= 10 ? desilSiks : null;
   const parsedSinden = Number.isInteger(desilSinden) && desilSinden >= 1 && desilSinden <= 10 ? desilSinden : null;
