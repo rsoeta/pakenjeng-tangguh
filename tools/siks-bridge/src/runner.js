@@ -1,7 +1,7 @@
 import { chromium } from 'playwright-core';
 import { ensureRuntimeDirs, parseConfig, printHelp } from './config.js';
 import { appendRunCsv, logError, logInfo, logWarn, maskKkForConsole, saveScreenshot } from './logger.js';
-import { decideDesilAction } from './mapper.js';
+import { decideDesilAction, parseSiksPeriode } from './mapper.js';
 import { SindenClient } from './sindenClient.js';
 import { SiksAlreadySubmittedError, SiksBlockedError, SiksNavigator } from './siksNavigator.js';
 import { BpsFormFiller, FailSafeError } from './bpsFormFiller.js';
@@ -56,6 +56,7 @@ async function main() {
     let siksPage = null;
     let bpsPage = null;
     let desilSiks = null;
+    let desilPeriode = '';
 
     try {
       photoSession = await sinden.downloadPhotosToTmp(item.usulan_id, item.foto_urls);
@@ -63,6 +64,7 @@ async function main() {
       siksPage = navRes.siksPage;
       bpsPage = navRes.bpsPage;
       desilSiks = navRes.desilSiks;
+      desilPeriode = navRes.desilPeriode || '';
 
       const fillRes = await filler.fillAllSteps(bpsPage, item, photoSession.files, {
         dryRun: config.dryRun,
@@ -92,7 +94,8 @@ async function main() {
       const completeRes = await sinden.completeUsulan(
         item.usulan_id,
         desilSiks,
-        `Auto-submit BPS berhasil (${new Date().toISOString()})`
+        `Auto-submit BPS berhasil (${new Date().toISOString()})`,
+        parseSiksPeriode(desilPeriode)
       );
 
       appendRunCsv({
@@ -114,6 +117,7 @@ async function main() {
     } catch (err) {
       if (err instanceof SiksAlreadySubmittedError) {
         desilSiks = err.desilSiks ?? desilSiks;
+        desilPeriode = err.desilPeriode || desilPeriode;
         logWarn(
           `KK ${maskedKk} sudah dikerjakan di SIKS-NG (${err.code}). Menjalankan Terapkan Data & Update Desil di SINDEN (desil_siks=${desilSiks ?? 'tidak terbaca'})...`
         );
@@ -138,7 +142,8 @@ async function main() {
             const completeRes = await sinden.completeUsulan(
               item.usulan_id,
               desilSiks,
-              `Sudah dikerjakan pada periode aktif SIKS-NG (${err.code}) — Terapkan Data & Update Desil otomatis`
+              `Sudah dikerjakan pada periode aktif SIKS-NG (${err.code}) — Terapkan Data & Update Desil otomatis`,
+              parseSiksPeriode(desilPeriode)
             );
 
             appendRunCsv({

@@ -479,6 +479,19 @@ export function extractDesilFromChartData(chartData) {
   return null;
 }
 
+export function parseSiksPeriode(label) {
+  const m = String(label ?? '')
+    .trim()
+    .match(/^(?:ver(?:si)?|tw)\s*(\d+(?:\.\d+)?)\s+(\d{4})$/i);
+  if (!m) return null;
+  const triwulan = Number(m[1]);
+  const tahun = Number(m[2]);
+  if (!Number.isFinite(triwulan) || triwulan <= 0 || triwulan > 4.9 || !Number.isInteger(tahun)) {
+    return null;
+  }
+  return { tahun, triwulan };
+}
+
 export function decideDesilAction(desilSiks, desilSinden) {
   const parsedSiks = Number.isInteger(desilSiks) && desilSiks >= 1 && desilSiks <= 10 ? desilSiks : null;
   const parsedSinden = Number.isInteger(desilSinden) && desilSinden >= 1 && desilSinden <= 10 ? desilSinden : null;

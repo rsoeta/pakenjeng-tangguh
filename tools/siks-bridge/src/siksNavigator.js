@@ -10,11 +10,12 @@ export class SiksBlockedError extends Error {
 }
 
 export class SiksAlreadySubmittedError extends Error {
-  constructor(message, code = 'SV-DTSENBE-APU-BPS-003', desilSiks = null) {
+  constructor(message, code = 'SV-DTSENBE-APU-BPS-003', desilSiks = null, desilPeriode = '') {
     super(message);
     this.name = 'SiksAlreadySubmittedError';
     this.code = code;
     this.desilSiks = desilSiks;
+    this.desilPeriode = desilPeriode;
   }
 }
 
@@ -310,7 +311,8 @@ export class SiksNavigator {
             const parsed = extractDesilFromChartData(chartData);
             if (parsed && parsed.desil !== null) {
               desilSiks = parsed.desil;
-              desilSource = parsed.periode ? `chart_canvas (${parsed.periode})` : 'chart_canvas';
+              desilPeriode = parsed.periode || '';
+              desilSource = desilPeriode ? `chart_canvas (${desilPeriode})` : 'chart_canvas';
               break;
             }
           }
@@ -324,7 +326,7 @@ export class SiksNavigator {
         }
         await this.dismissAnyOpenDialog(siksPage);
         if (raceResult.alreadySubmitted) {
-          throw new SiksAlreadySubmittedError(raceResult.detail, raceResult.code, desilSiks);
+          throw new SiksAlreadySubmittedError(raceResult.detail, raceResult.code, desilSiks, desilPeriode);
         }
         throw new SiksBlockedError(raceResult.detail, raceResult.code);
       }
@@ -347,7 +349,7 @@ export class SiksNavigator {
         logWarn('Desil live SIKS-NG tidak terbaca otomatis dari grafik/XHR.');
       }
 
-      return { siksPage, bpsPage, desilSiks, desilSource };
+      return { siksPage, bpsPage, desilSiks, desilSource, desilPeriode };
     } finally {
       siksPage.off('response', responseHandler);
     }

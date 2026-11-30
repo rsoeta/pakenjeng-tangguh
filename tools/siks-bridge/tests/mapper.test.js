@@ -30,6 +30,7 @@ import {
   mapSumberListrik,
   parseAsetQty,
   parseDecimal,
+  parseSiksPeriode,
 } from '../src/mapper.js';
 
 test('buildSlsRegex cocok dengan RT/RW meskipun nama dusun memiliki typo', () => {
@@ -145,4 +146,9 @@ test('extractDesilFromChartData membaca Desil terbaru dari React Chart.js canvas
   };
   assert.deepEqual(extractDesilFromChartData(withTrailingNull), { desil: 2, periode: 'Ver 3 2026' });
   assert.equal(extractDesilFromChartData({ labels: [], datasets: [{ label: 'Desil', data: ['0', ''] }] }), null);
+
+  assert.deepEqual(parseSiksPeriode('Ver 4 2026'), { tahun: 2026, triwulan: 4 });
+  assert.deepEqual(parseSiksPeriode('Ver 3.2 2026'), { tahun: 2026, triwulan: 3.2 });
+  assert.deepEqual(parseSiksPeriode('TW4 2026'), { tahun: 2026, triwulan: 4 });
+  assert.equal(parseSiksPeriode(''), null);
 });

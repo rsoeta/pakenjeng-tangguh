@@ -3204,7 +3204,8 @@ class PembaruanKeluarga extends BaseController
 
             if ($desilSiks !== null && $desilSinden !== null && $desilSiks === $desilSinden) {
                 $desilAction = 'sync_desil';
-                $desilRes    = $this->syncDesilPerKKInternal($idKk);
+                // Tetap catat snapshot periode aktif (mis. TW4 2026) ke histori walau nilai Desil sama
+                $desilRes    = $this->updateDesilInternal($idKk, $desilSiks, $tahunIn, $twIn, 'siks_bridge');
             } elseif ($desilSiks !== null && ($desilSinden === null || $desilSiks !== $desilSinden)) {
                 $desilAction = 'update_desil';
                 $desilRes    = $this->updateDesilInternal($idKk, $desilSiks, $tahunIn, $twIn, 'siks_bridge');

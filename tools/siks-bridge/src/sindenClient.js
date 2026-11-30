@@ -126,12 +126,17 @@ export class SindenClient {
     });
   }
 
-  async completeUsulan(usulanId, desilSiks = null, note = '') {
-    return this.apiPost('/pembaruan-keluarga/siks-complete', {
+  async completeUsulan(usulanId, desilSiks = null, note = '', periode = null) {
+    const payload = {
       usulan_id: usulanId,
       desil_siks: desilSiks,
       note,
-    });
+    };
+    if (periode && periode.tahun && periode.triwulan) {
+      payload.tahun_berlaku = periode.tahun;
+      payload.triwulan_berlaku = periode.triwulan;
+    }
+    return this.apiPost('/pembaruan-keluarga/siks-complete', payload);
   }
 
   /**
