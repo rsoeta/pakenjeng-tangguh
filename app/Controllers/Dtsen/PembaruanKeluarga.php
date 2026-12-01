@@ -3064,6 +3064,167 @@ class PembaruanKeluarga extends BaseController
     }
 
     /**
+     * Factory WaService agar mudah diuji dan memiliki timeout singkat untuk endpoint siksStatus.
+     */
+    protected function createWaService(): \App\Libraries\WaService
+    {
+        return new \App\Libraries\WaService(['timeout' => 8]);
+    }
+
+    /**
+     * Susun pesan WhatsApp humanis untuk kendala Hold Manual agar mudah ditindaklanjuti petugas entri.
+     */
+    private function formatHoldManualWaMessage(array $ctx): string
+    {
+        $petugasNama    = trim((string) ($ctx['petugas_nama'] ?? 'Petugas'));
+        $kepalaKeluarga = trim((string) ($ctx['kepala_keluarga'] ?? '-'));
+        $rawKk          = (string) preg_replace('/\D+/', '', (string) ($ctx['no_kk'] ?? ''));
+        $maskedKk       = strlen($rawKk) > 8
+            ? (substr($rawKk, 0, 6) . '******' . substr($rawKk, -4))
+            : ($rawKk !== '' ? $rawKk : '-');
+        $rawNote        = trim((string) ($ctx['raw_note'] ?? ''));
+        $repairUrl      = trim((string) ($ctx['repair_url'] ?? ''));
+        $submittedUrl   = trim((string) ($ctx['submitted_url'] ?? ''));
+
+        $kendala = 'Perlu pemeriksaan data sebelum dikirim ke Form BPS.';
+        $saran   = 'Silakan perbaiki data keluarga di SINDEN, lalu klik "Reset ke Antre" pada daftar Submitted.';
+
+        if ($rawNote !== '') {
+            if (preg_match('/^(.*?)\s+masih memiliki error validasi BPS:\s*(.+)$/is', $rawNote, $m)) {
+                $bagian  = trim($m[1]);
+                $detail  = trim($m[2]);
+                $kendala = ($bagian !== '' ? "({$bagian}) " : '') . $detail;
+                $saran   = 'Silakan perbaiki data keluarga di SINDEN terlebih dahulu, lalu klik "Reset ke Antre" agar operator dapat mengirim ulang.';
+            } elseif (preg_match('/Opsi "([^"]+)" tidak ditemukan pada pertanyaan "([^"]+)"/i', $rawNote, $m)) {
+                $kendala = "Pilihan \"{$m[1]}\" di SINDEN tidak tersedia pada pertanyaan \"{$m[2]}\" di Form BPS.";
+                $saran   = 'Silakan sesuaikan isian tersebut di SINDEN agar cocok dengan pilihan pada Form BPS, lalu klik "Reset ke Antre".';
+            } elseif (preg_match('/Anggota "([^"]+)" belum ada di carousel BPS/i', $rawNote, $m)) {
+                $kendala = "Anggota \"{$m[1]}\" belum ditemukan pada kartu anggota di Form BPS (NIK/Nama belum padan dengan data SIKS-NG).";
+                $saran   = 'Periksa kembali kecocokan NIK dan Nama Lengkap anggota tersebut dengan KK/SIKS-NG di SINDEN, lalu klik "Reset ke Antre".';
+            } elseif (preg_match('/locator\.waitFor.*Selanjutnya|Tombol navigasi.*Selanjutnya.*nonaktif|masih nonaktif/i', $rawNote)) {
+                $kendala = 'Masih ada kolom wajib yang belum lengkap sehingga tombol lanjut di Form BPS belum aktif.';
+                $saran   = 'Periksa kelengkapan alamat, titik koordinat, foto/kondisi rumah, aset, atau data anggota keluarga di SINDEN.';
+            } else {
+                $cleaned = trim((string) preg_split('/\n=+\s*logs\s*=+/i', $rawNote)[0]);
+                if ($cleaned !== '') {
+                    $kendala = mb_substr($cleaned, 0, 500);
+                }
+            }
+        }
+
+        $lines = [
+            '*== SINDEN — Perlu Perbaikan Data (Hold Manual) ==*',
+            '',
+            "Halo *{$petugasNama}*," ,
+            'Pengajuan pembaruan keluarga berikut memerlukan perbaikan data sebelum dapat dikirim ke SIKS-NG/BPS:',
+            '',
+            "• Kepala Keluarga: *{$kepalaKeluarga}*",
+            "• No. KK: `{$maskedKk}`",
+            "• Kendala: {$kendala}",
+            '',
+            "*Tindak Lanjut:* {$saran}",
+        ];
+
+        if ($repairUrl !== '') {
+            $lines[] = "• Perbaiki langsung: {$repairUrl}";
+        }
+        if ($submittedUrl !== '') {
+            $lines[] = "• Daftar Submitted: {$submittedUrl}";
+        }
+        $lines[] = '';
+        $lines[] = '_(Notifikasi otomatis SINDEN — tidak perlu dibalas)_';
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * Mengirim notifikasi WA via Fonnte kepada petugas pembuat usulan (kecuali diri sendiri).
+     */
+    private function notifyPetugasHoldManualWa(
+        array $usulanRow,
+        string $note,
+        \CodeIgniter\Session\Session $session,
+        ?\App\Libraries\WaService $waClient = null
+    ): array {
+        try {
+            $createdBy = trim((string) ($usulanRow['created_by'] ?? ''));
+            if ($createdBy === '') {
+                return ['sent' => false, 'reason' => 'petugas_not_found'];
+            }
+
+            $petugas = $this->db->table('dtks_users')
+                ->select('id, nik, fullname, nope')
+                ->groupStart()
+                    ->where('id', $createdBy)
+                    ->orWhere('nik', $createdBy)
+                ->groupEnd()
+                ->get()
+                ->getRowArray();
+
+            if (!$petugas) {
+                return ['sent' => false, 'reason' => 'petugas_not_found'];
+            }
+
+            $actorId  = trim((string) ($session->get('id') ?? $session->get('id_user') ?? ''));
+            $actorNik = trim((string) ($session->get('nik') ?? ''));
+            $petId    = trim((string) ($petugas['id'] ?? ''));
+            $petNik   = trim((string) ($petugas['nik'] ?? ''));
+
+            $isSelf = ($actorId !== '' && $petId !== '' && $actorId === $petId)
+                || ($actorNik !== '' && $petNik !== '' && $actorNik === $petNik);
+            if ($isSelf) {
+                return ['sent' => false, 'reason' => 'self_operator'];
+            }
+
+            $rawPhone   = trim((string) ($petugas['nope'] ?? ''));
+            $phoneDigit = (string) preg_replace('/\D+/', '', $rawPhone);
+            if (strlen($phoneDigit) < 10) {
+                return ['sent' => false, 'reason' => 'no_phone'];
+            }
+
+            $payload   = json_decode((string) ($usulanRow['payload'] ?? '{}'), true);
+            $payload   = is_array($payload) ? $payload : [];
+            $perumahan = is_array($payload['perumahan'] ?? null) ? $payload['perumahan'] : [];
+            $usulanId  = (int) ($usulanRow['id'] ?? 0);
+
+            $kepalaKeluarga = trim((string) ($perumahan['kepala_keluarga'] ?? $usulanRow['master_kepala'] ?? '-'));
+            $noKk           = trim((string) ($perumahan['no_kk'] ?? $usulanRow['no_kk_target'] ?? $usulanRow['master_no_kk'] ?? ''));
+
+            $message = $this->formatHoldManualWaMessage([
+                'petugas_nama'    => trim((string) ($petugas['fullname'] ?? 'Petugas')),
+                'kepala_keluarga' => $kepalaKeluarga !== '' ? $kepalaKeluarga : '-',
+                'no_kk'           => $noKk,
+                'usulan_id'       => $usulanId,
+                'raw_note'        => $note,
+                'repair_url'      => $usulanId > 0 ? base_url("pembaruan-keluarga/lanjutkan/{$usulanId}") : '',
+                'submitted_url'   => base_url('pembaruan-keluarga/submitted'),
+            ]);
+
+            $wa   = $waClient ?? $this->createWaService();
+            $send = $wa->sendText($rawPhone, $message);
+            $sent = (bool) ($send['status'] ?? false);
+
+            $maskedPhone = strlen($phoneDigit) > 6
+                ? (substr($phoneDigit, 0, 4) . '****' . substr($phoneDigit, -3))
+                : $phoneDigit;
+
+            if ($sent) {
+                log_message('info', "[siksStatus][WA] Notifikasi hold_manual terkirim untuk usulan #{$usulanId} ke {$maskedPhone}");
+                return ['sent' => true, 'reason' => 'sent', 'target_masked' => $maskedPhone];
+            }
+
+            $errDetail = is_string($send['error'] ?? null)
+                ? $send['error']
+                : json_encode($send['error'] ?? $send['exception'] ?? $send);
+            log_message('warning', "[siksStatus][WA] Gagal kirim hold_manual usulan #{$usulanId} ke {$maskedPhone}: {$errDetail}");
+            return ['sent' => false, 'reason' => 'provider_failed', 'target_masked' => $maskedPhone];
+        } catch (\Throwable $e) {
+            log_message('warning', '[siksStatus][WA] Exception kirim notifikasi hold_manual: ' . $e->getMessage());
+            return ['sent' => false, 'reason' => 'exception'];
+        }
+    }
+
+    /**
      * POST /pembaruan-keluarga/siks-status
      * Memperbarui status antrean sinkronisasi (pending | hold_manual | error).
      * Operator (role_id <= 3) dapat memperbarui seluruh status & catatan;
@@ -3109,7 +3270,7 @@ class PembaruanKeluarga extends BaseController
             }
 
             $exists = $this->db->table('dtsen_usulan u')
-                ->select('u.id, u.created_by, u.siks_sync_status, u.payload, r.kode_desa, r.rw, r.rt')
+                ->select('u.id, u.created_by, u.no_kk_target, u.siks_sync_status, u.siks_sync_note, u.payload, kk.no_kk AS master_no_kk, kk.kepala_keluarga AS master_kepala, r.kode_desa, r.rw, r.rt')
                 ->join('dtsen_kk kk', 'kk.id_kk = u.dtsen_kk_id', 'left')
                 ->join('dtsen_rt r', 'r.id_rt = kk.id_rt', 'left')
                 ->where('u.id', $usulanId)
@@ -3123,8 +3284,11 @@ class PembaruanKeluarga extends BaseController
                 ]);
             }
 
+            $prevStatus = trim((string) ($exists['siks_sync_status'] ?? ''));
+            $prevNote   = trim((string) ($exists['siks_sync_note'] ?? ''));
+
             if ($roleId === 4) {
-                if (($exists['siks_sync_status'] ?? '') === 'synced') {
+                if ($prevStatus === 'synced') {
                     return $this->response->setStatusCode(400)->setJSON([
                         'status'  => 'error',
                         'message' => 'Usulan ini sudah tersinkronisasi ke SIKS-NG dan tidak dapat direset.',
@@ -3189,10 +3353,22 @@ class PembaruanKeluarga extends BaseController
 
             $this->db->table('dtsen_usulan')->where('id', $usulanId)->update($updateData);
 
+            $waNotify = ['sent' => false, 'reason' => 'not_applicable'];
+            if ($status === 'hold_manual') {
+                $newNoteNorm = trim((string) ($updateData['siks_sync_note'] ?? ''));
+                if ($prevStatus === 'hold_manual' && $prevNote === $newNoteNorm) {
+                    $waNotify = ['sent' => false, 'reason' => 'duplicate_hold_manual'];
+                } else {
+                    $waNotify = $this->notifyPetugasHoldManualWa($exists, $newNoteNorm, $session);
+                }
+            }
+
             return $this->response->setJSON([
                 'status'           => 'success',
                 'usulan_id'        => $usulanId,
                 'siks_sync_status' => $status,
+                'wa_notified'      => (bool) ($waNotify['sent'] ?? false),
+                'wa_notify_reason' => (string) ($waNotify['reason'] ?? ''),
             ]);
         } catch (\Throwable $e) {
             log_message('error', '❌ [siksStatus] ' . $e->getMessage());

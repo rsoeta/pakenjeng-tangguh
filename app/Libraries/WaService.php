@@ -17,27 +17,27 @@ class WaService
 
     public function __construct(array $config = [])
     {
-        // Fonnte token
-        // $this->fonnteToken = env("fonnte.token");
+        if (isset($config['timeout'])) {
+            $this->timeout = max(3, min(60, (int) $config['timeout']));
+        }
+
         $model = new \App\Models\Dtsen\WaConfigModel();
+        $cfg   = $model->find(1);
 
-        $this->fonnteToken = $config['fonnte_token'] ?? getenv('fonnte.token');
+        $this->alatwaApiKey = $cfg['api_key'] ?? ($config['alatwa_api_key'] ?? null);
+        $this->alatwaDevice = $cfg['device'] ?? ($config['alatwa_device'] ?? null);
+        $this->alatwaSender = $cfg['sender'] ?? ($config['alatwa_sender'] ?? null);
 
-        // kita ambil config id=1 (atau sesuai kebutuhan)
-        $cfg = $model->find(1);
-
-        $this->alatwaApiKey = $cfg['api_key'] ?? null;
-        $this->alatwaDevice = $cfg['device'] ?? null;
-        $this->alatwaSender = $cfg['sender'] ?? null;
-
-        // FONNTE TOKEN DARI DATABASE
-        $this->fonnteToken = $cfg['fonnte_token'] ?? null;
+        // Prioritas token Fonnte: database -> $config -> .env (fonnte.token)
+        $dbToken     = trim((string) ($cfg['fonnte_token'] ?? ''));
+        $cfgToken    = trim((string) ($config['fonnte_token'] ?? ''));
+        $envToken    = trim((string) (env('fonnte.token') ?: getenv('fonnte.token') ?: ''));
+        $this->fonnteToken = $dbToken !== '' ? $dbToken : ($cfgToken !== '' ? $cfgToken : $envToken);
 
         // normalisasi
-        $this->alatwaApiKey = trim($this->alatwaApiKey ?? '');
-        $this->alatwaDevice = trim($this->alatwaDevice ?? '');
-        $this->alatwaSender = trim($this->alatwaSender ?? '');
-        $this->fonnteToken  = trim($this->fonnteToken ?? '');
+        $this->alatwaApiKey = trim((string) ($this->alatwaApiKey ?? ''));
+        $this->alatwaDevice = trim((string) ($this->alatwaDevice ?? ''));
+        $this->alatwaSender = trim((string) ($this->alatwaSender ?? ''));
     }
 
     public function sendText(string $number, string $message): array
@@ -88,10 +88,11 @@ class WaService
             ];
         }
 
-        $url = "https://api.fonnte.com/send";
+        $url    = 'https://api.fonnte.com/send';
+        $target = $this->normalizeNumber($number);
 
         $client = Services::curlrequest([
-            'timeout' => 15,
+            'timeout' => $this->timeout,
         ]);
 
         try {
@@ -100,7 +101,7 @@ class WaService
                     'Authorization' => $token
                 ],
                 'form_params' => [
-                    'target'  => $number,
+                    'target'  => $target,
                     'message' => $message
                 ]
             ]);
@@ -132,18 +133,30 @@ class WaService
     public function normalizeNumber(string $n): string
     {
         $n = trim($n);
+        if ($n === '') {
+            return '';
+        }
+
+        // Pertahankan JID grup WhatsApp (mis. 120363xxxx@g.us)
+        if (str_contains($n, '@')) {
+            return $n;
+        }
+
+        $digits = preg_replace('/\D+/', '', $n) ?? '';
+        if ($digits === '') {
+            return '';
+        }
 
         // 0812xxxx → 62812xxxx
-        if (preg_match('/^0(\d+)$/', $n, $m)) {
-            return '62' . $m[1];
+        if (str_starts_with($digits, '0')) {
+            return '62' . substr($digits, 1);
         }
 
-        // +62812xxxx → 62812xxxx
-        if (strpos($n, '+') === 0) {
-            return substr($n, 1);
+        // 812xxxx → 62812xxxx
+        if (str_starts_with($digits, '8')) {
+            return '62' . $digits;
         }
 
-        // Sudah format internasional
-        return $n;
+        return $digits;
     }
 }
