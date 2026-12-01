@@ -3064,11 +3064,25 @@ class PembaruanKeluarga extends BaseController
     /**
      * POST /pembaruan-keluarga/siks-status
      * Memperbarui status antrean sinkronisasi (pending | hold_manual | error).
+     * Operator (role_id <= 3) dapat memperbarui seluruh status & catatan;
+     * Petugas entri (role_id === 4) diizinkan mereset usulan non-synced di wilayah/miliknya ke 'pending'.
      */
     public function siksStatus()
     {
-        if ($guard = $this->assertSiksOperator()) {
-            return $guard;
+        $session = session();
+        if (!$session->get('logDtks')) {
+            return $this->response->setStatusCode(401)->setJSON([
+                'status'  => 'error',
+                'message' => 'Sesi login telah berakhir.',
+            ]);
+        }
+
+        $roleId = (int) ($session->get('role_id') ?? 99);
+        if ($roleId > 4) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'forbidden',
+                'message' => 'Akses jembatan SIKS-NG hanya diperuntukkan bagi operator atau petugas entri.',
+            ]);
         }
 
         try {
@@ -3085,7 +3099,21 @@ class PembaruanKeluarga extends BaseController
                 ]);
             }
 
-            $exists = $this->db->table('dtsen_usulan')->select('id')->where('id', $usulanId)->get()->getRowArray();
+            if ($roleId === 4 && $status !== 'pending') {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'  => 'forbidden',
+                    'message' => 'Petugas entri hanya diperbolehkan mereset status antrean ke Antre.',
+                ]);
+            }
+
+            $exists = $this->db->table('dtsen_usulan u')
+                ->select('u.id, u.created_by, u.siks_sync_status, u.payload, r.kode_desa, r.rw, r.rt')
+                ->join('dtsen_kk kk', 'kk.id_kk = u.dtsen_kk_id', 'left')
+                ->join('dtsen_rt r', 'r.id_rt = kk.id_rt', 'left')
+                ->where('u.id', $usulanId)
+                ->get()
+                ->getRowArray();
+
             if (!$exists) {
                 return $this->response->setStatusCode(404)->setJSON([
                     'status'  => 'error',
@@ -3093,20 +3121,67 @@ class PembaruanKeluarga extends BaseController
                 ]);
             }
 
-            $note = $noteRaw !== null ? mb_substr(trim((string) $noteRaw), 0, 2000) : null;
-            $updateData = [
-                'siks_sync_status' => $status,
-                'siks_sync_note'   => ($status === 'pending' && ($note === null || $note === '')) ? null : $note,
-            ];
+            if ($roleId === 4) {
+                if (($exists['siks_sync_status'] ?? '') === 'synced') {
+                    return $this->response->setStatusCode(400)->setJSON([
+                        'status'  => 'error',
+                        'message' => 'Usulan ini sudah tersinkronisasi ke SIKS-NG dan tidak dapat direset.',
+                    ]);
+                }
 
-            if (in_array($status, ['error', 'hold_manual'], true)) {
-                $updateData['updated_at'] = date('Y-m-d H:i:s');
-            }
+                $payload = json_decode((string) ($exists['payload'] ?? '{}'), true);
+                $payload = is_array($payload) ? $payload : [];
+                $recordKodeDesa = $exists['kode_desa'] ?: ($payload['perumahan']['wilayah']['desa'] ?? null);
+                $recordRw       = $exists['rw'] ?: ($payload['perumahan']['rw'] ?? null);
+                $recordRt       = $exists['rt'] ?: ($payload['perumahan']['rt'] ?? null);
 
-            if ($desilRaw !== null && $desilRaw !== '' && is_numeric($desilRaw)) {
-                $desilInt = (int) $desilRaw;
-                if ($desilInt >= 1 && $desilInt <= 10) {
-                    $updateData['siks_desil_last'] = $desilInt;
+                $userData = [
+                    'kode_desa'     => $session->get('kode_desa') ?? '',
+                    'role_id'       => $roleId,
+                    'level'         => $session->get('level') ?? '',
+                    'wilayah_tugas' => $session->get('wilayah_tugas') ?? '',
+                ];
+
+                $inWilayah = self::isRecordAllowed($userData, $roleId, $recordKodeDesa, $recordRw, $recordRt);
+
+                $createdBy     = trim((string) ($exists['created_by'] ?? ''));
+                $sessionUserId = trim((string) ($session->get('id') ?? $session->get('id_user') ?? ''));
+                $sessionNik    = trim((string) ($session->get('nik') ?? ''));
+                $isCreator     = $createdBy !== '' && (
+                    ($sessionUserId !== '' && $createdBy === $sessionUserId)
+                    || ($sessionNik !== '' && $createdBy === $sessionNik)
+                );
+                $userDesa          = trim((string) $userData['kode_desa']);
+                $sameDesa          = $userDesa === '' || empty($recordKodeDesa) || trim((string) $recordKodeDesa) === $userDesa;
+                $isCreatorSameDesa = $isCreator && $sameDesa;
+
+                if (!$inWilayah && !$isCreatorSameDesa) {
+                    return $this->response->setStatusCode(403)->setJSON([
+                        'status'  => 'forbidden',
+                        'message' => 'Akses ditolak: Anda tidak berwenang mereset usulan di luar wilayah tugas Anda.',
+                    ]);
+                }
+
+                $updateData = [
+                    'siks_sync_status' => 'pending',
+                    'siks_sync_note'   => null,
+                ];
+            } else {
+                $note = $noteRaw !== null ? mb_substr(trim((string) $noteRaw), 0, 2000) : null;
+                $updateData = [
+                    'siks_sync_status' => $status,
+                    'siks_sync_note'   => ($status === 'pending' && ($note === null || $note === '')) ? null : $note,
+                ];
+
+                if (in_array($status, ['error', 'hold_manual'], true)) {
+                    $updateData['updated_at'] = date('Y-m-d H:i:s');
+                }
+
+                if ($desilRaw !== null && $desilRaw !== '' && is_numeric($desilRaw)) {
+                    $desilInt = (int) $desilRaw;
+                    if ($desilInt >= 1 && $desilInt <= 10) {
+                        $updateData['siks_desil_last'] = $desilInt;
+                    }
                 }
             }
 

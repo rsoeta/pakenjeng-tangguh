@@ -460,9 +460,13 @@
                         Swal.fire('Gagal', (res && res.message) || 'Tidak dapat mereset status SIKS-NG.', 'error');
                     }
                 },
-                error: function() {
+                error: function(xhr) {
                     if (triggerBtn) triggerBtn.prop('disabled', false);
-                    Swal.fire('Error', 'Gagal menghubungi server.', 'error');
+                    const serverMsg = (xhr && xhr.responseJSON && xhr.responseJSON.message)
+                        ? xhr.responseJSON.message
+                        : (xhr && xhr.status ? `Gagal menghubungi server (HTTP ${xhr.status}).` : 'Gagal menghubungi server.');
+                    const title = (xhr && xhr.status === 403) ? 'Akses Ditolak' : 'Error';
+                    Swal.fire(title, serverMsg, 'error');
                 }
             });
         }
