@@ -342,6 +342,69 @@
             });
         });
 
+        // ========================= 🔄 AUTO-SYNC TABEL SUBMITTED TANPA RELOAD HALAMAN =========================
+        let lastSubmittedSignature = '';
+        let submittedSyncInFlight = false;
+        let lastSubmittedSyncAt = 0;
+
+        function buildSubmittedSignature(rows) {
+            if (!Array.isArray(rows) || rows.length === 0) return 'empty';
+            return rows.map((r) => [
+                r?.id ?? '',
+                r?.status ?? '',
+                r?.updated_at ?? '',
+                r?.siks_sync_status ?? '',
+                r?.siks_sync_note ?? '',
+                r?.siks_desil_last ?? '',
+                r?.kategori_desil ?? ''
+            ].join('|')).join(';;');
+        }
+
+        tableSubmitted.on('xhr.dt', function(e, settings, json) {
+            if (json && Array.isArray(json.data)) {
+                lastSubmittedSignature = buildSubmittedSignature(json.data);
+                lastSubmittedSyncAt = Date.now();
+            }
+        });
+
+        async function checkSubmittedUpdates(forceNow = false) {
+            if (submittedSyncInFlight || document.hidden) return;
+            if (!forceNow && typeof Swal !== 'undefined' && Swal.isVisible()) return;
+            if (forceNow && (Date.now() - lastSubmittedSyncAt) < 1000) return;
+
+            submittedSyncInFlight = true;
+            try {
+                const resp = await fetch(`/pembaruan-keluarga/data?submitted=1&_=${Date.now()}`, {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    cache: 'no-store',
+                    headers: { 'Accept': 'application/json' }
+                });
+                if (!resp.ok) return;
+                const json = await resp.json().catch(() => null);
+                if (!json || !Array.isArray(json.data)) return;
+
+                const nextSignature = buildSubmittedSignature(json.data);
+                if (nextSignature !== lastSubmittedSignature) {
+                    lastSubmittedSignature = nextSignature;
+                    tableSubmitted.clear();
+                    tableSubmitted.rows.add(json.data);
+                    tableSubmitted.draw(false);
+                }
+                lastSubmittedSyncAt = Date.now();
+            } catch {
+                // Abaikan error jaringan sementara saat polling latar belakang
+            } finally {
+                submittedSyncInFlight = false;
+            }
+        }
+
+        setInterval(() => checkSubmittedUpdates(false), 5000);
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) checkSubmittedUpdates(false);
+        });
+        window.addEventListener('focus', () => checkSubmittedUpdates(false));
+
         // ========================= 🔄 RELOAD TABEL SUBMITTED =========================
         $('#btnReloadSubmitted').on('click', function() {
             tableSubmitted.ajax.reload(null, false);
@@ -666,6 +729,7 @@
         const BRIDGE_LIMIT_KEY = 'sinden_siks_batch_limit';
         let bridgePollTimer = null;
         let bridgeWasBusy = false;
+        let lastBridgeLogCheckLen = 0;
 
         function clampBatchLimit(val) {
             const parsed = parseInt(val, 10);
@@ -769,13 +833,29 @@
                     const el = document.getElementById('bridgeLogContent');
                     el.textContent = data.logs.join('\n');
                     el.scrollTop = el.scrollHeight;
+
+                    if (data.logs.length < lastBridgeLogCheckLen) {
+                        lastBridgeLogCheckLen = 0;
+                    }
+                    if (data.logs.length > lastBridgeLogCheckLen) {
+                        const newLines = data.logs.slice(lastBridgeLogCheckLen);
+                        lastBridgeLogCheckLen = data.logs.length;
+                        const hasRowStateEvent = newLines.some((line) =>
+                            /status=synced|diturunkan ke urutan bawah|ditandai hold_manual|ditandai error|Auto-Padan SINDEN|BPS konfirmasi sukses/i.test(line)
+                        );
+                        if (hasRowStateEvent) {
+                            checkSubmittedUpdates(true);
+                        }
+                    }
+                } else {
+                    lastBridgeLogCheckLen = 0;
                 }
                 if (data.busy) {
                     bridgeWasBusy = true;
                 } else if (bridgeWasBusy) {
                     bridgeWasBusy = false;
                     stopBridgeStatusPolling();
-                    tableSubmitted.ajax.reload(null, false);
+                    checkSubmittedUpdates(true);
                 }
                 return data;
             } catch {
