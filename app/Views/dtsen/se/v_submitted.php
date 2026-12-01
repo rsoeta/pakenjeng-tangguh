@@ -606,6 +606,16 @@
                 };
             }
 
+            if (/Failed to fetch|NetworkError|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_/i.test(raw)) {
+                return {
+                    badge: 'Koneksi ke SINDEN Terputus',
+                    sectionLabel: 'Penjelasan:',
+                    message: 'Browser gagal mengambil data atau foto dari server SINDEN karena koneksi internet sempat terputus atau tab sedang dimuat ulang.',
+                    advice: 'Data warga tidak rusak. Pastikan koneksi internet stabil dan tab SINDEN tetap terbuka, lalu klik "Reset ke Antre" untuk mencoba ulang.',
+                    technical: raw
+                };
+            }
+
             const optMatch = raw.match(/Opsi "([^"]+)" tidak ditemukan pada pertanyaan "([^"]+)"/i);
             if (optMatch) {
                 return {

@@ -50,6 +50,9 @@ export function formatHumanError(rawMsg) {
   if (/Target page, context or browser has been closed|Target closed|Execution context was destroyed/i.test(raw)) {
     return 'Tab atau jendela browser tertutup sebelum pengisian selesai. Jangan menutup tab saat proses berjalan.';
   }
+  if (/Failed to fetch|NetworkError|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|ERR_CONNECTION_/i.test(raw)) {
+    return 'Koneksi ke server SINDEN terputus saat mengambil data atau foto (internet tidak stabil atau tab SINDEN sedang di-refresh). Pastikan koneksi stabil, lalu Reset ke Antre dan coba ulang.';
+  }
 
   return raw.split(/\n=+\s*logs\s*=+/i)[0].trim() || raw;
 }
