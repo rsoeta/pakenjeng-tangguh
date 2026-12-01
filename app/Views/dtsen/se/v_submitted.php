@@ -42,6 +42,24 @@
                 </div>
 
                 <?php if ($isSiksOperator): ?>
+                    <div id="bridgeProgressCard" class="card border-primary mb-3 d-none">
+                        <div class="card-body py-2 px-3">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <span id="bridgeProgressMode" class="badge bg-primary">Batch</span>
+                                    <span id="bridgeProgressRemainingBadge" class="badge bg-warning text-dark">Sisa Antrean: 0 KK</span>
+                                    <span id="bridgeProgressCurrent" class="small fw-semibold text-dark">Memuat antrean...</span>
+                                </div>
+                                <div class="d-flex align-items-center gap-2">
+                                    <small id="bridgeProgressCounts" class="text-muted">Selesai: 0/0</small>
+                                    <button type="button" id="btnCloseBridgeProgress" class="btn btn-sm btn-link text-muted p-0 text-decoration-none" title="Tutup ringkasan progres">&times;</button>
+                                </div>
+                            </div>
+                            <div class="progress" style="height: 8px;">
+                                <div id="bridgeProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" role="progressbar" style="width: 0%;" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
+                            </div>
+                        </div>
+                    </div>
                     <div id="bridgeLogPanel" class="card bg-dark text-light mb-3 d-none">
                         <div class="card-header py-1 px-3 d-flex justify-content-between align-items-center">
                             <small class="fw-bold"><i class="fas fa-terminal me-1"></i> Log Eksekusi Bridge Lokal</small>
@@ -740,6 +758,8 @@
         let bridgePollTimer = null;
         let bridgeWasBusy = false;
         let lastBridgeLogCheckLen = 0;
+        let bridgeProgressDismissed = false;
+        let bridgeActiveRequestedLimit = 0;
 
         function clampBatchLimit(val) {
             const parsed = parseInt(val, 10);
@@ -790,6 +810,150 @@
             return '';
         }
 
+        function parseProgressFromLogs(logs) {
+            const p = {
+                requestedLimit: bridgeActiveRequestedLimit || 0,
+                total: 0,
+                currentIndex: 0,
+                completed: 0,
+                remaining: 0,
+                succeeded: 0,
+                holdManual: 0,
+                errored: 0,
+                currentKk: '',
+                currentNama: '',
+                currentStep: '',
+            };
+            if (!Array.isArray(logs)) return p;
+            for (const rawLine of logs) {
+                const text = String(rawLine || '').trim();
+                if (!text) continue;
+                const qm = text.match(/Antrean SINDEN ditemukan:\s*(\d+)\s*KK/i);
+                if (qm) {
+                    p.total = Number(qm[1]) || 0;
+                    p.remaining = Math.max(0, p.total - p.completed);
+                    continue;
+                }
+                const im = text.match(/---\s*\[(\d+)\/(\d+)\]\s*Usulan\s*#(\d+)\s*\|\s*KK\s*([^|]+)\|\s*(.+?)\s*---/);
+                if (im) {
+                    p.currentIndex = Number(im[1]) || 0;
+                    p.total = Number(im[2]) || p.total;
+                    p.currentKk = im[4].trim();
+                    p.currentNama = im[5].trim();
+                    p.currentStep = 'Menyiapkan data';
+                    p.remaining = Math.max(0, p.total - p.completed);
+                    continue;
+                }
+                const sm = text.match(/\[Step\s*([1-5])\]/i);
+                if (sm) {
+                    p.currentStep = `Step ${sm[1]}`;
+                    continue;
+                }
+                if (/Foto sementara disiapkan/i.test(text)) {
+                    p.currentStep = 'Membuka SIKS-NG';
+                    continue;
+                }
+                if (/Selesai KK\s+.*status=synced|\[DRY-RUN\]\s*Selesai aman untuk KK|\[DRY-RUN\]\s*Melewati Apply SINDEN/i.test(text)) {
+                    p.succeeded += 1;
+                    p.completed += 1;
+                    p.currentStep = 'Selesai';
+                    p.remaining = Math.max(0, p.total - p.completed);
+                    continue;
+                }
+                if (/ditandai\s+hold_manual\s*:/i.test(text)) {
+                    p.holdManual += 1;
+                    p.completed += 1;
+                    p.currentStep = 'Hold Manual';
+                    p.remaining = Math.max(0, p.total - p.completed);
+                    continue;
+                }
+                if (/ditandai\s+error\s*:|Gagal menyelesaikan Apply\/Desil/i.test(text)) {
+                    p.errored += 1;
+                    p.completed += 1;
+                    p.currentStep = 'Error';
+                    p.remaining = Math.max(0, p.total - p.completed);
+                }
+            }
+            return p;
+        }
+
+        function resolveBridgeProgress(data = {}) {
+            const p = data && data.progress && typeof data.progress === 'object' ? data.progress : null;
+            if (p && ((Number(p.total) || 0) > 0 || (Number(p.requestedLimit) || 0) > 0 || (Number(p.completed) || 0) > 0)) {
+                const total = Number(p.total) || 0;
+                const completed = Number(p.completed) || 0;
+                return {
+                    ...p,
+                    total,
+                    completed,
+                    remaining: p.remaining !== undefined ? Math.max(0, Number(p.remaining) || 0) : Math.max(0, total - completed),
+                    succeeded: Number(p.succeeded) || 0,
+                    holdManual: Number(p.holdManual) || 0,
+                    errored: Number(p.errored) || 0,
+                    currentIndex: Number(p.currentIndex) || 0,
+                };
+            }
+            return parseProgressFromLogs(data?.logs);
+        }
+
+        function renderBridgeProgress(online, data = {}) {
+            const $card = $('#bridgeProgressCard');
+            if (!$card.length) return;
+
+            const busy = Boolean(online && data.busy);
+            const prog = resolveBridgeProgress(data);
+            const hasStats = prog.total > 0 || prog.completed > 0 || (busy && (prog.requestedLimit > 0 || bridgeActiveRequestedLimit > 0));
+
+            if (!hasStats || bridgeProgressDismissed) {
+                if (!busy && !hasStats) $card.addClass('d-none');
+                if (bridgeProgressDismissed) $card.addClass('d-none');
+                return;
+            }
+
+            $card.removeClass('d-none');
+            const isDry = data.mode === 'dry-run';
+            const modeLabel = isDry ? 'Dry-Run' : (data.mode === 'auto' ? 'Kirim Batch' : 'Batch');
+            $('#bridgeProgressMode')
+                .attr('class', `badge ${isDry ? 'bg-primary' : 'bg-success'}`)
+                .text(modeLabel);
+
+            const total = prog.total;
+            const remaining = total > 0 ? prog.remaining : (busy ? (prog.requestedLimit || bridgeActiveRequestedLimit || 0) : 0);
+            const pct = total > 0 ? Math.min(100, Math.round((prog.completed / total) * 100)) : (busy ? 5 : 100);
+
+            $('#bridgeProgressRemainingBadge')
+                .attr('class', `badge ${remaining > 0 ? 'bg-warning text-dark' : 'bg-success'}`)
+                .text(remaining > 0 ? `Sisa Antrean: ${remaining} KK` : 'Sisa Antrean: 0 KK (Selesai)');
+
+            let currentText = 'Memuat antrean dari SINDEN...';
+            if (busy) {
+                if (prog.currentIndex > 0 && total > 0) {
+                    const who = [prog.currentNama, prog.currentKk ? `(${prog.currentKk})` : ''].filter(Boolean).join(' ');
+                    const stepInfo = prog.currentStep ? ` • ${prog.currentStep}` : '';
+                    currentText = `Memproses ${prog.currentIndex}/${total}: ${who}${stepInfo}`;
+                } else if (total > 0) {
+                    currentText = `Menyiapkan antrean (${total} KK)...`;
+                }
+            } else if (total > 0) {
+                currentText = `Batch selesai (${prog.completed}/${total} KK diproses)`;
+            }
+            $('#bridgeProgressCurrent').text(currentText);
+
+            const parts = [`Selesai: ${prog.completed}/${total || prog.completed}`, `Berhasil: ${prog.succeeded}`];
+            if (prog.holdManual > 0) parts.push(`Hold: ${prog.holdManual}`);
+            if (prog.errored > 0) parts.push(`Error: ${prog.errored}`);
+            $('#bridgeProgressCounts').text(parts.join(' • '));
+
+            const $bar = $('#bridgeProgressBar');
+            $bar.css('width', `${pct}%`).attr('aria-valuenow', pct);
+            if (busy) {
+                $bar.attr('class', `progress-bar progress-bar-striped progress-bar-animated ${isDry ? 'bg-primary' : 'bg-success'}`);
+            } else {
+                const barTone = prog.errored > 0 ? 'bg-warning' : 'bg-success';
+                $bar.attr('class', `progress-bar ${barTone}`);
+            }
+        }
+
         function setBridgeUiState(online, data = {}) {
             const $badge = $('#bridgeAgentStatus');
             const busy = Boolean(data.busy);
@@ -801,7 +965,11 @@
                 return;
             }
             if (busy) {
-                $badge.attr('class', 'badge bg-warning text-dark').text('🟡 Bridge Lokal: Berjalan...');
+                const prog = resolveBridgeProgress(data);
+                const progressText = prog.total > 0
+                    ? `🟡 Berjalan (${prog.completed}/${prog.total} • Sisa ${prog.remaining} KK)`
+                    : '🟡 Bridge Lokal: Berjalan...';
+                $badge.attr('class', 'badge bg-warning text-dark').text(progressText);
                 $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch, #bridgeBatchLimit').prop('disabled', true);
                 $('#btnBridgeStop').removeClass('d-none');
             } else {
@@ -810,6 +978,7 @@
                 $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch, #bridgeBatchLimit').prop('disabled', false);
                 $('#btnBridgeStop').addClass('d-none');
             }
+            renderBridgeProgress(online, data);
         }
 
         async function refreshBridgeHealth() {
@@ -929,6 +1098,22 @@
                     Swal.fire('Gagal Memicu Bridge', res.message || `HTTP ${resp.status}`, 'warning');
                     return;
                 }
+                bridgeProgressDismissed = false;
+                bridgeActiveRequestedLimit = payload.kk ? 1 : clampBatchLimit(payload.limit || 5);
+                renderBridgeProgress(true, {
+                    busy: true,
+                    mode: payload.mode,
+                    progress: {
+                        requestedLimit: bridgeActiveRequestedLimit,
+                        total: 0,
+                        currentIndex: 0,
+                        completed: 0,
+                        remaining: bridgeActiveRequestedLimit,
+                        succeeded: 0,
+                        holdManual: 0,
+                        errored: 0
+                    }
+                });
                 $('#bridgeLogPanel').removeClass('d-none');
                 startBridgeStatusPolling();
             } catch {
@@ -937,6 +1122,10 @@
         }
 
         $('#btnBridgeToken').on('click', askBridgeToken);
+        $('#btnCloseBridgeProgress').on('click', () => {
+            bridgeProgressDismissed = true;
+            $('#bridgeProgressCard').addClass('d-none');
+        });
         $('#btnCloseBridgeLog').on('click', () => $('#bridgeLogPanel').addClass('d-none'));
 
         $('#btnBridgeOpenBrowser').on('click', async function() {

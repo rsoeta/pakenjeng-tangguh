@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { BRIDGE_ROOT, parseConfig } from './config.js';
 import { logError, logInfo, logWarn } from './logger.js';
+import { applyLogLineToProgress, createBridgeProgress } from './mapper.js';
 
 const TOKEN_FILE = path.join(BRIDGE_ROOT, '.agent-token');
 const MAX_LOG_LINES = 100;
@@ -136,11 +137,13 @@ async function main() {
     finishedAt: '',
     exitCode: null,
     logs: [],
+    progress: createBridgeProgress(0),
   };
 
   function pushLog(line) {
     const clean = String(line || '').trimEnd();
     if (!clean) return;
+    applyLogLineToProgress(state.progress, clean);
     state.logs.push(clean);
     if (state.logs.length > MAX_LOG_LINES) {
       state.logs.splice(0, state.logs.length - MAX_LOG_LINES);
@@ -187,6 +190,7 @@ async function main() {
           pid: state.pid,
           mode: state.mode,
           exitCode: state.exitCode,
+          progress: { ...state.progress },
         },
         corsOrigin
       );
@@ -216,6 +220,7 @@ async function main() {
           startedAt: state.startedAt,
           finishedAt: state.finishedAt,
           exitCode: state.exitCode,
+          progress: { ...state.progress },
           logs: state.logs.slice(-60),
         },
         corsOrigin
@@ -322,6 +327,7 @@ async function main() {
       state.startedAt = new Date().toISOString();
       state.finishedAt = '';
       state.exitCode = null;
+      state.progress = createBridgeProgress(kk || usulanId ? 1 : limit);
       state.logs = [`[AGENT] Memulai runner (${mode}${kk ? ' KK ' + kk.slice(0, 6) + '******' + kk.slice(-4) : ' limit=' + limit})...`];
 
       const child = spawn(process.execPath, runnerArgs, {

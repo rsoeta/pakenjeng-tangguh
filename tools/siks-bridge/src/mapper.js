@@ -656,3 +656,88 @@ export function formatMemberSyncSummary(memberSyncs, { maskNik = false } = {}) {
   if (entries.length === 0) return '';
   return `Auto-Padan BPS (${entries.length} anggota): ${entries.join('; ')}`;
 }
+
+/**
+ * Membuat struktur awal pelacakan progres & sisa antrean batch SIKS-NG.
+ */
+export function createBridgeProgress(requestedLimit = 0) {
+  return {
+    requestedLimit: Number(requestedLimit) || 0,
+    total: 0,
+    currentIndex: 0,
+    completed: 0,
+    remaining: 0,
+    succeeded: 0,
+    holdManual: 0,
+    errored: 0,
+    currentKk: '',
+    currentNama: '',
+    currentStep: '',
+  };
+}
+
+/**
+ * Memperbarui objek progres berdasarkan 1 baris log stdout runner.js.
+ */
+export function applyLogLineToProgress(progress, line) {
+  if (!progress || typeof progress !== 'object') return progress;
+  const text = String(line || '').trim();
+  if (!text) return progress;
+
+  const queueMatch = text.match(/Antrean SINDEN ditemukan:\s*(\d+)\s*KK/i);
+  if (queueMatch) {
+    progress.total = Number(queueMatch[1]) || 0;
+    progress.remaining = Math.max(0, progress.total - progress.completed);
+    return progress;
+  }
+
+  const itemMatch = text.match(/---\s*\[(\d+)\/(\d+)\]\s*Usulan\s*#(\d+)\s*\|\s*KK\s*([^|]+)\|\s*(.+?)\s*---/);
+  if (itemMatch) {
+    progress.currentIndex = Number(itemMatch[1]) || 0;
+    progress.total = Number(itemMatch[2]) || progress.total;
+    progress.currentKk = itemMatch[4].trim();
+    progress.currentNama = itemMatch[5].trim();
+    progress.currentStep = 'Menyiapkan data';
+    progress.remaining = Math.max(0, progress.total - progress.completed);
+    return progress;
+  }
+
+  const stepMatch = text.match(/\[Step\s*([1-5])\]/i);
+  if (stepMatch) {
+    progress.currentStep = `Step ${stepMatch[1]}`;
+    return progress;
+  }
+
+  if (/Foto sementara disiapkan/i.test(text)) {
+    progress.currentStep = 'Membuka SIKS-NG';
+    return progress;
+  }
+
+  if (
+    /Selesai KK\s+.*status=synced|\[DRY-RUN\]\s*Selesai aman untuk KK|\[DRY-RUN\]\s*Melewati Apply SINDEN/i.test(text)
+  ) {
+    progress.succeeded += 1;
+    progress.completed += 1;
+    progress.currentStep = 'Selesai';
+    progress.remaining = Math.max(0, progress.total - progress.completed);
+    return progress;
+  }
+
+  if (/ditandai\s+hold_manual\s*:/i.test(text)) {
+    progress.holdManual += 1;
+    progress.completed += 1;
+    progress.currentStep = 'Hold Manual';
+    progress.remaining = Math.max(0, progress.total - progress.completed);
+    return progress;
+  }
+
+  if (/ditandai\s+error\s*:|Gagal menyelesaikan Apply\/Desil/i.test(text)) {
+    progress.errored += 1;
+    progress.completed += 1;
+    progress.currentStep = 'Error';
+    progress.remaining = Math.max(0, progress.total - progress.completed);
+    return progress;
+  }
+
+  return progress;
+}
