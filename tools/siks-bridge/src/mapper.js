@@ -500,3 +500,159 @@ export function decideDesilAction(desilSiks, desilSinden) {
   if (parsedSinden !== null && parsedSiks === parsedSinden) return 'sync_desil';
   return 'update_desil';
 }
+
+const CAROUSEL_UI_LABEL_RE =
+  /^(konfirmasi keberadaan|ubah|kepala keluarga|istri\/suami|istri|suami|anak|menantu|cucu|orang tua|mertua|famili lain|pembantu|lainnya|tinggal bersama keluarga|meninggal|pindah.*|sudah pisah.*|total \d+ anggota keluarga)$/i;
+
+function cleanMemberNameCandidate(raw) {
+  const s = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!s || CAROUSEL_UI_LABEL_RE.test(s) || !/[A-Za-z]{2,}/.test(s)) {
+    return '';
+  }
+  return s;
+}
+
+/**
+ * Mengekstrak NIK (16 digit) dan Nama Lengkap resmi dari teks kartu carousel BPS.
+ */
+export function parseCarouselCardIdentity(cardText) {
+  const lines = String(cardText ?? '')
+    .split(/\r?\n+/)
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  let nik = '';
+  let nikLineIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/\b(\d{16})\b/);
+    if (m) {
+      nik = m[1];
+      nikLineIdx = i;
+      break;
+    }
+  }
+
+  let nama = '';
+  const limitIdx = nikLineIdx >= 0 ? nikLineIdx : lines.length;
+  for (let i = 0; i < limitIdx; i++) {
+    const candidate = cleanMemberNameCandidate(lines[i]);
+    if (candidate) {
+      nama = candidate;
+      break;
+    }
+  }
+
+  if (!nama && nikLineIdx >= 0) {
+    const withoutNik = lines[nikLineIdx]
+      .replace(nik, ' ')
+      .replace(/[:|-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    nama = cleanMemberNameCandidate(withoutNik);
+  }
+
+  return { nik, nama };
+}
+
+/**
+ * Mencocokkan kartu carousel BPS dengan anggota SINDEN (prioritas NIK -> Nama persis -> Nama parsial unik).
+ */
+export function matchCarouselMember(anggotaList, cardIdentity, cardText, matchedIds) {
+  const list = Array.isArray(anggotaList) ? anggotaList : [];
+  const keyOf = (m) => m?.id || m?.nik || m?.nama;
+  const unmatched = list.filter((m) => !matchedIds?.has(keyOf(m)));
+  const cardNik = String(cardIdentity?.nik || '').replace(/\D+/g, '');
+  const cardNamaNorm = normalizeText(cardIdentity?.nama || '');
+
+  if (cardNik) {
+    const byNik = unmatched.find((m) => String(m?.nik || '').replace(/\D+/g, '') === cardNik);
+    if (byNik) return { member: byNik, matchBy: 'nik' };
+  }
+
+  if (cardNamaNorm) {
+    const byExactName = unmatched.find((m) => m?.nama && normalizeText(m.nama) === cardNamaNorm);
+    if (byExactName) return { member: byExactName, matchBy: 'nama_exact' };
+  }
+
+  // Hindari fallback parsial jika ada anggota lain dengan NIK/Nama persis sama dengan kartu
+  const hasExactElsewhere =
+    (cardNik && list.some((m) => String(m?.nik || '').replace(/\D+/g, '') === cardNik)) ||
+    (cardNamaNorm && list.some((m) => m?.nama && normalizeText(m.nama) === cardNamaNorm));
+
+  if (!hasExactElsewhere) {
+    const normCard = normalizeText(cardText);
+    const partialCandidates = unmatched.filter((m) => m?.nama && normCard.includes(normalizeText(m.nama)));
+    if (partialCandidates.length === 1) {
+      return { member: partialCandidates[0], matchBy: 'nama_partial' };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Menghitung selisih NIK / Nama antara anggota SINDEN dan identitas terkunci dari BPS.
+ */
+export function buildMemberSyncDiff(member, bpsNik, bpsNama, matchBy, allAnggotaList = []) {
+  if (!member) return null;
+
+  const oldNik = String(member.nik ?? '').replace(/\D+/g, '');
+  const oldNama = String(member.nama ?? '').replace(/\s+/g, ' ').trim();
+  const rawBpsNik = String(bpsNik ?? '').replace(/\D+/g, '');
+  const cleanBpsNik = /^\d{16}$/.test(rawBpsNik) ? rawBpsNik : '';
+  const cleanBpsNama = String(bpsNama ?? '').replace(/\s+/g, ' ').trim();
+
+  const selfKey = member.id || member.nik || member.nama;
+  const nikUsedByOther =
+    cleanBpsNik !== '' &&
+    cleanBpsNik !== oldNik &&
+    (Array.isArray(allAnggotaList) ? allAnggotaList : []).some(
+      (other) =>
+        (other?.id || other?.nik || other?.nama) !== selfKey &&
+        String(other?.nik ?? '').replace(/\D+/g, '') === cleanBpsNik
+    );
+
+  const nikChanged = !nikUsedByOther && cleanBpsNik !== '' && cleanBpsNik !== oldNik;
+  const namaChanged = cleanBpsNama !== '' && normalizeText(cleanBpsNama) !== normalizeText(oldNama);
+
+  if (!nikChanged && !namaChanged) {
+    return null;
+  }
+
+  return {
+    member_id: Number(member.id || 0),
+    source: String(member.source || ''),
+    old_nik: oldNik,
+    old_nama: oldNama,
+    bps_nik: nikChanged ? cleanBpsNik : oldNik,
+    bps_nama: namaChanged ? cleanBpsNama : oldNama,
+    nik_changed: nikChanged,
+    nama_changed: namaChanged,
+    match_by: matchBy || '',
+    hubungan: String(member.hubungan || member.identitas?.hubungan || '').trim(),
+  };
+}
+
+export function formatMemberSyncSummary(memberSyncs, { maskNik = false } = {}) {
+  const list = Array.isArray(memberSyncs) ? memberSyncs : [];
+  if (list.length === 0) return '';
+
+  const fmtNik = (val) => {
+    const s = String(val || '').trim();
+    if (!maskNik) return s || '-';
+    if (s.length <= 8) return s || '-';
+    return `${s.slice(0, 6)}******${s.slice(-4)}`;
+  };
+
+  const entries = list
+    .map((s) => {
+      const parts = [];
+      if (s?.nik_changed) parts.push(`NIK ${fmtNik(s.old_nik)}→${fmtNik(s.bps_nik)}`);
+      if (s?.nama_changed) parts.push(`Nama "${s.old_nama || '-'}"→"${s.bps_nama || '-'}"`);
+      return parts.join(', ');
+    })
+    .filter(Boolean);
+
+  if (entries.length === 0) return '';
+  return `Auto-Padan BPS (${entries.length} anggota): ${entries.join('; ')}`;
+}

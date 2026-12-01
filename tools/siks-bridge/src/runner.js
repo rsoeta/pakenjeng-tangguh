@@ -1,7 +1,7 @@
 import { chromium } from 'playwright-core';
 import { ensureRuntimeDirs, parseConfig, printHelp } from './config.js';
 import { appendRunCsv, formatHumanError, logError, logInfo, logWarn, maskKkForConsole, saveScreenshot } from './logger.js';
-import { decideDesilAction, parseSiksPeriode } from './mapper.js';
+import { decideDesilAction, formatMemberSyncSummary, parseSiksPeriode } from './mapper.js';
 import { SindenClient } from './sindenClient.js';
 import { SiksAlreadySubmittedError, SiksBlockedError, SiksNavigator } from './siksNavigator.js';
 import { BpsFormFiller, FailSafeError } from './bpsFormFiller.js';
@@ -69,9 +69,15 @@ async function main() {
       const fillRes = await filler.fillAllSteps(bpsPage, item, photoSession.files, {
         dryRun: config.dryRun,
       });
+      const memberSyncs = Array.isArray(fillRes?.memberSyncs) ? fillRes.memberSyncs : [];
+      const syncSummaryLog = formatMemberSyncSummary(memberSyncs, { maskNik: true });
 
       if (config.dryRun) {
         const desilPlan = decideDesilAction(desilSiks, item.kategori_desil_sinden);
+        if (syncSummaryLog) {
+          logInfo(`[DRY-RUN] ${syncSummaryLog}`);
+        }
+        const dryNote = `Dry-run lolos hingga /ringkasan (rencana desil: ${desilPlan})${syncSummaryLog ? ` | ${syncSummaryLog}` : ''}`;
         appendRunCsv({
           usulan_id: item.usulan_id,
           no_kk: item.no_kk,
@@ -81,7 +87,7 @@ async function main() {
           desil_sinden: item.kategori_desil_sinden ?? '',
           desil_siks: desilSiks ?? '',
           desil_action: desilPlan,
-          note: `Dry-run lolos hingga /ringkasan (rencana desil: ${desilPlan})`,
+          note: dryNote,
           screenshot: fillRes.screenshot || '',
         });
         logInfo(`[DRY-RUN] Selesai aman untuk KK ${maskedKk}. Tab BPS dibiarkan terbuka untuk inspeksi.`);
@@ -98,8 +104,12 @@ async function main() {
         item.usulan_id,
         desilSiks,
         `Auto-submit BPS berhasil (${new Date().toISOString()})`,
-        parseSiksPeriode(desilPeriode)
+        parseSiksPeriode(desilPeriode),
+        memberSyncs
       );
+      if (completeRes?.member_sync_summary) {
+        logInfo(`Auto-Padan SINDEN KK ${maskedKk}: ${completeRes.member_sync_summary}`);
+      }
 
       appendRunCsv({
         usulan_id: item.usulan_id,

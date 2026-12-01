@@ -126,7 +126,7 @@ export class SindenClient {
     });
   }
 
-  async completeUsulan(usulanId, desilSiks = null, note = '', periode = null) {
+  async completeUsulan(usulanId, desilSiks = null, note = '', periode = null, memberSyncs = []) {
     const payload = {
       usulan_id: usulanId,
       desil_siks: desilSiks,
@@ -135,6 +135,9 @@ export class SindenClient {
     if (periode && periode.tahun && periode.triwulan) {
       payload.tahun_berlaku = periode.tahun;
       payload.triwulan_berlaku = periode.triwulan;
+    }
+    if (Array.isArray(memberSyncs) && memberSyncs.length > 0) {
+      payload.member_syncs = memberSyncs;
     }
     return this.apiPost('/pembaruan-keluarga/siks-complete', payload);
   }

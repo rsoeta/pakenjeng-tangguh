@@ -1,5 +1,7 @@
 import {
+  buildMemberSyncDiff,
   buildSlsRegex,
+  formatMemberSyncSummary,
   mapBuktiKepemilikan,
   mapDayaListrik,
   mapDisabilitasFlags,
@@ -24,8 +26,10 @@ import {
   mapStatusPekerjaan,
   mapSumberAir,
   mapSumberListrik,
+  matchCarouselMember,
   normalizeText,
   parseAsetQty,
+  parseCarouselCardIdentity,
   parseDecimal,
   parseNumber,
   splitMultiList,
@@ -1294,6 +1298,7 @@ export class BpsFormFiller {
     const anggotaList = Array.isArray(item.anggota) ? item.anggota : [];
     const matchedIds = new Set();
     const processedCardKeys = new Set();
+    const memberSyncs = [];
 
     const getMemberSlideCards = () =>
       page.locator(
@@ -1316,20 +1321,15 @@ export class BpsFormFiller {
         const cardText = await card.innerText({ timeout: 1000 }).catch(() => '');
         if (!cardText) continue;
 
-        const nikMatch = cardText.match(/\b(\d{16})\b/);
-        const cardNik = nikMatch ? nikMatch[1] : '';
+        const detailText = await card.locator('.detail-card').first().innerText({ timeout: 1000 }).catch(() => '');
+        const cardIdentity = parseCarouselCardIdentity(detailText || cardText);
+        const cardNik = cardIdentity.nik;
         const cardKey = cardNik || `idx_${i}_${normalizeText(cardText).slice(0, 40)}`;
         if (processedCardKeys.has(cardKey)) continue;
 
-        let matched = null;
-        if (cardNik) {
-          matched = anggotaList.find((m) => String(m.nik || '').trim() === cardNik);
-        }
-        if (!matched) {
-          const normCard = normalizeText(cardText);
-          matched = anggotaList.find((m) => m.nama && normCard.includes(normalizeText(m.nama)));
-        }
-        if (!matched) continue;
+        const matchRes = matchCarouselMember(anggotaList, cardIdentity, cardText, matchedIds);
+        if (!matchRes) continue;
+        const { member: matched, matchBy } = matchRes;
 
         const memberIdKey = matched.id || matched.nik || matched.nama;
         if (matchedIds.has(memberIdKey)) {
@@ -1354,6 +1354,24 @@ export class BpsFormFiller {
           await btn.evaluate((el) => el.click());
         }
         await pauseAction(page, 600);
+
+        if (!cardIdentity.nama) {
+          const statusCard = await findVisibleCard(page, /dimana keberadaan|status keberadaan/i, 1500);
+          if (statusCard) {
+            const qText = await statusCard.innerText().catch(() => '');
+            const mNama = qText.match(/dimana keberadaan\s+(.+?)\s+sekarang\??/i);
+            if (mNama && mNama[1]) {
+              cardIdentity.nama = mNama[1].replace(/\s+/g, ' ').trim();
+            }
+          }
+        }
+
+        const syncDiff = buildMemberSyncDiff(matched, cardIdentity.nik, cardIdentity.nama, matchBy, anggotaList);
+        if (syncDiff) {
+          memberSyncs.push(syncDiff);
+          logInfo(`[Step 4][Auto-Padan] ${formatMemberSyncSummary([syncDiff], { maskNik: true })}`);
+        }
+
         await this.fillSingleMemberForm(page, matched);
 
         // Simpan perubahan anggota dengan tombol Selanjutnya -> tutup alert "Data anggota keluarga berhasil disimpan!"
@@ -1373,12 +1391,12 @@ export class BpsFormFiller {
         }
 
         if (page.url().includes('/ringkasan')) {
-          return;
+          return memberSyncs;
         }
       }
 
       if (page.url().includes('/ringkasan')) {
-        return;
+        return memberSyncs;
       }
       if (matchedIds.size >= anggotaList.length && anggotaList.length > 0) {
         break;
@@ -1395,7 +1413,7 @@ export class BpsFormFiller {
     }
 
     if (page.url().includes('/ringkasan')) {
-      return;
+      return memberSyncs;
     }
 
     // Anggota baru SINDEN yang belum ada di carousel BPS
@@ -1428,6 +1446,8 @@ export class BpsFormFiller {
         finalStep4Sel
       );
     }
+
+    return memberSyncs;
   }
 
   async finalizeRingkasan(page, item, { dryRun }) {
@@ -1488,6 +1508,7 @@ export class BpsFormFiller {
 
   async fillAllSteps(bpsPage, item, photoFiles, { dryRun = false } = {}) {
     const visited = new Set();
+    let memberSyncs = [];
 
     for (let stepHop = 0; stepHop < 6; stepHop++) {
       const currentUrl = bpsPage.url();
@@ -1508,9 +1529,10 @@ export class BpsFormFiller {
       } else if (currentUrl.includes('/daftar-keluarga')) {
         if (visited.has('step4')) throw new FailSafeError('Terjebak berulang di Step 4 (/daftar-keluarga).');
         visited.add('step4');
-        await this.fillStep4Anggota(bpsPage, item);
+        memberSyncs = (await this.fillStep4Anggota(bpsPage, item)) || [];
       } else if (currentUrl.includes('/ringkasan')) {
-        return this.finalizeRingkasan(bpsPage, item, { dryRun });
+        const ringRes = await this.finalizeRingkasan(bpsPage, item, { dryRun });
+        return { ...ringRes, memberSyncs };
       } else {
         throw new FailSafeError(`Halaman form BPS tidak dikenali: ${currentUrl}`);
       }

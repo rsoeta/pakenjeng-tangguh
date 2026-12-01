@@ -2853,6 +2853,7 @@ class PembaruanKeluarga extends BaseController
 
                 $members[] = [
                     'id'           => (int) $row['id'],
+                    'source'       => 'usulan_art',
                     'nik'          => trim((string) ($identitas['nik'] ?? $row['nik'] ?? '')),
                     'nama'         => trim((string) ($identitas['nama'] ?? $row['nama'] ?? '')),
                     'hubungan'     => trim((string) ($identitas['hubungan'] ?? $row['hubungan'] ?? '')),
@@ -2880,6 +2881,7 @@ class PembaruanKeluarga extends BaseController
             foreach ($artRows as $art) {
                 $members[] = [
                     'id'       => (int) ($art['id_art'] ?? 0),
+                    'source'   => 'master_art',
                     'nik'      => trim((string) ($art['nik'] ?? '')),
                     'nama'     => trim((string) ($art['nama'] ?? '')),
                     'hubungan' => trim((string) ($art['hubungan_keluarga'] ?? '')),
@@ -3202,8 +3204,301 @@ class PembaruanKeluarga extends BaseController
     }
 
     /**
+     * Memadankan NIK dan Nama Lengkap anggota pada SINDEN berdasarkan data terkunci dari form BPS.
+     * Wajib dijalankan sebelum applyUsulanInternal() agar pencocokan $oldArtByNik tetap akurat.
+     */
+    private function syncMemberIdentitiesFromBps(int $usulanId, ?int $idKk, array $memberSyncs): array
+    {
+        if (empty($memberSyncs)) {
+            return ['synced_count' => 0, 'changes' => [], 'summary' => ''];
+        }
+
+        $normName = static fn($v): string => mb_strtolower(trim((string) preg_replace('/\s+/', ' ', (string) $v)));
+        $digitsOnly = static fn($v): string => (string) preg_replace('/\D+/', '', (string) $v);
+        $maskNik = static function (string $nik): string {
+            if ($nik === '') {
+                return '-';
+            }
+            return strlen($nik) <= 8 ? $nik : (substr($nik, 0, 6) . '******' . substr($nik, -4));
+        };
+
+        $findTargetRow = static function (
+            array $rows,
+            string $idCol,
+            int $memberId,
+            bool $idMatchesSource,
+            string $oldNik,
+            string $oldNama
+        ) use ($normName, $digitsOnly): ?array {
+            if ($idMatchesSource && $memberId > 0) {
+                foreach ($rows as $row) {
+                    if ((int) ($row[$idCol] ?? 0) === $memberId) {
+                        return $row;
+                    }
+                }
+            }
+            if ($oldNik !== '') {
+                foreach ($rows as $row) {
+                    if ($digitsOnly($row['nik'] ?? '') === $oldNik) {
+                        return $row;
+                    }
+                }
+            }
+            $oldNamaNorm = $normName($oldNama);
+            if ($oldNamaNorm !== '') {
+                foreach ($rows as $row) {
+                    if ($normName($row['nama'] ?? '') === $oldNamaNorm) {
+                        return $row;
+                    }
+                }
+            }
+            return null;
+        };
+
+        $hasNikCollision = static function (
+            array $rows,
+            string $idCol,
+            int $selfId,
+            string $newNik
+        ) use ($digitsOnly): bool {
+            if ($newNik === '') {
+                return false;
+            }
+            foreach ($rows as $row) {
+                if ((int) ($row[$idCol] ?? 0) !== $selfId && $digitsOnly($row['nik'] ?? '') === $newNik) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        $this->db->transBegin();
+        try {
+            $usulanRow = $this->db->table('dtsen_usulan')->select('id, payload')->where('id', $usulanId)->get()->getRowArray();
+            $payload   = json_decode((string) ($usulanRow['payload'] ?? '{}'), true);
+            $payload   = is_array($payload) ? $payload : [];
+            $payloadChanged = false;
+
+            $usulanArtRows = $this->db->table('dtsen_usulan_art')
+                ->where('dtsen_usulan_id', $usulanId)
+                ->where('deleted_at', null)
+                ->orderBy('id', 'ASC')
+                ->get()
+                ->getResultArray();
+
+            $masterArtRows = [];
+            if ($idKk) {
+                $masterArtRows = $this->db->table('dtsen_art')
+                    ->where('id_kk', $idKk)
+                    ->groupStart()
+                        ->where('deleted_at', null)
+                        ->orWhere('deleted_at', '0000-00-00 00:00:00')
+                    ->groupEnd()
+                    ->orderBy('id_art', 'ASC')
+                    ->get()
+                    ->getResultArray();
+            }
+
+            $kkFields     = $idKk ? array_flip($this->db->getFieldNames('dtsen_kk')) : [];
+            $kkUpdateData = [];
+            $changes      = [];
+
+            foreach ($memberSyncs as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+
+                $oldNik   = $digitsOnly($item['old_nik'] ?? '');
+                $oldNama  = trim((string) preg_replace('/\s+/', ' ', (string) ($item['old_nama'] ?? '')));
+                $bpsNikRaw = $digitsOnly($item['bps_nik'] ?? '');
+                $bpsNik   = preg_match('/^\d{16}$/', $bpsNikRaw) ? $bpsNikRaw : '';
+                $bpsNama  = mb_substr(trim((string) preg_replace('/\s+/', ' ', (string) ($item['bps_nama'] ?? ''))), 0, 150);
+                $memberId = (int) ($item['member_id'] ?? 0);
+                $source   = trim((string) ($item['source'] ?? ''));
+                $hubungan = trim((string) ($item['hubungan'] ?? ''));
+
+                $wantNikChange  = ($bpsNik !== '' && $bpsNik !== $oldNik);
+                $wantNamaChange = ($bpsNama !== '' && $normName($bpsNama) !== $normName($oldNama));
+                if (!$wantNikChange && !$wantNamaChange) {
+                    continue;
+                }
+
+                $appliedNikChange  = false;
+                $appliedNamaChange = false;
+
+                // 1. Update dtsen_usulan_art + payload_member JSON
+                $targetUsulanArt = $findTargetRow($usulanArtRows, 'id', $memberId, $source === 'usulan_art', $oldNik, $oldNama);
+                if ($targetUsulanArt) {
+                    $uArtId      = (int) $targetUsulanArt['id'];
+                    $uArtUpdate  = [];
+                    $pm          = json_decode((string) ($targetUsulanArt['payload_member'] ?? '{}'), true);
+                    $pm          = is_array($pm) ? $pm : [];
+                    $pmIdentitas = is_array($pm['identitas'] ?? null) ? $pm['identitas'] : [];
+
+                    if ($wantNikChange && !$hasNikCollision($usulanArtRows, 'id', $uArtId, $bpsNik)) {
+                        $uArtUpdate['nik']  = $bpsNik;
+                        $pmIdentitas['nik'] = $bpsNik;
+                        $appliedNikChange   = true;
+                    }
+                    if ($wantNamaChange) {
+                        $uArtUpdate['nama']  = $bpsNama;
+                        $pmIdentitas['nama'] = $bpsNama;
+                        $appliedNamaChange   = true;
+                    }
+
+                    if (!empty($uArtUpdate)) {
+                        $pm['identitas']              = $pmIdentitas;
+                        $uArtUpdate['payload_member'] = json_encode($pm, JSON_UNESCAPED_UNICODE);
+                        $this->db->table('dtsen_usulan_art')->where('id', $uArtId)->update($uArtUpdate);
+
+                        foreach ($usulanArtRows as &$uRef) {
+                            if ((int) ($uRef['id'] ?? 0) === $uArtId) {
+                                if (isset($uArtUpdate['nik'])) {
+                                    $uRef['nik'] = $uArtUpdate['nik'];
+                                }
+                                if (isset($uArtUpdate['nama'])) {
+                                    $uRef['nama'] = $uArtUpdate['nama'];
+                                }
+                                $uRef['payload_member'] = $uArtUpdate['payload_member'];
+                                break;
+                            }
+                        }
+                        unset($uRef);
+                    }
+                }
+
+                // 2. Update dtsen_art aktif (agar $oldArtByNik pada applyUsulanInternal tetap ketemu)
+                if (!empty($masterArtRows)) {
+                    $targetMasterArt = $findTargetRow($masterArtRows, 'id_art', $memberId, $source === 'master_art', $oldNik, $oldNama);
+                    if ($targetMasterArt) {
+                        $mArtId     = (int) $targetMasterArt['id_art'];
+                        $mArtUpdate = [];
+
+                        if ($wantNikChange && !$hasNikCollision($masterArtRows, 'id_art', $mArtId, $bpsNik)) {
+                            $mArtUpdate['nik'] = $bpsNik;
+                            $appliedNikChange  = true;
+                        }
+                        if ($wantNamaChange) {
+                            $mArtUpdate['nama'] = $bpsNama;
+                            $appliedNamaChange  = true;
+                        }
+
+                        if (!empty($mArtUpdate)) {
+                            $this->db->table('dtsen_art')->where('id_art', $mArtId)->update($mArtUpdate);
+                            foreach ($masterArtRows as &$mRef) {
+                                if ((int) ($mRef['id_art'] ?? 0) === $mArtId) {
+                                    if (isset($mArtUpdate['nik'])) {
+                                        $mRef['nik'] = $mArtUpdate['nik'];
+                                    }
+                                    if (isset($mArtUpdate['nama'])) {
+                                        $mRef['nama'] = $mArtUpdate['nama'];
+                                    }
+                                    break;
+                                }
+                            }
+                            unset($mRef);
+                        }
+                    }
+                }
+
+                // 3. Update dtsen_usulan.payload (anggota + perumahan Kepala Keluarga) & dtsen_kk
+                if (isset($payload['anggota']) && is_array($payload['anggota'])) {
+                    foreach ($payload['anggota'] as &$pArt) {
+                        if (!is_array($pArt)) {
+                            continue;
+                        }
+                        $pNik  = $digitsOnly($pArt['nik'] ?? ($pArt['identitas']['nik'] ?? ''));
+                        $pNama = $normName($pArt['nama'] ?? ($pArt['identitas']['nama'] ?? ''));
+                        $matchesPayloadArt = ($oldNik !== '' && $pNik === $oldNik)
+                            || ($oldNama !== '' && $pNama === $normName($oldNama));
+                        if ($matchesPayloadArt) {
+                            if ($appliedNikChange) {
+                                $pArt['nik'] = $bpsNik;
+                                if (isset($pArt['identitas']) && is_array($pArt['identitas'])) {
+                                    $pArt['identitas']['nik'] = $bpsNik;
+                                }
+                            }
+                            if ($appliedNamaChange) {
+                                $pArt['nama'] = $bpsNama;
+                                if (isset($pArt['identitas']) && is_array($pArt['identitas'])) {
+                                    $pArt['identitas']['nama'] = $bpsNama;
+                                }
+                            }
+                            $payloadChanged = true;
+                        }
+                    }
+                    unset($pArt);
+                }
+
+                $perumahan   = is_array($payload['perumahan'] ?? null) ? $payload['perumahan'] : [];
+                $nikKkRaw    = $digitsOnly($perumahan['nik_kepala_keluarga'] ?? '');
+                $namaKkRaw   = (string) ($perumahan['kepala_keluarga'] ?? '');
+                $isKepala    = (bool) preg_match('/kepala\s*keluarga/i', $hubungan)
+                    || ($oldNik !== '' && $nikKkRaw === $oldNik)
+                    || ($oldNama !== '' && $normName($namaKkRaw) === $normName($oldNama));
+
+                if ($isKepala) {
+                    if ($appliedNikChange) {
+                        $payload['perumahan']['nik_kepala_keluarga'] = $bpsNik;
+                        $kkUpdateData['nik_kepala_keluarga']         = $bpsNik;
+                        $payloadChanged                              = true;
+                    }
+                    if ($appliedNamaChange) {
+                        $payload['perumahan']['kepala_keluarga'] = $bpsNama;
+                        $kkUpdateData['kepala_keluarga']         = $bpsNama;
+                        $payloadChanged                          = true;
+                    }
+                }
+
+                if ($appliedNikChange || $appliedNamaChange) {
+                    $descParts = [];
+                    if ($appliedNikChange) {
+                        $descParts[] = 'NIK ' . $maskNik($oldNik) . '->' . $maskNik($bpsNik);
+                    }
+                    if ($appliedNamaChange) {
+                        $descParts[] = 'Nama "' . ($oldNama !== '' ? $oldNama : '-') . '"->"' . $bpsNama . '"';
+                    }
+                    $changes[] = implode(', ', $descParts);
+                }
+            }
+
+            if ($payloadChanged && $usulanRow) {
+                $this->db->table('dtsen_usulan')
+                    ->where('id', $usulanId)
+                    ->update(['payload' => json_encode($payload, JSON_UNESCAPED_UNICODE)]);
+            }
+
+            if ($idKk && !empty($kkUpdateData) && !empty($kkFields)) {
+                $filteredKkUpdate = array_intersect_key($kkUpdateData, $kkFields);
+                if (!empty($filteredKkUpdate)) {
+                    $this->db->table('dtsen_kk')->where('id_kk', $idKk)->update($filteredKkUpdate);
+                }
+            }
+
+            if ($this->db->transStatus() === false) {
+                $this->db->transRollback();
+                throw new \RuntimeException('Transaksi pemadanan NIK/Nama anggota gagal.');
+            }
+            $this->db->transCommit();
+
+            $summary = !empty($changes)
+                ? 'Auto-Padan BPS (' . count($changes) . ' anggota): ' . implode('; ', $changes)
+                : '';
+
+            return [
+                'synced_count' => count($changes),
+                'changes'      => $changes,
+                'summary'      => $summary,
+            ];
+        } catch (\Throwable $e) {
+            $this->db->transRollback();
+            throw $e;
+        }
+    }
+
+    /**
      * POST /pembaruan-keluarga/siks-complete
-     * Dipanggil setelah BPS berhasil submit: jalankan apply(), lalu sync/update Desil sesuai aturan.
+     * Dipanggil setelah BPS berhasil submit: padankan NIK/Nama BPS -> SINDEN, jalankan apply(), lalu sync/update Desil sesuai aturan.
      */
     public function siksComplete()
     {
@@ -3212,11 +3507,12 @@ class PembaruanKeluarga extends BaseController
         }
 
         try {
-            $input     = $this->getRequestDataAssoc();
-            $usulanId  = (int) ($input['usulan_id'] ?? 0);
-            $noteInput = trim((string) ($input['note'] ?? ''));
-            $tahunIn   = isset($input['tahun_berlaku']) && is_numeric($input['tahun_berlaku']) ? (int) $input['tahun_berlaku'] : null;
-            $twIn      = isset($input['triwulan_berlaku']) && is_numeric($input['triwulan_berlaku']) ? (float) $input['triwulan_berlaku'] : null;
+            $input       = $this->getRequestDataAssoc();
+            $usulanId    = (int) ($input['usulan_id'] ?? 0);
+            $noteInput   = trim((string) ($input['note'] ?? ''));
+            $tahunIn     = isset($input['tahun_berlaku']) && is_numeric($input['tahun_berlaku']) ? (int) $input['tahun_berlaku'] : null;
+            $twIn        = isset($input['triwulan_berlaku']) && is_numeric($input['triwulan_berlaku']) ? (float) $input['triwulan_berlaku'] : null;
+            $memberSyncs = (isset($input['member_syncs']) && is_array($input['member_syncs'])) ? $input['member_syncs'] : [];
 
             $desilSiks = null;
             if (isset($input['desil_siks']) && $input['desil_siks'] !== '' && is_numeric($input['desil_siks'])) {
@@ -3258,6 +3554,12 @@ class PembaruanKeluarga extends BaseController
                 }
             }
 
+            // 0️⃣ Auto-Padan NIK & Nama anggota versi resmi BPS ke SINDEN sebelum applyUsulanInternal()
+            $memberSyncRes = $this->syncMemberIdentitiesFromBps($usulanId, $idKk, $memberSyncs);
+            if ($memberSyncRes['summary'] !== '') {
+                log_message('info', "[siksComplete] Usulan #{$usulanId} {$memberSyncRes['summary']}");
+            }
+
             // 1️⃣ Terapkan data usulan ke master SINDEN
             $applyRes = $this->applyUsulanInternal($usulanId);
             if (!$applyRes['ok']) {
@@ -3281,6 +3583,11 @@ class PembaruanKeluarga extends BaseController
             $desilAction = 'manual_check_required';
             $desilRes    = null;
             $finalNote   = $noteInput;
+            if ($memberSyncRes['summary'] !== '') {
+                $finalNote = $finalNote !== ''
+                    ? ($finalNote . ' | ' . $memberSyncRes['summary'])
+                    : $memberSyncRes['summary'];
+            }
 
             if ($desilSiks !== null && $desilSinden !== null && $desilSiks === $desilSinden) {
                 $desilAction = 'sync_desil';
@@ -3302,14 +3609,16 @@ class PembaruanKeluarga extends BaseController
             ]);
 
             return $this->response->setJSON([
-                'status'       => 'success',
-                'usulan_id'    => $usulanId,
-                'id_kk'        => $idKk,
-                'desil_sinden' => $desilSinden,
-                'desil_siks'   => $desilSiks,
-                'desil_action' => $desilAction,
-                'desil_result' => $desilRes,
-                'note'         => $finalNote,
+                'status'              => 'success',
+                'usulan_id'           => $usulanId,
+                'id_kk'               => $idKk,
+                'desil_sinden'        => $desilSinden,
+                'desil_siks'          => $desilSiks,
+                'desil_action'        => $desilAction,
+                'desil_result'        => $desilRes,
+                'member_sync'         => $memberSyncRes,
+                'member_sync_summary' => $memberSyncRes['summary'],
+                'note'                => $finalNote,
             ]);
         } catch (\Throwable $e) {
             log_message('error', '❌ [siksComplete] ' . $e->getMessage());
