@@ -174,14 +174,19 @@
 
             <!-- 📋 TABEL DETAIL BNBA -->
             <div class="card shadow-sm">
-                <div class="card-header bg-white d-flex justify-content-between align-items-center">
-                    <h3 class="card-title fw-bold mt-1" style="font-size: 1rem;">
+                <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <h3 class="card-title fw-bold mb-0" style="font-size: 1rem;">
                         <i class="fas fa-table text-primary mr-1"></i> Detail BNBA Perubahan Desil
                         <span id="activeFilterBadge" class="badge bg-primary ms-2 d-none" style="cursor: pointer;" title="Klik untuk mereset filter kartu"></span>
                     </h3>
-                    <button type="button" id="btnReloadDesil" class="btn btn-outline-primary btn-sm shadow-sm" title="Muat ulang data tabel tanpa reload halaman">
-                        <i class="fas fa-sync-alt me-1"></i> Muat Ulang
-                    </button>
+                    <div class="btn-group btn-group-sm shadow-sm ms-auto" role="group" aria-label="Aksi Tabel Analisis Desil">
+                        <button type="button" id="btnExportDesil" class="btn btn-success text-white" title="Export data tabel ke Excel">
+                            <i class="fas fa-file-excel me-1"></i> Export Excel
+                        </button>
+                        <button type="button" id="btnReloadDesil" class="btn btn-outline-primary" title="Muat ulang data tabel tanpa reload halaman">
+                            <i class="fas fa-sync-alt me-1"></i> Muat Ulang
+                        </button>
+                    </div>
                 </div>
                 <div class="card-body p-3">
                     <div class="table-responsive">
@@ -229,8 +234,8 @@
                 [7, "asc"] // Urutkan berdasarkan kolom Prediksi (indeks 7) secara descending
             ],
 
-            // Menambahkan 'l' ke dalam kolom agar bersanding dengan tombol Export dan Search
-            "dom": '<"row align-items-center"<"col-md-4"l><"col-md-4 text-center"B><"col-md-4"f>>rt<"row"<"col-md-6"i><"col-md-6"p>>',
+            // Tombol Export dipindahkan ke grup tombol di kanan header; pertahankan 'B' tersembunyi agar excelHtml5 tetap aktif
+            "dom": '<"d-none"B><"row align-items-center mb-2"<"col-md-6"l><"col-md-6"f>>rt<"row"<"col-md-6"i><"col-md-6"p>>',
             "buttons": [{
                 // ... (konfigurasi export excel tetap sama) ...
                 extend: 'excelHtml5',
@@ -397,6 +402,11 @@
         // 🚀 Trigger Auto-Reload saat Dropdown Berubah
         $('#filter_rw, #filter_rt, #filter_petugas, #periode_awal, #periode_akhir').on('change', function() {
             table.ajax.reload();
+        });
+
+        // 📊 Tombol Export Excel (memicu DataTables excelHtml5)
+        $('#btnExportDesil').on('click', function() {
+            table.button('.buttons-excel').trigger();
         });
 
         // 🔄 Tombol Reload Tabel Client-Side (tanpa reload halaman)
