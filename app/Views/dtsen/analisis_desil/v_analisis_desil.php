@@ -179,6 +179,9 @@
                         <i class="fas fa-table text-primary mr-1"></i> Detail BNBA Perubahan Desil
                         <span id="activeFilterBadge" class="badge bg-primary ms-2 d-none" style="cursor: pointer;" title="Klik untuk mereset filter kartu"></span>
                     </h3>
+                    <button type="button" id="btnReloadDesil" class="btn btn-outline-primary btn-sm shadow-sm" title="Muat ulang data tabel tanpa reload halaman">
+                        <i class="fas fa-sync-alt me-1"></i> Muat Ulang
+                    </button>
                 </div>
                 <div class="card-body p-3">
                     <div class="table-responsive">
@@ -282,6 +285,7 @@
                     return json.data || [];
                 },
                 "error": function() {
+                    resetReloadBtn();
                     Swal.fire({
                         icon: 'error',
                         title: 'Error Server',
@@ -384,9 +388,24 @@
             });
         });
 
+        function resetReloadBtn() {
+            $('#btnReloadDesil')
+                .prop('disabled', false)
+                .html('<i class="fas fa-sync-alt me-1"></i> Muat Ulang');
+        }
+
         // 🚀 Trigger Auto-Reload saat Dropdown Berubah
         $('#filter_rw, #filter_rt, #filter_petugas, #periode_awal, #periode_akhir').on('change', function() {
             table.ajax.reload();
+        });
+
+        // 🔄 Tombol Reload Tabel Client-Side (tanpa reload halaman)
+        $('#btnReloadDesil').on('click', function() {
+            const $btn = $(this);
+            $btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin me-1"></i> Memuat...');
+            table.ajax.reload(function() {
+                resetReloadBtn();
+            }, false);
         });
     });
 
