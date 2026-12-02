@@ -218,14 +218,21 @@ async function selectViaLainnyaModal(page, card, target, searchHint = '', action
   return true;
 }
 
-async function isLabelInputChecked(page, lbl) {
-  if (!lbl) return false;
+async function isLabelInputChecked(scope, lbl) {
+  if (!lbl || !scope) return false;
   const forId = await lbl.getAttribute('for').catch(() => '');
   if (forId) {
     const safeId = forId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-    return await page.locator(`[id="${safeId}"]`).isChecked().catch(() => false);
+    const linked = scope.locator(`[id="${safeId}"]`).first();
+    if ((await linked.count().catch(() => 0)) > 0) {
+      return await linked.isChecked({ timeout: 800 }).catch(() => false);
+    }
   }
-  return await lbl.locator('input[type="checkbox"], input[type="radio"]').first().isChecked().catch(() => false);
+  const nested = lbl.locator('input[type="checkbox"], input[type="radio"]').first();
+  if ((await nested.count().catch(() => 0)) > 0) {
+    return await nested.isChecked({ timeout: 800 }).catch(() => false);
+  }
+  return false;
 }
 
 async function findOuterKronisLabel(kronisCard, target) {
@@ -305,6 +312,7 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
       );
     }
 
+    logInfo(`[Step 4] Membuka modal Lainnya Keluhan Kronis (${memberName || '-'}): ${modalTargets.join(', ')}`);
     await triggerLbl.click();
     const modal = page.locator('.modal.fade.show').first();
     try {
@@ -352,8 +360,14 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
           continue;
         }
 
-        if (!(await isLabelInputChecked(page, optionLbl))) {
-          await optionLbl.click();
+        logInfo(`[Step 4] Memilih opsi modal Keluhan Kronis (${memberName || '-'}): "${target}"`);
+        if (!(await isLabelInputChecked(modal, optionLbl))) {
+          await optionLbl.scrollIntoViewIfNeeded().catch(() => {});
+          try {
+            await optionLbl.click({ timeout: 4000 });
+          } catch {
+            await optionLbl.evaluate((el) => el.click());
+          }
           await pauseAction(page, 250);
         }
       }
@@ -365,12 +379,37 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
         );
       }
 
-      const pilihBtn = modal.locator('button:has-text("Pilih")').first();
+      const pilihBtn = modal
+        .locator('button.btn-regsosek-bg-blue:has-text("Pilih"), button:text-is("Pilih"), button:has-text("Pilih")')
+        .last();
       await pilihBtn.waitFor({ state: 'visible', timeout: 3000 }).catch(() => {});
-      await pilihBtn.click();
-      await modal.waitFor({ state: 'hidden', timeout: 8000 }).catch(async () => {
+      await pilihBtn.scrollIntoViewIfNeeded().catch(() => {});
+      logInfo(`[Step 4] Menekan tombol Pilih pada modal Keluhan Kronis (${memberName || '-'})`);
+      try {
+        await pilihBtn.click({ timeout: 5000 });
+      } catch {
+        await pilihBtn.evaluate((el) => el.click());
+      }
+
+      let modalClosed = await modal
+        .waitFor({ state: 'hidden', timeout: 5000 })
+        .then(() => true)
+        .catch(() => false);
+
+      if (!modalClosed) {
+        await pilihBtn.evaluate((el) => el.click()).catch(() => {});
+        modalClosed = await modal
+          .waitFor({ state: 'hidden', timeout: 3000 })
+          .then(() => true)
+          .catch(() => false);
+      }
+
+      if (!modalClosed) {
         await closeModalSafely();
-      });
+        throw new FailSafeError(
+          `Tombol "Pilih" pada modal Keluhan Kesehatan Kronis (${memberName}) gagal menutup modal untuk "${modalTargets.join(', ')}".`
+        );
+      }
       await pauseAction(page, actionDelay);
     } catch (err) {
       await closeModalSafely();
@@ -383,7 +422,36 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
 
   // Pastikan pil "Tidak Ada" tidak ikut tercentang bila ada keluhan penyakit kronis lain
   const tidakAdaLbl = await findOuterKronisLabel(kronisCard, 'Tidak Ada');
-  if (tidakAdaLbl && (await isLabelInputChecked(page, tidakAdaLbl))) {
+  const tidakAdaChecked = tidakAdaLbl ? await isLabelInputChecked(page, tidakAdaLbl) : false;
+
+  let anyOtherChecked = false;
+  const allOuterLabels = kronisCard.locator('label');
+  const outerCount = await allOuterLabels.count().catch(() => 0);
+  for (let i = 0; i < outerCount; i++) {
+    const lbl = allOuterLabels.nth(i);
+    if (!(await lbl.isVisible().catch(() => false))) continue;
+    const normTxt = normalizeText(await lbl.innerText().catch(() => ''));
+    if (!normTxt || normTxt === 'tidak ada') continue;
+    if (await isLabelInputChecked(page, lbl)) {
+      anyOtherChecked = true;
+      break;
+    }
+  }
+  if (!anyOtherChecked) {
+    const checkedBoxes = kronisCard.locator('input[type="checkbox"]:checked');
+    const checkedCount = await checkedBoxes.count().catch(() => 0);
+    if (checkedCount > (tidakAdaChecked ? 1 : 0)) {
+      anyOtherChecked = true;
+    }
+  }
+
+  if (!anyOtherChecked) {
+    throw new FailSafeError(
+      `Keluhan Kesehatan Kronis (${memberName}) gagal menyimpan pilihan "${uniqueList.join(', ')}" di Form BPS.`
+    );
+  }
+
+  if (tidakAdaLbl && tidakAdaChecked) {
     await tidakAdaLbl.click();
     await pauseAction(page, 200);
   }
