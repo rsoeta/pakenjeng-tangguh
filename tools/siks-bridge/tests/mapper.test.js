@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildSlsRegex,
+  computeAgeYears,
   decideDesilAction,
   extractDesilFromChartData,
   mapBuktiKepemilikan,
@@ -210,4 +211,17 @@ test('extractDesilFromChartData membaca Desil terbaru dari React Chart.js canvas
   assert.deepEqual(parseSiksPeriode('Ver 3.2 2026'), { tahun: 2026, triwulan: 3.2 });
   assert.deepEqual(parseSiksPeriode('TW4 2026'), { tahun: 2026, triwulan: 4 });
   assert.equal(parseSiksPeriode(''), null);
+});
+
+test('computeAgeYears menghitung usia lengkap dari YYYY-MM-DD dan DD-MM-YYYY', () => {
+  const ref = new Date(2026, 11, 2); // 2026-12-02
+  assert.equal(computeAgeYears('2026-01-10', ref), 0);
+  assert.equal(computeAgeYears('2022-05-15', ref), 4);
+  assert.equal(computeAgeYears('15-05-2022', ref), 4);
+  assert.equal(computeAgeYears('2021-12-02', ref), 5);
+  assert.equal(computeAgeYears('2020-12-03', ref), 5); // sehari sebelum ultah ke-6
+  assert.equal(computeAgeYears('2020-12-02', ref), 6); // tepat ultah ke-6
+  assert.equal(computeAgeYears('2027-01-01', ref), null); // masa depan
+  assert.equal(computeAgeYears('2022-02-30', ref), null); // kalender invalid
+  assert.equal(computeAgeYears(''), null);
 });

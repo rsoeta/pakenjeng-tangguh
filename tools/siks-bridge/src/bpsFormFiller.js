@@ -1,6 +1,7 @@
 import {
   buildMemberSyncDiff,
   buildSlsRegex,
+  computeAgeYears,
   formatMemberSyncSummary,
   mapBuktiKepemilikan,
   mapDayaListrik,
@@ -1523,7 +1524,17 @@ export class BpsFormFiller {
       }
     }
 
-    const rek = mapRekeningAktif(work.rekening_aktif);
+    let rek = mapRekeningAktif(work.rekening_aktif);
+    if (!rek) {
+      const usia = computeAgeYears(id.tanggal_lahir || member.tanggal_lahir);
+      const isTenagaKerjaTerkunci =
+        (usia !== null && usia <= 5) ||
+        (!lapCard && !String(work.lapangan_usaha || '').trim() && !String(work.status_pekerjaan || '').trim());
+      if (isTenagaKerjaTerkunci) {
+        rek = 'Tidak ada';
+        logInfo(`[Step 4] Anggota usia <= 5 thn / Tab Tenaga Kerja terkunci (${member.nama}) -> otomatis pilih Rekening Aktif: "Tidak ada"`);
+      }
+    }
     if (rek) {
       const rekCard = await findVisibleCard(page, /rekening aktif|dompet digital/i, 1200);
       if (rekCard) {

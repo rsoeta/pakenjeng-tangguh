@@ -759,3 +759,45 @@ export function applyLogLineToProgress(progress, line) {
 
   return progress;
 }
+
+/**
+ * Menghitung usia lengkap (tahun) dari tanggal lahir format YYYY-MM-DD atau DD-MM-YYYY.
+ * Mengembalikan null bila kosong, tidak valid, atau berada di masa depan.
+ */
+export function computeAgeYears(dobRaw, referenceDate = new Date()) {
+  const s = String(dobRaw ?? '').trim();
+  if (!s) return null;
+
+  const datePart = s.split(/[T\s]/)[0];
+  let year;
+  let month;
+  let day;
+
+  let m = datePart.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (m) {
+    year = Number(m[1]);
+    month = Number(m[2]);
+    day = Number(m[3]);
+  } else {
+    m = datePart.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+    if (!m) return null;
+    day = Number(m[1]);
+    month = Number(m[2]);
+    year = Number(m[3]);
+  }
+
+  if (year < 1900 || month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const dob = new Date(year, month - 1, day);
+  if (dob.getFullYear() !== year || dob.getMonth() !== month - 1 || dob.getDate() !== day) {
+    return null;
+  }
+
+  const ref = referenceDate instanceof Date ? referenceDate : new Date(referenceDate);
+  if (!Number.isFinite(ref.getTime())) return null;
+
+  let usia = ref.getFullYear() - year;
+  if (ref.getMonth() < month - 1 || (ref.getMonth() === month - 1 && ref.getDate() < day)) {
+    usia--;
+  }
+  return usia >= 0 ? usia : null;
+}
