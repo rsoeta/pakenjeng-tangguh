@@ -1774,9 +1774,15 @@ class PembaruanKeluarga extends BaseController
         }
     }
 
-    public function lanjutkan($id_usulan)
+    public function lanjutkan($id_param)
     {
         try {
+            helper('dtsen');
+            $id_usulan = decode_id($id_param);
+            if (empty($id_usulan) || $id_usulan <= 0) {
+                return redirect()->to(base_url('pembaruan-keluarga/submitted'))->with('error', 'Tautan tidak valid atau data usulan tidak ditemukan.');
+            }
+
             // Ambil data usulan berdasarkan id_usulan
             $usulan = $this->db->table('dtsen_usulan')
                 ->where('id', $id_usulan)
@@ -3187,6 +3193,7 @@ class PembaruanKeluarga extends BaseController
             $perumahan = is_array($payload['perumahan'] ?? null) ? $payload['perumahan'] : [];
             $usulanId  = (int) ($usulanRow['id'] ?? 0);
 
+            helper('dtsen');
             $kepalaKeluarga = trim((string) ($perumahan['kepala_keluarga'] ?? $usulanRow['master_kepala'] ?? '-'));
             $noKk           = trim((string) ($perumahan['no_kk'] ?? $usulanRow['no_kk_target'] ?? $usulanRow['master_no_kk'] ?? ''));
 
@@ -3196,7 +3203,7 @@ class PembaruanKeluarga extends BaseController
                 'no_kk'           => $noKk,
                 'usulan_id'       => $usulanId,
                 'raw_note'        => $note,
-                'repair_url'      => $usulanId > 0 ? base_url("pembaruan-keluarga/lanjutkan/{$usulanId}") : '',
+                'repair_url'      => $usulanId > 0 ? base_url('pembaruan-keluarga/lanjutkan/' . encode_id($usulanId)) : '',
                 'submitted_url'   => base_url('pembaruan-keluarga/submitted'),
             ]);
 
