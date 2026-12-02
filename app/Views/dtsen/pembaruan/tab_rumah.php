@@ -430,7 +430,7 @@ $se   = $payload['sosial_ekonomi'] ?? [];
                             <input type="text" name="pengeluaran_listrik" id="pengeluaran_listrik" class="form-control rupiah" value="<?= esc($se['pengeluaran_listrik'] ?? '') ?>" <?= $readonly ?> placeholder="Cth: 10000" required>
                             <button class="btn btn-outline-secondary btn-copy-input" type="button" data-target="#pengeluaran_listrik" title="Salin Listrik"><i class="fas fa-copy"></i></button>
                             <!-- 🚀 WADAH ERROR DIAKTIFKAN KEMBALI -->
-                            <div class="invalid-feedback small fw-bold"><i class="fas fa-exclamation-circle"></i> Minimal Rp 1.000</div>
+                            <div id="feedback_listrik" class="invalid-feedback small fw-bold"><i class="fas fa-exclamation-circle"></i> Minimal Rp 1.000</div>
                         </div>
                     </div>
                     <div class="col-md-4">
@@ -442,11 +442,11 @@ $se   = $payload['sosial_ekonomi'] ?? [];
                         </div>
                     </div>
                     <div class="col-md-4">
-                        <label class="form-label">Internet per Bulan (Rp)</label>
+                        <label class="form-label">Internet per Bulan (Rp) <span class="text-danger">*</span></label>
                         <div class="input-group has-validation">
-                            <input type="text" name="pengeluaran_internet" id="pengeluaran_internet" class="form-control rupiah" value="<?= esc($se['pengeluaran_internet'] ?? '') ?>" <?= $readonly ?> placeholder="Cth: 10000 atau 0">
+                            <input type="text" name="pengeluaran_internet" id="pengeluaran_internet" class="form-control rupiah" value="<?= esc($se['pengeluaran_internet'] ?? '') ?>" <?= $readonly ?> placeholder="Cth: 10000 atau 0" required>
                             <button class="btn btn-outline-secondary btn-copy-input" type="button" data-target="#pengeluaran_internet" title="Salin Internet"><i class="fas fa-copy"></i></button>
-                            <!-- <div class="invalid-feedback small fw-bold"><i class="fas fa-exclamation-circle"></i> Minimal Rp 1.000</div> -->
+                            <div id="feedback_internet" class="invalid-feedback small fw-bold"><i class="fas fa-exclamation-circle"></i> Wajib diisi (isi 0 jika tidak ada pengeluaran internet).</div>
                         </div>
                     </div>
                     <div class="col-md-4">
@@ -897,14 +897,16 @@ $se   = $payload['sosial_ekonomi'] ?? [];
                 return false;
             }
 
+            const okListrik = validatePengeluaranListrik();
+            const okInternet = validatePengeluaranInternet();
             const okMakan = validateMakanMingguan();
             const okBulanan = validateNonMakanBulanan();
             const okTahunan = validateNonMakanTahunan();
 
-            if (!okMakan || !okBulanan || !okTahunan || $('#formRumahFull .is-invalid').length > 0) {
+            if (!okListrik || !okInternet || !okMakan || !okBulanan || !okTahunan || $('#formRumahFull .is-invalid').length > 0) {
                 e.preventDefault();
                 $('#formRumahFull .is-invalid').first().focus();
-                Swal.fire('Peringatan!', 'Nominal pengeluaran makan mingguan, bukan makanan bulanan, atau bukan makanan tahunan belum rasional. Mohon isi data riil keluarga.', 'warning');
+                Swal.fire('Peringatan!', 'Nominal pengeluaran listrik, internet, makan mingguan, bukan makanan bulanan, atau bukan makanan tahunan belum lengkap/rasional. Mohon isi data riil keluarga.', 'warning');
                 return false;
             }
         });
@@ -1000,19 +1002,52 @@ $se   = $payload['sosial_ekonomi'] ?? [];
             }
         }
 
+        function validatePengeluaranListrik() {
+            const $el = $('#pengeluaran_listrik');
+            const $fb = $('#feedback_listrik');
+            const raw = ($el.val() || '').replace(/\D/g, '');
+            const val = raw === '' ? 0 : parseInt(raw, 10);
+
+            if (raw === '') {
+                $el.addClass('is-invalid border-danger').removeClass('border-primary');
+                $fb.html('<i class="fas fa-exclamation-circle"></i> Wajib diisi nominal pengeluaran listrik per bulan.');
+                return false;
+            } else if (val < 1000) {
+                $el.addClass('is-invalid border-danger').removeClass('border-primary');
+                $fb.html('<i class="fas fa-exclamation-circle"></i> Minimal Rp 1.000');
+                return false;
+            } else {
+                $el.removeClass('is-invalid border-danger').addClass('border-primary');
+                $fb.empty();
+                return true;
+            }
+        }
+
+        function validatePengeluaranInternet() {
+            const $el = $('#pengeluaran_internet');
+            const $fb = $('#feedback_internet');
+            const raw = ($el.val() || '').replace(/\D/g, '');
+
+            if (raw === '') {
+                $el.addClass('is-invalid border-danger').removeClass('border-primary');
+                $fb.html('<i class="fas fa-exclamation-circle"></i> Wajib diisi (isi 0 jika tidak ada pengeluaran internet).');
+                return false;
+            } else {
+                $el.removeClass('is-invalid border-danger').addClass('border-primary');
+                $fb.empty();
+                return true;
+            }
+        }
+
         $('#pengeluaran_listrik, #pengeluaran_pulsa, #pengeluaran_internet').on('input change', function(e) {
-            const currentVal = getInt(this);
             const inputId = $(this).attr('id');
 
-            // 1. 🚀 VALIDASI KHUSUS BPS: Listrik Wajib Minimal 1000, Pulsa & Internet Bebas (Boleh 0)
+            // 1. 🚀 VALIDASI KHUSUS BPS: Listrik Wajib Minimal 1000, Internet Wajib Diisi (boleh 0), Pulsa Bebas
             if (inputId === 'pengeluaran_listrik') {
-                if (currentVal < 1000) {
-                    $(this).addClass('is-invalid border-danger').removeClass('border-primary');
-                } else {
-                    $(this).removeClass('is-invalid border-danger').addClass('border-primary');
-                }
+                validatePengeluaranListrik();
+            } else if (inputId === 'pengeluaran_internet') {
+                validatePengeluaranInternet();
             } else {
-                // Pulsa & Internet selalu aman dari garis merah angka 0
                 $(this).removeClass('is-invalid border-danger').addClass('border-primary');
             }
 
@@ -1052,6 +1087,8 @@ $se   = $payload['sosial_ekonomi'] ?? [];
         // Panggil trigger awal untuk merender error jika ada data lama yang kurang tepat dari database
         setTimeout(() => {
             $('#luas_lantai, #pengeluaran_listrik, #pengeluaran_pulsa, #pengeluaran_internet, #pengeluaran_makan_mingguan, #pengeluaran_non_makan_bulanan, #pengeluaran_non_makan_tahunan').trigger('change');
+            validatePengeluaranListrik();
+            validatePengeluaranInternet();
             validateMakanMingguan();
             validateNonMakanBulanan();
             validateNonMakanTahunan();
@@ -1155,7 +1192,15 @@ $se   = $payload['sosial_ekonomi'] ?? [];
                 });
             }
 
-            // 🚀 VALIDASI WAJIB: PENGELUARAN SOSIAL EKONOMI (LEBIH DARI BELASAN RIBU)
+            // 🚀 VALIDASI WAJIB: PENGELUARAN SOSIAL EKONOMI (LISTRIK, INTERNET & PENGELUARAN RUTIN)
+            const rawListrik = ($('#pengeluaran_listrik').val() || '').replace(/\D/g, '');
+            if (rawListrik === '' || getInt('#pengeluaran_listrik') < 1000 || $('#pengeluaran_listrik').hasClass('is-invalid')) {
+                missing.push('#pengeluaran_listrik');
+            }
+            const rawInternet = ($('#pengeluaran_internet').val() || '').replace(/\D/g, '');
+            if (rawInternet === '' || $('#pengeluaran_internet').hasClass('is-invalid')) {
+                missing.push('#pengeluaran_internet');
+            }
             if (getInt('#pengeluaran_makan_mingguan') <= 19999 || $('#pengeluaran_makan_mingguan').hasClass('is-invalid')) {
                 missing.push('#pengeluaran_makan_mingguan');
             }
@@ -1176,7 +1221,7 @@ $se   = $payload['sosial_ekonomi'] ?? [];
         }
 
         // Jalankan pengecekan real-time
-        requiredSelects.concat(['#jumlah_meteran_listrik', '#pengeluaran_makan_mingguan', '#pengeluaran_non_makan_bulanan', '#pengeluaran_non_makan_tahunan']).forEach(s => {
+        requiredSelects.concat(['#jumlah_meteran_listrik', '#pengeluaran_listrik', '#pengeluaran_internet', '#pengeluaran_makan_mingguan', '#pengeluaran_non_makan_bulanan', '#pengeluaran_non_makan_tahunan']).forEach(s => {
             $(document).on('change input', s, checkKelengkapanRumah);
         });
 
@@ -1197,6 +1242,8 @@ $se   = $payload['sosial_ekonomi'] ?? [];
 
         // ============ SUBMIT HANDLER ============
         $(document).on('click', '#btnSimpanRumah', function() {
+            validatePengeluaranListrik();
+            validatePengeluaranInternet();
             validateMakanMingguan();
             validateNonMakanBulanan();
             validateNonMakanTahunan();
@@ -1267,6 +1314,14 @@ $se   = $payload['sosial_ekonomi'] ?? [];
                 } else if (res.field === 'jumlah_orang_dalam_rumah') {
                     $('#jumlah_orang_dalam_rumah').addClass('is-invalid border-danger').focus();
                     $('#feedback_jumlah_orang_dalam_rumah').text(res.message).show();
+                } else if (res.field === 'pengeluaran_listrik') {
+                    $('#pengeluaran_listrik').addClass('is-invalid border-danger').removeClass('border-primary').focus();
+                    $('#feedback_listrik').html(`<i class="fas fa-exclamation-circle"></i> ${res.message}`);
+                    Swal.fire('Gagal', res.message, 'error');
+                } else if (res.field === 'pengeluaran_internet') {
+                    $('#pengeluaran_internet').addClass('is-invalid border-danger').removeClass('border-primary').focus();
+                    $('#feedback_internet').html(`<i class="fas fa-exclamation-circle"></i> ${res.message}`);
+                    Swal.fire('Gagal', res.message, 'error');
                 } else {
                     Swal.fire('Gagal', res.message, 'error');
                 }

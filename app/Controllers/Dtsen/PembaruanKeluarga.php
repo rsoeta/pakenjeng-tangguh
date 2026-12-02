@@ -572,7 +572,32 @@ class PembaruanKeluarga extends BaseController
             $usulanId = $post['dtsen_usulan_id'] ?? null;
             if (!$usulanId) return $this->response->setJSON(['status' => 'error', 'message' => 'ID usulan tidak ditemukan.']);
 
-            // 🚀 VALIDASI SERVER-SIDE: PENGELUARAN WAJIB LEBIH DARI BELASAN RIBU
+            // 🚀 VALIDASI SERVER-SIDE: PENGELUARAN WAJIB LISTRIK, INTERNET & PENGELUARAN RUTIN
+            $rawListrik  = preg_replace('/\D/', '', (string) ($post['pengeluaran_listrik'] ?? ''));
+            $rawInternet = preg_replace('/\D/', '', (string) ($post['pengeluaran_internet'] ?? ''));
+
+            if ($rawListrik === '') {
+                return $this->response->setJSON([
+                    'status'  => 'error',
+                    'field'   => 'pengeluaran_listrik',
+                    'message' => 'Total Pengeluaran Listrik per bulan wajib diisi (minimal Rp 1.000).',
+                ]);
+            }
+            if ((int) $rawListrik < 1000) {
+                return $this->response->setJSON([
+                    'status'  => 'error',
+                    'field'   => 'pengeluaran_listrik',
+                    'message' => 'Total Pengeluaran Listrik per bulan minimal Rp 1.000.',
+                ]);
+            }
+            if ($rawInternet === '') {
+                return $this->response->setJSON([
+                    'status'  => 'error',
+                    'field'   => 'pengeluaran_internet',
+                    'message' => 'Total Pengeluaran Internet per bulan wajib diisi (isi 0 jika tidak ada pengeluaran internet).',
+                ]);
+            }
+
             $makanMingguan   = (int) preg_replace('/\D/', '', $post['pengeluaran_makan_mingguan'] ?? '0');
             $nonMakanBulanan = (int) preg_replace('/\D/', '', $post['pengeluaran_non_makan_bulanan'] ?? '0');
             $nonMakanTahunan = (int) preg_replace('/\D/', '', $post['pengeluaran_non_makan_tahunan'] ?? '0');

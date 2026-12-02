@@ -326,30 +326,85 @@ async function fillTextAndSave(page, card, value, inputIndex = 0, actionDelay = 
   return true;
 }
 
-async function assertZeroInvalidFeedback(page, stepName) {
-  const feedbacks = page.locator('.invalid-feedback');
-  const count = await feedbacks.count();
-  const errs = [];
+const BPS_VALIDATION_ALERT_RE =
+  /wajib diisi|harus diisi|tidak boleh kosong|belum lengkap|tidak valid|minimal\s+rp|maksimal\s+rp|pengeluaran.*wajib|gagal menyimpan|kesalahan validasi/i;
+const BPS_SUCCESS_MODAL_RE = /(?<!tidak\s)(?<!belum\s)(?<!gagal\s)\b(berhasil|sukses|tersimpan)\b/i;
 
-  for (let i = 0; i < count; i++) {
+export async function collectBpsValidationAlerts(page) {
+  const errs = [];
+  const seen = new Set();
+  const pushUnique = (rawText) => {
+    const clean = String(rawText || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      errs.push(clean);
+    }
+  };
+
+  // 1. Pesan inline .invalid-feedback yang terlihat
+  const feedbacks = page.locator('.invalid-feedback');
+  const fbCount = await feedbacks.count().catch(() => 0);
+  for (let i = 0; i < fbCount; i++) {
     const fb = feedbacks.nth(i);
     if (await fb.isVisible().catch(() => false)) {
-      const txt = (await fb.innerText().catch(() => '')).trim();
-      if (txt) errs.push(txt);
+      pushUnique(await fb.innerText().catch(() => ''));
     }
   }
+
+  // 2. Alert/Toast/SweetAlert BPS yang berisi pesan validasi wajib diisi / error
+  const alertSelectors =
+    '.alert-danger, .alert-warning, [role="alert"], .toast.show, .Toastify__toast, .swal2-popup .swal2-html-container, .swal2-popup .swal2-title, .v-toast, .noty_body';
+  const alerts = page.locator(alertSelectors);
+  const alertCount = await alerts.count().catch(() => 0);
+  for (let i = 0; i < alertCount; i++) {
+    const el = alerts.nth(i);
+    if (!(await el.isVisible().catch(() => false))) continue;
+    const txt = (await el.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    if (txt && BPS_VALIDATION_ALERT_RE.test(txt) && !BPS_SUCCESS_MODAL_RE.test(txt)) {
+      pushUnique(txt);
+    }
+  }
+
+  // 3. Modal alert/dialog Bootstrap (.modal.fade.show) yang menampilkan error validasi
+  const modals = page.locator('.modal.fade.show');
+  const modalCount = await modals.count().catch(() => 0);
+  for (let i = 0; i < modalCount; i++) {
+    const modal = modals.nth(i);
+    if (!(await modal.isVisible().catch(() => false))) continue;
+    const bodyText = await modal.locator('.modal-body').first().innerText().catch(() => '');
+    const fallbackText = bodyText.trim() ? bodyText : await modal.locator('.modal-content').first().innerText().catch(() => '');
+    const txt = String(fallbackText || '').replace(/\s+/g, ' ').trim();
+    if (txt && BPS_VALIDATION_ALERT_RE.test(txt) && !BPS_SUCCESS_MODAL_RE.test(txt)) {
+      pushUnique(txt);
+    }
+  }
+
+  return errs;
+}
+
+async function assertZeroInvalidFeedback(page, stepName) {
+  const errs = await collectBpsValidationAlerts(page);
 
   if (errs.length > 0) {
     throw new FailSafeError(`${stepName} masih memiliki error validasi BPS: ${errs.join(' | ')}`);
   }
 }
 
-async function dismissSaveDialogIfAny(page, waitMs = 4500) {
+async function dismissSaveDialogIfAny(page, waitMs = 4500, stepName = '') {
   const modal = page.locator('.modal.fade.show').first();
   try {
     await modal.waitFor({ state: 'visible', timeout: waitMs });
   } catch {
     return false;
+  }
+
+  const bodyText = await modal.locator('.modal-body').first().innerText().catch(() => '');
+  const rawModalText = bodyText.trim() ? bodyText : await modal.innerText().catch(() => '');
+  const cleanModalText = String(rawModalText || '').replace(/\s+/g, ' ').trim();
+  if (cleanModalText && BPS_VALIDATION_ALERT_RE.test(cleanModalText) && !BPS_SUCCESS_MODAL_RE.test(cleanModalText)) {
+    throw new FailSafeError(`${stepName ? `${stepName} ` : ''}masih memiliki error validasi BPS: ${cleanModalText}`);
   }
 
   const okBtn = modal
@@ -364,7 +419,8 @@ async function dismissSaveDialogIfAny(page, waitMs = 4500) {
   return false;
 }
 
-async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector = 'button:has-text("Selanjutnya")') {
+async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector = 'button:has-text("Selanjutnya")', stepName = '') {
+  const stepLabel = stepName || `Halaman sebelum ${nextUrlPart}`;
   const nextBtn = page.locator(btnSelector).last();
   await nextBtn.waitFor({ state: 'visible', timeout: timeoutMs });
   await scrollCenter(nextBtn);
@@ -373,19 +429,42 @@ async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector
   }
   await nextBtn.click();
 
+  if (!page.url().includes(nextUrlPart)) {
+    await pauseAction(page, 600);
+    const immediateErrs = await collectBpsValidationAlerts(page);
+    if (immediateErrs.length > 0) {
+      throw new FailSafeError(`${stepLabel} masih memiliki error validasi BPS: ${immediateErrs.join(' | ')}`);
+    }
+  }
+
   // Jika BPS menampilkan modal konfirmasi simpan sebelum berpindah URL, tutup otomatis lalu cek lagi
   for (let i = 0; i < 2; i++) {
     if (page.url().includes(nextUrlPart)) break;
-    const dismissed = await dismissSaveDialogIfAny(page, 3000);
+    const dismissed = await dismissSaveDialogIfAny(page, 3000, stepLabel);
     if (!dismissed) break;
     if (!page.url().includes(nextUrlPart) && (await nextBtn.isVisible().catch(() => false))) {
       if (!(await nextBtn.isDisabled().catch(() => false))) {
         await nextBtn.click().catch(() => {});
+        await pauseAction(page, 450);
+      }
+    }
+    if (!page.url().includes(nextUrlPart)) {
+      const modalAfterErrs = await collectBpsValidationAlerts(page);
+      if (modalAfterErrs.length > 0) {
+        throw new FailSafeError(`${stepLabel} masih memiliki error validasi BPS: ${modalAfterErrs.join(' | ')}`);
       }
     }
   }
 
-  await page.waitForURL((u) => u.toString().includes(nextUrlPart), { timeout: timeoutMs });
+  try {
+    await page.waitForURL((u) => u.toString().includes(nextUrlPart), { timeout: timeoutMs });
+  } catch (waitErr) {
+    const lateErrs = await collectBpsValidationAlerts(page);
+    if (lateErrs.length > 0) {
+      throw new FailSafeError(`${stepLabel} masih memiliki error validasi BPS: ${lateErrs.join(' | ')}`);
+    }
+    throw waitErr;
+  }
   await page.waitForSelector('.question-card-filled, .question-card, .card', { timeout: timeoutMs });
   await pauseAction(page, 600);
 }
@@ -715,7 +794,7 @@ export class BpsFormFiller {
     }
 
     await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
-    await clickSelanjutnyaAndWait(page, '/keterangan-perumahan', this.config.stepTimeoutMs);
+    await clickSelanjutnyaAndWait(page, '/keterangan-perumahan', this.config.stepTimeoutMs, 'button:has-text("Selanjutnya")', 'Step 1 (Identitas Keluarga)');
   }
 
   async fillStep2Perumahan(page, item, photoFiles) {
@@ -889,17 +968,37 @@ export class BpsFormFiller {
 
     // 7. Pengeluaran rumah tangga
     const expFields = [
-      [/pengeluaran.*listrik/i, se.pengeluaran_listrik],
-      [/pengeluaran.*pulsa/i, se.pengeluaran_pulsa],
-      [/pengeluaran.*internet/i, se.pengeluaran_internet],
-      [/pengeluaran makanan.*seminggu|makanan keluarga selama seminggu|makanan.*minuman|konsumsi makanan/i, se.pengeluaran_makan_mingguan],
-      [/pengeluaran (?:bukan|non)[- ]?makanan.*sebulan|bukan makanan rutin keluarga selama sebulan/i, se.pengeluaran_non_makan_bulanan],
-      [/pengeluaran (?:bukan|non)[- ]?makanan.*setahun|bukan makanan rutin keluarga selama setahun/i, se.pengeluaran_non_makan_tahunan],
+      [/pengeluaran.*listrik/i, se.pengeluaran_listrik, 'Total Pengeluaran Listrik Sebulan wajib diisi'],
+      [/pengeluaran.*pulsa/i, se.pengeluaran_pulsa, null],
+      [/pengeluaran.*internet/i, se.pengeluaran_internet, 'Total Pengeluaran Internet Sebulan wajib diisi'],
+      [/pengeluaran makanan.*seminggu|makanan keluarga selama seminggu|makanan.*minuman|konsumsi makanan/i, se.pengeluaran_makan_mingguan, null],
+      [/pengeluaran (?:bukan|non)[- ]?makanan.*sebulan|bukan makanan rutin keluarga selama sebulan/i, se.pengeluaran_non_makan_bulanan, null],
+      [/pengeluaran (?:bukan|non)[- ]?makanan.*setahun|bukan makanan rutin keluarga selama setahun/i, se.pengeluaran_non_makan_tahunan, null],
     ];
-    for (const [qRe, rawVal] of expFields) {
-      if (rawVal === null || rawVal === undefined || rawVal === '') continue;
+    const missingRequiredExp = [];
+    for (const [qRe, rawVal, requiredAlert] of expFields) {
+      const isEmpty = rawVal === null || rawVal === undefined || String(rawVal).trim() === '';
+      if (isEmpty) {
+        if (requiredAlert) {
+          const card = await findVisibleCard(page, qRe, 2500);
+          if (card) {
+            const existingVal = await card
+              .locator('input:not([type="radio"]):not([type="checkbox"]):not([type="file"])')
+              .first()
+              .inputValue()
+              .catch(() => '');
+            if (String(existingVal).trim() === '') {
+              missingRequiredExp.push(requiredAlert);
+            }
+          }
+        }
+        continue;
+      }
       const card = await findVisibleCard(page, qRe, 2500);
       if (card) await fillTextAndSave(page, card, parseNumber(rawVal), 0, d);
+    }
+    if (missingRequiredExp.length > 0) {
+      throw new FailSafeError(`Step 2 (Keterangan Perumahan) masih memiliki error validasi BPS: ${missingRequiredExp.join(' | ')}`);
     }
 
     // 8. Pendapatan (Ada / Tidak Ada + tunggu input muncul + nominal + Simpan)
@@ -961,7 +1060,7 @@ export class BpsFormFiller {
     }
 
     await assertZeroInvalidFeedback(page, 'Step 2 (Keterangan Perumahan)');
-    await clickSelanjutnyaAndWait(page, '/kepemilikan-aset', this.config.stepTimeoutMs);
+    await clickSelanjutnyaAndWait(page, '/kepemilikan-aset', this.config.stepTimeoutMs, 'button:has-text("Selanjutnya")', 'Step 2 (Keterangan Perumahan)');
   }
 
   async fillStep3Aset(page, item) {
@@ -1055,7 +1154,7 @@ export class BpsFormFiller {
     }
 
     await assertZeroInvalidFeedback(page, 'Step 3 (Kepemilikan Aset)');
-    await clickSelanjutnyaAndWait(page, '/daftar-keluarga', this.config.stepTimeoutMs);
+    await clickSelanjutnyaAndWait(page, '/daftar-keluarga', this.config.stepTimeoutMs, 'button:has-text("Selanjutnya")', 'Step 3 (Kepemilikan Aset)');
   }
 
   async fillSingleMemberForm(page, member) {
@@ -1443,7 +1542,8 @@ export class BpsFormFiller {
         page,
         '/ringkasan',
         this.config.stepTimeoutMs,
-        finalStep4Sel
+        finalStep4Sel,
+        'Step 4 (Daftar Keluarga)'
       );
     }
 
