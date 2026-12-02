@@ -1273,9 +1273,10 @@ export class BpsFormFiller {
       if (stKerja) {
         const skCard = await findVisibleCard(page, /status kedudukan.*dalam pekerjaan|status.*kedudukan.*pekerjaan/i, 1500);
         if (skCard) {
-          await selectRadioInCard(page, skCard, stKerja, {
+          const isPekerjaKeluarga = normalizeText(stKerja).includes('pekerja keluarga');
+          await selectRadioInCard(page, skCard, isPekerjaKeluarga ? /pekerja keluarga/i : stKerja, {
             allowLainnya: true,
-            searchHint: stKerja,
+            searchHint: isPekerjaKeluarga ? 'Pekerja keluarga' : stKerja,
             actionDelay: d,
             labelForError: `Status Kedudukan Pekerjaan (${member.nama})`,
           });

@@ -89,11 +89,33 @@ test('mapping anggota keluarga & pendidikan menormalisasi nilai SINDEN -> BPS', 
   assert.equal(mapIjazahTertinggi('DI/D2/D3'), 'Diploma (D1/D2/D3)');
   assert.equal(mapIjazahTertinggi('Tidak Punya Ijazah SD'), 'Tidak Punya Ijazah SD');
   assert.equal(mapLapanganUsaha('Buruh Pertanian/Perkebunan'), 'Buruh Pertanian/Kehutanan');
+  assert.equal(mapStatusPekerjaan('Berusaha sendiri'), 'Berusaha sendiri');
+  assert.equal(mapStatusPekerjaan('Berusaha dibantu buruh tidak tetap/tidak dibayar'), 'Berusaha dibantu buruh');
+  assert.equal(mapStatusPekerjaan('Berusaha dibantu buruh tetap/dibayar'), 'Berusaha dibantu buruh');
+  assert.equal(mapStatusPekerjaan('Buruh/karyawan/pegawai swasta'), 'Buruh/karyawan/pegawai swasta');
+  assert.equal(mapStatusPekerjaan('BURUH/KARYAWAN SWASTA'), 'Buruh/karyawan/pegawai swasta');
   assert.equal(
     mapStatusPekerjaan('PNS/TNI/POLRI/BUMN/BUMD/Anggota Legislatif'),
     'ASN/TNI/Polri/BUMN/BUMD/pejabat negara/kades'
   );
+  assert.equal(mapStatusPekerjaan('PNS/TNI/POLRI'), 'ASN/TNI/Polri/BUMN/BUMD/pejabat negara/kades');
+  assert.equal(mapStatusPekerjaan('PPPK'), 'ASN/TNI/Polri/BUMN/BUMD/pejabat negara/kades');
+  assert.equal(mapStatusPekerjaan('Kepala Desa'), 'ASN/TNI/Polri/BUMN/BUMD/pejabat negara/kades');
+  assert.equal(mapStatusPekerjaan('Kades'), 'ASN/TNI/Polri/BUMN/BUMD/pejabat negara/kades');
   assert.equal(mapStatusPekerjaan('Pekerja bebas pertanian'), 'Pekerja bebas');
+  assert.equal(mapStatusPekerjaan('Pekerja bebas non-pertanian'), 'Pekerja bebas');
+  assert.equal(mapStatusPekerjaan('PEKERJA BEBAS'), 'Pekerja bebas');
+  assert.equal(mapStatusPekerjaan('Pekerja keluarga/tidak dibayar'), 'Pekerja keluarga/tidak dibayar');
+  assert.equal(mapStatusPekerjaan('Pekerja keluarga/tak dibayar'), 'Pekerja keluarga/tidak dibayar');
+  assert.equal(mapStatusPekerjaan('1'), 'Berusaha sendiri');
+  assert.equal(mapStatusPekerjaan('2'), 'Berusaha dibantu buruh');
+  assert.equal(mapStatusPekerjaan('3'), 'Buruh/karyawan/pegawai swasta');
+  assert.equal(mapStatusPekerjaan('4'), 'ASN/TNI/Polri/BUMN/BUMD/pejabat negara/kades');
+  assert.equal(mapStatusPekerjaan('5'), 'Pekerja bebas');
+  assert.equal(mapStatusPekerjaan('6'), 'Pekerja keluarga/tidak dibayar');
+  assert.equal(mapStatusPekerjaan(''), '');
+  assert.equal(mapStatusPekerjaan('Belum Ditentukan'), '');
+  assert.equal(mapStatusPekerjaan('Lainnya'), '');
 });
 
 test('mapping penyakit kronis & disabilitas aman (flag unmapped)', () => {

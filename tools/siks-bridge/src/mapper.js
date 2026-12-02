@@ -355,29 +355,35 @@ export function mapLapanganUsaha(val, lapanganUsahaLainnya = '') {
 }
 
 export function mapStatusPekerjaan(val) {
-  const norm = normalizeText(val);
-  if (!norm) return '';
-  if (norm.includes('berusaha sendiri')) return 'Berusaha sendiri';
-  if (norm.includes('berusaha dibantu buruh')) return 'Berusaha dibantu buruh';
-  if (norm.includes('buruh/karyawan/pegawai swasta') || norm.includes('pegawai swasta')) {
+  const raw = String(val ?? '').trim();
+  const norm = normalizeText(raw);
+  if (!norm || norm === 'belum ditentukan' || norm === 'lainnya') return '';
+  if (norm === '1' || norm.includes('berusaha sendiri')) return 'Berusaha sendiri';
+  if (norm === '2' || norm.includes('berusaha dibantu buruh')) return 'Berusaha dibantu buruh';
+  if (norm === '3' || norm.includes('buruh/karyawan') || norm.includes('pegawai swasta')) {
     return 'Buruh/karyawan/pegawai swasta';
   }
   if (
+    norm === '4' ||
     norm.includes('pns') ||
     norm.includes('asn') ||
+    norm.includes('pppk') ||
     norm.includes('tni') ||
     norm.includes('polri') ||
     norm.includes('bumn') ||
     norm.includes('bumd') ||
     norm.includes('legislatif') ||
-    norm.includes('pejabat negara')
+    norm.includes('pejabat negara') ||
+    norm.includes('kades') ||
+    norm.includes('kepala desa')
   ) {
     return 'ASN/TNI/Polri/BUMN/BUMD/pejabat negara/kades';
   }
-  if (norm.includes('pekerja bebas')) return 'Pekerja bebas';
-  if (norm.includes('pekerja keluarga') || norm.includes('tidak dibayar')) return 'Pekerja keluarga/tidak dibayar';
-  if (norm.includes('lain')) return 'Lainnya';
-  return String(val).trim();
+  if (norm === '5' || norm.includes('pekerja bebas')) return 'Pekerja bebas';
+  if (norm === '6' || norm.includes('pekerja keluarga') || norm.includes('tidak dibayar') || norm.includes('tak dibayar')) {
+    return 'Pekerja keluarga/tidak dibayar';
+  }
+  return raw;
 }
 
 export function mapPenyakitKronis(raw) {
