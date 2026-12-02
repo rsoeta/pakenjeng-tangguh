@@ -119,11 +119,48 @@ test('mapping anggota keluarga & pendidikan menormalisasi nilai SINDEN -> BPS', 
 });
 
 test('mapping penyakit kronis & disabilitas aman (flag unmapped)', () => {
-  assert.deepEqual(mapPenyakitKronis(['Hipertensi (darah tinggi)', 'Diabetes (kencing manis)', 'Jantung']), [
-    'Hipertensi (tekanan darah tinggi)',
-    'Diabetes (kencing manis)',
-    'Masalah jantung',
-  ]);
+  assert.deepEqual(mapPenyakitKronis([]), ['Tidak Ada']);
+  assert.deepEqual(mapPenyakitKronis(['Tidak Ada']), ['Tidak Ada']);
+  assert.deepEqual(
+    mapPenyakitKronis([
+      'Hipertensi (darah tinggi)',
+      'Rematik',
+      'Asma',
+      'Masalah jantung',
+      'Diabetes (kencing manis)',
+      'Tuberculosis (TBC)',
+      'Stroke',
+      'Kanker atau tumor ganas',
+      'Gagal ginjal',
+      'Haemophilia',
+      'HIV/AIDS',
+      'Kolesterol',
+      'Sirosis hati',
+      'Thalasimia',
+      'Leukimia',
+      'Alzheimer',
+      'Lainnya',
+    ]),
+    [
+      'Hipertensi (tekanan darah tinggi)',
+      'Rematik',
+      'Asma',
+      'Masalah jantung',
+      'Diabetes (kencing manis)',
+      'Tuberculosis (TBC)',
+      'Stroke',
+      'Kanker atau tumor ganas',
+      'Gagal ginjal',
+      'Haemophilia',
+      'HIV/AIDS',
+      'Kolesterol',
+      'Sirosis Hati',
+      'Thalasemia',
+      'Leukimia',
+      'Alzheimer',
+      'Lainnya',
+    ]
+  );
 
   const multi = mapDisabilitasFlags(['Fisik', 'Sensorik Ganda/Multi']);
   assert.equal(multi.fisik, true);

@@ -399,29 +399,41 @@ export function mapPenyakitKronis(raw) {
       out.push('Hipertensi (tekanan darah tinggi)');
     } else if (norm.includes('rematik')) {
       out.push('Rematik');
-    } else if (norm.includes('kanker')) {
-      out.push('Kanker');
-    } else if (norm.includes('diabetes') || norm.includes('kencing manis')) {
-      out.push('Diabetes (kencing manis)');
-    } else if (norm.includes('ginjal')) {
-      out.push('Ginjal');
-    } else if (norm.includes('jantung')) {
-      out.push('Masalah jantung');
-    } else if (norm.includes('hati') || norm.includes('lever')) {
-      out.push('Hati');
-    } else if (norm.includes('stroke')) {
-      out.push('Stroke');
-    } else if (norm.includes('tbc')) {
-      out.push('TBC');
     } else if (norm.includes('asma')) {
       out.push('Asma');
+    } else if (norm.includes('jantung')) {
+      out.push('Masalah jantung');
+    } else if (norm.includes('diabetes') || norm.includes('kencing manis')) {
+      out.push('Diabetes (kencing manis)');
+    } else if (norm.includes('tbc') || norm.includes('tuberculosis') || norm.includes('tuberkulosis')) {
+      out.push('Tuberculosis (TBC)');
+    } else if (norm.includes('stroke')) {
+      out.push('Stroke');
+    } else if (norm.includes('kanker') || norm.includes('tumor ganas')) {
+      out.push('Kanker atau tumor ganas');
+    } else if (norm.includes('ginjal')) {
+      out.push('Gagal ginjal');
+    } else if (norm.includes('haemophilia') || norm.includes('hemofilia')) {
+      out.push('Haemophilia');
     } else if (norm.includes('aids') || norm.includes('hiv')) {
-      out.push('AIDS');
+      out.push('HIV/AIDS');
+    } else if (norm.includes('kolesterol')) {
+      out.push('Kolesterol');
+    } else if (norm.includes('hati') || norm.includes('lever') || norm.includes('sirosis')) {
+      out.push('Sirosis Hati');
+    } else if (norm.includes('thalasimia') || norm.includes('thalasemia')) {
+      out.push('Thalasemia');
+    } else if (norm.includes('leukimia') || norm.includes('leukemia')) {
+      out.push('Leukimia');
+    } else if (norm.includes('alzheimer')) {
+      out.push('Alzheimer');
+    } else if (norm.includes('lain')) {
+      out.push('Lainnya');
     } else {
       out.push(item.trim());
     }
   }
-  return [...new Set(out)];
+  return out.length > 0 ? [...new Set(out)] : ['Tidak Ada'];
 }
 
 export function mapDisabilitasFlags(raw) {
