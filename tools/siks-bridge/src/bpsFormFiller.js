@@ -498,7 +498,7 @@ async function fillTextAndSave(page, card, value, inputIndex = 0, actionDelay = 
 }
 
 const BPS_VALIDATION_ALERT_RE =
-  /wajib diisi|harus diisi|tidak boleh kosong|belum lengkap|tidak valid|minimal\s+rp|maksimal\s+rp|pengeluaran.*wajib|gagal menyimpan|kesalahan validasi/i;
+  /wajib diisi|harus diisi|tidak boleh kosong|belum lengkap|tidak valid|tidak sesuai|tidak padan|tidak ditemukan|telah terdaftar|sudah terdaftar|nomor induk kependudukan|kartu keluarga|capil|dukcapil|minimal\s+rp|maksimal\s+rp|pengeluaran.*wajib|gagal menyimpan|kesalahan validasi/i;
 const BPS_SUCCESS_MODAL_RE = /(?<!tidak\s)(?<!belum\s)(?<!gagal\s)\b(berhasil|sukses|tersimpan)\b/i;
 
 export async function collectBpsValidationAlerts(page) {
@@ -524,9 +524,9 @@ export async function collectBpsValidationAlerts(page) {
     }
   }
 
-  // 2. Alert/Toast/SweetAlert BPS yang berisi pesan validasi wajib diisi / error
+  // 2. Alert/Toast/SweetAlert/text-danger BPS yang berisi pesan validasi wajib diisi / Capil / error
   const alertSelectors =
-    '.alert-danger, .alert-warning, [role="alert"], .toast.show, .Toastify__toast, .swal2-popup .swal2-html-container, .swal2-popup .swal2-title, .v-toast, .noty_body';
+    '.alert-danger, .alert-warning, [role="alert"], .toast.show, .Toastify__toast, .swal2-popup .swal2-html-container, .swal2-popup .swal2-title, .v-toast, .noty_body, .text-danger, .error-message, .invalid-tooltip';
   const alerts = page.locator(alertSelectors);
   const alertCount = await alerts.count().catch(() => 0);
   for (let i = 0; i < alertCount; i++) {
@@ -1514,20 +1514,47 @@ export class BpsFormFiller {
           const current = (await inp.inputValue().catch(() => '')).trim();
           if (!current) {
             await fillTextAndSave(page, nameCard, member.nama, 0, d);
+            await pauseAction(page, 450);
+            await assertZeroInvalidFeedback(page, `Step 4 Tambah Anggota (${member.nama})`);
             continue;
           }
         }
       }
 
       const nikCard = await findVisibleCard(page, /nomor induk kependudukan|\bNIK\b/i, 2000);
-      if (nikCard && id.nik) {
+      if (nikCard) {
         const inp = nikCard.locator('input[type="text"]').first();
         if (await inp.isVisible().catch(() => false)) {
           const current = (await inp.inputValue().catch(() => '')).trim();
           if (!current) {
-            await fillTextAndSave(page, nikCard, id.nik, 0, d);
+            const cleanNik = String(id.nik || '').replace(/\D+/g, '');
+            if (cleanNik.length !== 16) {
+              throw new FailSafeError(`Step 4 Tambah Anggota (${member.nama}): NIK di SINDEN kosong atau bukan 16 digit.`);
+            }
+            await fillTextInputOnly(page, nikCard, cleanNik, 0);
+            const nikRespPromise = page
+              .waitForResponse(
+                (r) => r.url().includes('bps.go.id') && ['POST', 'PUT', 'GET'].includes(r.request().method()),
+                { timeout: 6000 }
+              )
+              .catch(() => null);
+            await clickCardSave(page, nikCard, d);
+            await nikRespPromise;
+            await pauseAction(page, 600);
+            await assertZeroInvalidFeedback(page, `Step 4 Tambah Anggota (${member.nama})`);
+
+            const nikHasInvalid =
+              (await nikCard.locator('.is-invalid, [aria-invalid="true"]').count().catch(() => 0)) > 0;
+            if (nikHasInvalid) {
+              await pauseAction(page, 600);
+              await assertZeroInvalidFeedback(page, `Step 4 Tambah Anggota (${member.nama})`);
+              throw new FailSafeError(
+                `Step 4 Tambah Anggota (${member.nama}) masih memiliki error validasi BPS: Nomor Induk Kependudukan tidak valid atau tidak sesuai dengan Nomor KK di Dukcapil.`
+              );
+            }
             continue;
           }
+          await assertZeroInvalidFeedback(page, `Step 4 Tambah Anggota (${member.nama})`);
         }
       }
 

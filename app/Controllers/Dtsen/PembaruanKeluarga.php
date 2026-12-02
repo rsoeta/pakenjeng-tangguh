@@ -3125,7 +3125,11 @@ class PembaruanKeluarga extends BaseController
                 $bagian  = trim($m[1]);
                 $detail  = trim($m[2]);
                 $kendala = ($bagian !== '' ? "({$bagian}) " : '') . $detail;
-                $saran   = 'Silakan perbaiki data keluarga di SINDEN terlebih dahulu, lalu klik "Reset ke Antre" agar operator dapat mengirim ulang.';
+                if (preg_match('/Nomor Induk Kependudukan.*tidak sesuai|tidak padan|Kartu Keluarga versi terbaru|dukcapil|capil/i', $detail)) {
+                    $saran = 'Silakan periksa kembali kesesuaian NIK dan Nomor KK anggota tersebut pada Kartu Keluarga (KK) versi terbaru Dukcapil di Tab Anggota SINDEN, lalu klik "Reset ke Antre" agar dapat dikirim ulang.';
+                } else {
+                    $saran = 'Silakan perbaiki data keluarga di SINDEN terlebih dahulu, lalu klik "Reset ke Antre" agar operator dapat mengirim ulang.';
+                }
             } elseif (preg_match('/Opsi "([^"]+)" tidak ditemukan pada pertanyaan "([^"]+)"/i', $rawNote, $m)) {
                 $kendala = "Pilihan \"{$m[1]}\" di SINDEN tidak tersedia pada pertanyaan \"{$m[2]}\" di Form BPS.";
                 $saran   = 'Silakan sesuaikan isian tersebut di SINDEN agar cocok dengan pilihan pada Form BPS, lalu klik "Reset ke Antre".';
@@ -3169,7 +3173,8 @@ class PembaruanKeluarga extends BaseController
     }
 
     /**
-     * Mengirim notifikasi WA via Fonnte kepada petugas pembuat usulan (kecuali diri sendiri).
+     * Mengirim notifikasi WA via Fonnte kepada petugas pembuat usulan
+     * (khusus role_id = 3 / PENTRI tetap dikirim meski akun operatornya sama).
      */
     private function notifyPetugasHoldManualWa(
         array $usulanRow,
@@ -3184,7 +3189,7 @@ class PembaruanKeluarga extends BaseController
             }
 
             $petugas = $this->db->table('dtks_users')
-                ->select('id, nik, fullname, nope')
+                ->select('id, nik, fullname, nope, role_id')
                 ->groupStart()
                     ->where('id', $createdBy)
                     ->orWhere('nik', $createdBy)
@@ -3196,14 +3201,15 @@ class PembaruanKeluarga extends BaseController
                 return ['sent' => false, 'reason' => 'petugas_not_found'];
             }
 
-            $actorId  = trim((string) ($session->get('id') ?? $session->get('id_user') ?? ''));
-            $actorNik = trim((string) ($session->get('nik') ?? ''));
-            $petId    = trim((string) ($petugas['id'] ?? ''));
-            $petNik   = trim((string) ($petugas['nik'] ?? ''));
+            $actorId   = trim((string) ($session->get('id') ?? $session->get('id_user') ?? ''));
+            $actorNik  = trim((string) ($session->get('nik') ?? ''));
+            $petId     = trim((string) ($petugas['id'] ?? ''));
+            $petNik    = trim((string) ($petugas['nik'] ?? ''));
+            $petRoleId = (int) ($petugas['role_id'] ?? 0);
 
             $isSelf = ($actorId !== '' && $petId !== '' && $actorId === $petId)
                 || ($actorNik !== '' && $petNik !== '' && $actorNik === $petNik);
-            if ($isSelf) {
+            if ($isSelf && $petRoleId !== 3) {
                 return ['sent' => false, 'reason' => 'self_operator'];
             }
 
