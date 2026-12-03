@@ -66,9 +66,11 @@ async function main() {
       bpsPage = navRes.bpsPage;
       desilSiks = navRes.desilSiks;
       desilPeriode = navRes.desilPeriode || '';
+      const isNewFamily = Boolean(navRes.isNewFamily);
 
       const fillRes = await filler.fillAllSteps(bpsPage, item, photoSession.files, {
         dryRun: config.dryRun,
+        isNewFamily,
       });
       const memberSyncs = Array.isArray(fillRes?.memberSyncs) ? fillRes.memberSyncs : [];
       const syncSummaryLog = formatMemberSyncSummary(memberSyncs, { maskNik: true });
@@ -78,7 +80,7 @@ async function main() {
         if (syncSummaryLog) {
           logInfo(`[DRY-RUN] ${syncSummaryLog}`);
         }
-        const dryNote = `Dry-run lolos hingga /ringkasan (rencana desil: ${desilPlan})${syncSummaryLog ? ` | ${syncSummaryLog}` : ''}`;
+        const dryNote = `Dry-run lolos hingga /ringkasan (${isNewFamily ? 'Usulan Keluarga Baru, ' : ''}rencana desil: ${desilPlan})${syncSummaryLog ? ` | ${syncSummaryLog}` : ''}`;
         appendRunCsv({
           usulan_id: item.usulan_id,
           no_kk: item.no_kk,
@@ -104,7 +106,7 @@ async function main() {
       const completeRes = await sinden.completeUsulan(
         item.usulan_id,
         desilSiks,
-        `Auto-submit BPS berhasil (${new Date().toISOString()})`,
+        `${isNewFamily ? 'Auto-submit Usulan Keluarga Baru BPS' : 'Auto-submit BPS'} berhasil (${new Date().toISOString()})`,
         parseSiksPeriode(desilPeriode),
         memberSyncs
       );

@@ -98,14 +98,18 @@ export function parseSiksSearchNoticeText(rawText) {
   }
 
   if (
-    /(?:data|nomor\s*kk|no\.?\s*kk|keluarga)\s+(?:tidak\s+ditemukan|belum\s+terdaftar|tidak\s+terdaftar)|data\s+kosong|tidak\s+ada\s+data/i.test(
+    /belum\s+terdaftar(?:\s+di\s+dtsen)?/i.test(cleaned) ||
+    /(?:data|nomor\s*kk|no\.?\s*kk|keluarga)(?:\s*[:\-]?\s*\d{6,16})?\s+(?:tidak\s+ditemukan|belum\s+terdaftar|tidak\s+terdaftar)|data\s+kosong|tidak\s+ada\s+data/i.test(
       cleaned
     )
   ) {
+    const isUnregistered = /belum\s+terdaftar/i.test(cleaned);
     return {
       type: 'not_found',
       detail: '',
-      message: 'Nomor KK tidak ditemukan pada daftar Pembaruan DTSEN SIKS-NG',
+      message: isUnregistered
+        ? 'Nomor KK belum terdaftar di DTSEN SIKS-NG'
+        : 'Nomor KK tidak ditemukan pada daftar Pembaruan DTSEN SIKS-NG',
     };
   }
 
@@ -279,24 +283,38 @@ export class SiksNavigator {
       await searchInput.fill(String(noKk));
       await searchInput.press('Enter');
 
-      // Tunggu hasil kartu muncul, tombol Pemutakhiran Data, atau pemberitahuan KK luar wilayah/tidak ditemukan
+      // Tunggu hasil kartu muncul, tombol Pemutakhiran Data / Usulan Keluarga Baru, atau pemberitahuan KK luar wilayah/tidak ditemukan
       const resultBtn = siksPage.locator('button.MuiButton-containedSuccess:has-text("Pemutakhiran Data")').first();
+      const newFamilyBtn = siksPage.locator('button.MuiButton-containedSuccess:has-text("Usulan Keluarga Baru")').first();
       const cardArea = siksPage.locator('.MuiCardActionArea-root').first();
 
       const searchDeadline = Date.now() + this.config.stepTimeoutMs;
       let searchFound = false;
+      let isNewFamily = false;
       while (Date.now() < searchDeadline) {
         if (
           (await resultBtn.isVisible().catch(() => false)) ||
           (await cardArea.isVisible().catch(() => false))
         ) {
           searchFound = true;
+          isNewFamily = false;
+          break;
+        }
+
+        if (await newFamilyBtn.isVisible().catch(() => false)) {
+          searchFound = true;
+          isNewFamily = true;
           break;
         }
 
         const notice = await this.readSiksSearchNotice(siksPage);
         if (notice) {
           await siksPage.waitForTimeout(300);
+          if (await newFamilyBtn.isVisible().catch(() => false)) {
+            searchFound = true;
+            isNewFamily = true;
+            break;
+          }
           const fullNotice = (await this.readSiksSearchNotice(siksPage)) || notice;
           if (fullNotice.type === 'different_region') {
             throw new FailSafeError(
@@ -315,10 +333,14 @@ export class SiksNavigator {
         throw new Error(`Timeout ${this.config.stepTimeoutMs}ms exceeded waiting for hasil pencarian SIKS-NG`);
       }
 
-      // Tunggu sebentar agar grafik Desil Nasional (<canvas> React Chart.js) & XHR sempat dimuat
+      // Tunggu sebentar agar grafik Desil Nasional (<canvas> React Chart.js) & XHR sempat dimuat (kecuali Usulan Keluarga Baru)
       let desilSiks = null;
-      let desilSource = 'none';
+      let desilSource = isNewFamily ? 'new_family' : 'none';
       let desilPeriode = '';
+
+      if (isNewFamily) {
+        logInfo('KK belum terdaftar di DTSEN -> membuka form Usulan Keluarga Baru...');
+      }
 
       const readCanvasChartList = async () =>
         siksPage
@@ -354,88 +376,119 @@ export class SiksNavigator {
           })
           .catch(() => []);
 
-      const canvasDeadline = Date.now() + 2600;
-      while (Date.now() < canvasDeadline) {
-        const chartList = await readCanvasChartList();
-        for (const chartData of chartList) {
-          const parsed = extractDesilFromChartData(chartData);
-          if (parsed && parsed.desil !== null) {
-            desilSiks = parsed.desil;
-            desilPeriode = parsed.periode || '';
-            desilSource = desilPeriode ? `chart_canvas (${desilPeriode})` : 'chart_canvas';
+      if (!isNewFamily) {
+        const canvasDeadline = Date.now() + 2600;
+        while (Date.now() < canvasDeadline) {
+          const chartList = await readCanvasChartList();
+          for (const chartData of chartList) {
+            const parsed = extractDesilFromChartData(chartData);
+            if (parsed && parsed.desil !== null) {
+              desilSiks = parsed.desil;
+              desilPeriode = parsed.periode || '';
+              desilSource = desilPeriode ? `chart_canvas (${desilPeriode})` : 'chart_canvas';
+              break;
+            }
+          }
+          if (desilSiks !== null) break;
+          if (capturedDesilXhr !== null) {
+            desilSiks = capturedDesilXhr;
+            desilSource = 'xhr';
             break;
           }
+          await siksPage.waitForTimeout(350);
         }
-        if (desilSiks !== null) break;
-        if (capturedDesilXhr !== null) {
+
+        if (desilSiks === null && capturedDesilXhr !== null) {
           desilSiks = capturedDesilXhr;
           desilSource = 'xhr';
-          break;
         }
-        await siksPage.waitForTimeout(350);
-      }
 
-      if (desilSiks === null && capturedDesilXhr !== null) {
-        desilSiks = capturedDesilXhr;
-        desilSource = 'xhr';
-      }
+        if (desilSiks === null) {
+          desilSiks = await siksPage.evaluate(() => {
+            const text = document.body?.innerText || '';
+            const direct = text.match(
+              /(?:(?:posisi|kategori)\s+desil|desil(?:\s+(?:keluarga|nasional|dtsen))?)\s*[:\-]?\s*(10|[1-9])\b/i
+            );
+            if (direct) return Number(direct[1]);
 
-      if (desilSiks === null) {
-        desilSiks = await siksPage.evaluate(() => {
-          const text = document.body?.innerText || '';
-          const direct = text.match(
-            /(?:(?:posisi|kategori)\s+desil|desil(?:\s+(?:keluarga|nasional|dtsen))?)\s*[:\-]?\s*(10|[1-9])\b/i
-          );
-          if (direct) return Number(direct[1]);
-
-          const svgTexts = Array.from(document.querySelectorAll('svg text, svg tspan'))
-            .map((el) => (el.textContent || '').trim())
-            .join(' ');
-          const svgMatch = svgTexts.match(/desil\s*[:\-]?\s*(10|[1-9])\b/i);
-          return svgMatch ? Number(svgMatch[1]) : null;
-        });
-        if (desilSiks !== null) desilSource = 'dom';
+            const svgTexts = Array.from(document.querySelectorAll('svg text, svg tspan'))
+              .map((el) => (el.textContent || '').trim())
+              .join(' ');
+            const svgMatch = svgTexts.match(/desil\s*[:\-]?\s*(10|[1-9])\b/i);
+            return svgMatch ? Number(svgMatch[1]) : null;
+          });
+          if (desilSiks !== null) desilSource = 'dom';
+        }
       }
 
       // Buka form BPS sambil memantau peringatan SV-DTSENBE-* jika Kemensos menolak permintaan
-      await resultBtn.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
+      const actionBtn = isNewFamily ? newFamilyBtn : resultBtn;
+      await actionBtn.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs });
 
       const pagePromise = this.context.waitForEvent('page', { timeout: this.config.stepTimeoutMs });
-      const alertPromise = siksPage
-        .locator('text=/SV-DTSENBE-[A-Z0-9-]+|Permintaan tidak dapat diproses|sudah dikerjakan\\s+pada periode ini/i')
+      const CAPIL_REJECT_RE =
+        /adminduk|dukcapil|capil|nomor\s*kk.*(?:tidak valid|tidak ditemukan|tidak sesuai|salah)|tidak ditemukan di (?:adminduk|dukcapil|capil)|data (?:kk|keluarga) tidak ditemukan|gagal memproses/i;
+      const baseAlertLoc = siksPage.locator(
+        'text=/SV-DTSENBE-[A-Z0-9-]+|Permintaan tidak dapat diproses|sudah dikerjakan\\s+pada periode ini/i'
+      );
+      const overlayCapilLoc = siksPage
+        .locator('.MuiDialog-root, .MuiSnackbar-root, .MuiAlert-root, [role="alert"], [role="dialog"]')
+        .filter({ hasText: CAPIL_REJECT_RE });
+      const alertLocator = isNewFamily ? baseAlertLoc.or(overlayCapilLoc) : baseAlertLoc;
+
+      const alertPromise = alertLocator
         .first()
         .waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs })
         .then(async () => {
           await siksPage.waitForTimeout(300);
-          const bodyTxt = await siksPage
-            .locator('.MuiDialog-root, .MuiSnackbar-root, .MuiAlert-root')
+          const matchingOverlayText = await siksPage
+            .locator('.MuiDialog-root, .MuiSnackbar-root, .MuiAlert-root, [role="alert"], [role="dialog"]')
+            .filter({
+              hasText:
+                /SV-DTSENBE-|Permintaan tidak dapat diproses|sudah dikerjakan|adminduk|dukcapil|capil|nomor\s*kk|tidak ditemukan|gagal memproses/i,
+            })
             .last()
             .innerText()
-            .catch(async () => siksPage.evaluate(() => document.body?.innerText || ''));
-          const codeMatch = String(bodyTxt).match(/SV-DTSENBE-[A-Z0-9-]+/i);
+            .catch(() => '');
+          const bodyTxt =
+            matchingOverlayText ||
+            (await siksPage
+              .locator('.MuiDialog-root, .MuiSnackbar-root, .MuiAlert-root')
+              .last()
+              .innerText()
+              .catch(async () => siksPage.evaluate(() => document.body?.innerText || '')));
+          const cleanBody = String(bodyTxt || '').replace(/\s+/g, ' ').trim();
+          const codeMatch = cleanBody.match(/SV-DTSENBE-[A-Z0-9-]+/i);
           const code = codeMatch ? codeMatch[0].toUpperCase() : 'SIKS_ALERT';
           const alreadySubmitted =
             code === 'SV-DTSENBE-APU-BPS-003' ||
-            /sudah dikerjakan\s+pada periode ini/i.test(String(bodyTxt));
+            /sudah dikerjakan\s+pada periode ini/i.test(cleanBody);
+          const capilRejected =
+            !alreadySubmitted &&
+            (isNewFamily || /adminduk|dukcapil|capil/i.test(cleanBody)) &&
+            CAPIL_REJECT_RE.test(cleanBody);
 
           return {
             blocked: true,
             alreadySubmitted,
+            capilRejected,
             code,
             detail: alreadySubmitted
               ? `Data keluarga sudah dikerjakan di SIKS-NG pada periode aktif (${code})`
+              : capilRejected
+              ? `SIKS-NG: Usulan Keluarga Baru ditolak validasi Dukcapil/Adminduk (${cleanBody.slice(0, 220)}). Periksa kembali kebenaran 16 digit Nomor KK di SINDEN.`
               : `SIKS-NG menolak permintaan (${code})`,
           };
         });
 
-      await resultBtn.click();
+      await actionBtn.click();
       const raceResult = await Promise.race([
         pagePromise.then((p) => ({ blocked: false, page: p })),
         alertPromise,
       ]);
 
       if (raceResult?.blocked) {
-        if (desilSiks === null) {
+        if (!isNewFamily && desilSiks === null) {
           const chartListAfter = await readCanvasChartList();
           for (const chartData of chartListAfter) {
             const parsed = extractDesilFromChartData(chartData);
@@ -447,7 +500,7 @@ export class SiksNavigator {
             }
           }
         }
-        if (desilSiks === null && capturedDesilXhr !== null) {
+        if (!isNewFamily && desilSiks === null && capturedDesilXhr !== null) {
           desilSiks = capturedDesilXhr;
           desilSource = 'xhr';
         }
@@ -457,6 +510,9 @@ export class SiksNavigator {
         await this.dismissAnyOpenDialog(siksPage);
         if (raceResult.alreadySubmitted) {
           throw new SiksAlreadySubmittedError(raceResult.detail, raceResult.code, desilSiks, desilPeriode);
+        }
+        if (raceResult.capilRejected) {
+          throw new FailSafeError(raceResult.detail);
         }
         throw new SiksBlockedError(raceResult.detail, raceResult.code);
       }
@@ -468,18 +524,18 @@ export class SiksNavigator {
         timeout: this.config.stepTimeoutMs,
       });
 
-      if (desilSiks === null && capturedDesilXhr !== null) {
+      if (!isNewFamily && desilSiks === null && capturedDesilXhr !== null) {
         desilSiks = capturedDesilXhr;
         desilSource = 'xhr_after_click';
       }
 
       if (desilSiks !== null) {
         logInfo(`Desil live SIKS-NG terbaca (${desilSource}): Desil ${desilSiks}`);
-      } else {
+      } else if (!isNewFamily) {
         logWarn('Desil live SIKS-NG tidak terbaca otomatis dari grafik/XHR.');
       }
 
-      return { siksPage, bpsPage, desilSiks, desilSource, desilPeriode };
+      return { siksPage, bpsPage, desilSiks, desilSource, desilPeriode, isNewFamily };
     } finally {
       siksPage.off('response', responseHandler);
     }

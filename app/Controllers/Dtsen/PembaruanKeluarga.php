@@ -3125,7 +3125,7 @@ class PembaruanKeluarga extends BaseController
                 $bagian  = trim($m[1]);
                 $detail  = trim($m[2]);
                 $kendala = ($bagian !== '' ? "({$bagian}) " : '') . $detail;
-                if (preg_match('/Nomor Induk Kependudukan.*tidak sesuai|tidak padan|Kartu Keluarga versi terbaru|dukcapil|capil/i', $detail)) {
+                if (preg_match('/Nomor Induk Kependudukan.*tidak sesuai|tidak padan|Kartu Keluarga versi terbaru|dukcapil|capil|adminduk|nomor kk.*tidak/i', $detail)) {
                     $saran = 'Silakan periksa kembali kesesuaian NIK dan Nomor KK anggota tersebut pada Kartu Keluarga (KK) versi terbaru Dukcapil di Tab Anggota SINDEN, lalu klik "Reset ke Antre" agar dapat dikirim ulang.';
                 } else {
                     $saran = 'Silakan perbaiki data keluarga di SINDEN terlebih dahulu, lalu klik "Reset ke Antre" agar operator dapat mengirim ulang.';
@@ -3145,12 +3145,20 @@ class PembaruanKeluarga extends BaseController
                     $kendala = mb_substr($cleaned, 0, 500);
                 }
                 $saran = 'Keluarga ini tercatat di wilayah desa/kecamatan/kabupaten lain pada DTSEN SIKS-NG. Silakan ajukan Pindah Domisili di SIKS-NG terlebih dahulu (atau verifikasi alamat domisili keluarga) sebelum mengirim ulang.';
-            } elseif (preg_match('/tidak ditemukan pada daftar Pembaruan DTSEN|tidak ditemukan di SIKS-NG/i', $rawNote)) {
+            } elseif (preg_match('/tidak lolos validasi Dukcapil|ditolak validasi Dukcapil|validasi Dukcapil\/Adminduk/i', $rawNote)) {
                 $cleaned = trim((string) preg_split('/\n=+\s*logs\s*=+/i', $rawNote)[0]);
                 if ($cleaned !== '') {
                     $kendala = mb_substr($cleaned, 0, 500);
                 }
-                $saran = 'Periksa kembali kebenaran 16 digit Nomor KK di SINDEN atau pastikan keluarga sudah terdaftar pada basis data DTSEN wilayah desa di SIKS-NG.';
+                $saran = 'Nomor KK atau NIK Kepala Keluarga tidak lolos validasi Dukcapil/Adminduk (kemungkinan salah ketik No. KK atau data belum padan Capil). Silakan periksa kembali 16 digit Nomor KK dan NIK pada Kartu Keluarga versi terbaru di SINDEN, lalu klik "Reset ke Antre".';
+            } elseif (preg_match('/belum terdaftar di DTSEN|tidak ditemukan pada daftar Pembaruan DTSEN|tidak ditemukan di SIKS-NG/i', $rawNote)) {
+                $cleaned = trim((string) preg_split('/\n=+\s*logs\s*=+/i', $rawNote)[0]);
+                if ($cleaned !== '') {
+                    $kendala = mb_substr($cleaned, 0, 500);
+                }
+                $saran = preg_match('/belum terdaftar di DTSEN/i', $rawNote)
+                    ? 'Nomor KK belum terdaftar pada DTSEN SIKS-NG. Silakan ajukan Usulan Keluarga Baru DTSEN di SIKS-NG terlebih dahulu (atau periksa kembali kebenaran 16 digit Nomor KK).'
+                    : 'Periksa kembali kebenaran 16 digit Nomor KK di SINDEN atau pastikan keluarga sudah terdaftar pada basis data DTSEN wilayah desa di SIKS-NG.';
             } else {
                 $cleaned = trim((string) preg_split('/\n=+\s*logs\s*=+/i', $rawNote)[0]);
                 if ($cleaned !== '') {
@@ -3251,7 +3259,7 @@ class PembaruanKeluarga extends BaseController
             };
 
             $isOperatorOnlyNotice = (bool) preg_match(
-                '/wilayah domisili berbeda|tidak ditemukan pada daftar Pembaruan DTSEN|tidak ditemukan di SIKS-NG/i',
+                '/wilayah domisili berbeda|belum terdaftar di DTSEN|tidak ditemukan pada daftar Pembaruan DTSEN|tidak ditemukan di SIKS-NG/i',
                 $note
             );
 

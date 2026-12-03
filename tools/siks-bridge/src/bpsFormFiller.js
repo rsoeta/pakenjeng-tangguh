@@ -616,7 +616,7 @@ async function fillTextAndSave(page, card, value, inputIndex = 0, actionDelay = 
 }
 
 const BPS_VALIDATION_ALERT_RE =
-  /wajib diisi|harus diisi|tidak boleh kosong|belum lengkap|tidak valid|tidak sesuai|tidak padan|tidak ditemukan|telah terdaftar|sudah terdaftar|nomor induk kependudukan|kartu keluarga|capil|dukcapil|minimal\s+rp|maksimal\s+rp|pengeluaran.*wajib|gagal menyimpan|kesalahan validasi/i;
+  /wajib diisi|harus diisi|tidak boleh kosong|belum lengkap|tidak valid|tidak sesuai|tidak padan|tidak ditemukan|telah terdaftar|sudah terdaftar|nomor induk kependudukan|kartu keluarga|nomor\s*kk|adminduk|capil|dukcapil|minimal\s+rp|maksimal\s+rp|pengeluaran.*wajib|gagal menyimpan|kesalahan validasi/i;
 const BPS_SUCCESS_MODAL_RE = /(?<!tidak\s)(?<!belum\s)(?<!gagal\s)\b(berhasil|sukses|tersimpan)\b/i;
 
 export async function collectBpsValidationAlerts(page) {
@@ -833,32 +833,180 @@ export async function collectUnconfirmedCarouselMembers(slideCards) {
   return unconfirmed;
 }
 
+function resolveKepalaKeluargaMember(item) {
+  const anggotaList = Array.isArray(item?.anggota) ? item.anggota : [];
+  const targetNama = normalizeText(item?.perumahan?.kepala_keluarga || item?.kepala_keluarga || '');
+  const byHub = anggotaList.find((m) => /kepala\s*keluarga/i.test(String(m?.hubungan || m?.identitas?.hubungan || '')));
+  const byNama = targetNama
+    ? anggotaList.find((m) => normalizeText(m?.nama || m?.identitas?.nama || '') === targetNama)
+    : null;
+  const member = byHub || byNama || anggotaList[0] || null;
+  const nama = String(member?.nama || member?.identitas?.nama || item?.perumahan?.kepala_keluarga || item?.kepala_keluarga || '').trim();
+  const nik = String(member?.nik || member?.identitas?.nik || '').replace(/\D+/g, '');
+  return { member, nama, nik };
+}
+
+function formatDateDmy(rawDate) {
+  const s = String(rawDate || '').trim();
+  if (!s) return '';
+  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (iso) {
+    return `${iso[3].padStart(2, '0')}-${iso[2].padStart(2, '0')}-${iso[1]}`;
+  }
+  const dmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    return `${dmy[1].padStart(2, '0')}-${dmy[2].padStart(2, '0')}-${dmy[3]}`;
+  }
+  return s;
+}
+
+async function isCardFilled(card) {
+  if (!card) return false;
+  const cls = await card.getAttribute('class').catch(() => '');
+  return String(cls || '').split(/\s+/).includes('question-card-filled');
+}
+
+async function submitNikCardAndCheckCapil(page, nikCard, nikVal, stepLabel, actionDelay) {
+  const cleanNik = String(nikVal || '').replace(/\D+/g, '');
+  if (cleanNik.length !== 16) {
+    throw new FailSafeError(`${stepLabel}: NIK di SINDEN kosong atau bukan 16 digit.`);
+  }
+  await fillTextInputOnly(page, nikCard, cleanNik, 0);
+  const nikRespPromise = page
+    .waitForResponse(
+      (r) => r.url().includes('bps.go.id') && ['POST', 'PUT', 'GET'].includes(r.request().method()),
+      { timeout: 6000 }
+    )
+    .catch(() => null);
+  await clickCardSave(page, nikCard, actionDelay);
+  await nikRespPromise;
+  await pauseAction(page, 600);
+  await assertZeroInvalidFeedback(page, stepLabel);
+
+  const nikHasInvalid =
+    (await nikCard.locator('.is-invalid, [aria-invalid="true"]').count().catch(() => 0)) > 0;
+  if (nikHasInvalid) {
+    await pauseAction(page, 600);
+    await assertZeroInvalidFeedback(page, stepLabel);
+    throw new FailSafeError(
+      `${stepLabel} masih memiliki error validasi BPS: Nomor Induk Kependudukan tidak valid atau tidak sesuai dengan Nomor KK di Dukcapil.`
+    );
+  }
+}
+
 export class BpsFormFiller {
   constructor(config) {
     this.config = config;
   }
 
-  async fillStep1Keluarga(page, item) {
-    logInfo(`[Step 1] Mengisi Identitas Keluarga KK ${item.no_kk}`);
+  async fillStep1Keluarga(page, item, { isNewFamily = false } = {}) {
+    logInfo(`[Step 1] Mengisi Identitas Keluarga KK ${item.no_kk}${isNewFamily ? ' (Usulan Keluarga Baru)' : ''}`);
     const perum = item.perumahan || {};
     const wil = item.wilayah_nama || {};
     const geo = item.geo || {};
     const d = this.config.actionDelayMs;
+    const kepalaInfo = resolveKepalaKeluargaMember(item);
+
+    // 1. Kartu progresif Usulan Keluarga Baru: Nama KK -> NIK KK -> No KK -> Jumlah Anggota
+    const namaKepalaCard = await findVisibleCard(page, /siapa nama kepala keluarga di kartu keluarga/i, isNewFamily ? 5000 : 800);
+    if (namaKepalaCard) {
+      const inp = namaKepalaCard.locator('input:not([type="radio"]):not([type="checkbox"])').first();
+      if (await inp.isVisible().catch(() => false)) {
+        const curVal = (await inp.inputValue().catch(() => '')).trim();
+        if (!curVal || !(await isCardFilled(namaKepalaCard))) {
+          if (!kepalaInfo.nama) {
+            throw new FailSafeError('Step 1 (Identitas Keluarga): Nama Kepala Keluarga di SINDEN kosong.');
+          }
+          await fillTextAndSave(page, namaKepalaCard, kepalaInfo.nama, 0, d);
+          await pauseAction(page, 450);
+          await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
+        }
+      }
+    }
+
+    const nikKepalaCard = await findVisibleCard(
+      page,
+      /nomor induk kependudukan.*kepala keluarga|\bNIK\b.*kepala keluarga/i,
+      isNewFamily || namaKepalaCard ? 4000 : 600
+    );
+    if (nikKepalaCard) {
+      const inp = nikKepalaCard.locator('input:not([type="radio"]):not([type="checkbox"])').first();
+      if (await inp.isVisible().catch(() => false)) {
+        const curDigits = (await inp.inputValue().catch(() => '')).replace(/\D+/g, '');
+        if (curDigits.length !== 16 || !(await isCardFilled(nikKepalaCard))) {
+          await submitNikCardAndCheckCapil(page, nikKepalaCard, kepalaInfo.nik, 'Step 1 (Identitas Keluarga)', d);
+        }
+      }
+    }
 
     // Pastikan tab BPS yang terbuka benar-benar milik KK target (bukan sisa KK sebelumnya)
-    const kkCardCheck = await findVisibleCard(page, /Nomor Kartu Keluarga|\bKK\b/i, 4000);
+    const kkCardCheck = await findVisibleCard(page, /Nomor Kartu Keluarga|\bNo\.?\s*KK\b/i, 4000);
     if (kkCardCheck && item.no_kk) {
-      const actualKkVal = await kkCardCheck
-        .locator('input:not([type="radio"]):not([type="checkbox"])')
-        .first()
-        .inputValue()
-        .catch(() => '');
+      const kkInp = kkCardCheck.locator('input:not([type="radio"]):not([type="checkbox"])').first();
+      const actualKkVal = await kkInp.inputValue().catch(() => '');
       const actualDigits = String(actualKkVal || '').replace(/\D+/g, '');
       const expectedDigits = String(item.no_kk || '').replace(/\D+/g, '');
       if (actualDigits.length === 16 && expectedDigits.length === 16 && actualDigits !== expectedDigits) {
         throw new FailSafeError(
           `Form BPS yang terbuka milik KK lain (${actualDigits.slice(0, 6)}******${actualDigits.slice(-4)}), bukan KK target ${expectedDigits.slice(0, 6)}******${expectedDigits.slice(-4)}.`
         );
+      }
+
+      const nextCardReady = await findVisibleCard(page, /berapa jumlah anggota keluarga|^Provinsi/i, 500);
+      if (isNewFamily || !(await isCardFilled(kkCardCheck)) || !nextCardReady) {
+        const isDisabled = await kkInp.isDisabled().catch(() => true);
+        if (!isDisabled && actualDigits !== expectedDigits && expectedDigits.length === 16) {
+          await fillTextInputOnly(page, kkCardCheck, expectedDigits, 0);
+        }
+        const saveBtn = kkCardCheck.locator('button:has-text("Simpan")').first();
+        if ((await saveBtn.isVisible().catch(() => false)) && !(await saveBtn.isDisabled().catch(() => false))) {
+          const kkRespPromise = page
+            .waitForResponse(
+              (r) => r.url().includes('bps.go.id') && ['POST', 'PUT', 'GET'].includes(r.request().method()),
+              { timeout: 6000 }
+            )
+            .catch(() => null);
+          await clickCardSave(page, kkCardCheck, d);
+          await kkRespPromise;
+          await pauseAction(page, 600);
+          await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
+
+          const kkHasInvalid =
+            (await kkCardCheck.locator('.is-invalid, [aria-invalid="true"]').count().catch(() => 0)) > 0;
+          if (kkHasInvalid) {
+            await pauseAction(page, 600);
+            await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
+            throw new FailSafeError(
+              'Step 1 (Usulan Keluarga Baru): Nomor KK tidak lolos validasi Dukcapil/Adminduk di Form BPS. Periksa kembali kebenaran 16 digit Nomor KK di SINDEN.'
+            );
+          }
+        }
+        if (isNewFamily) {
+          const unlockedNext = await findVisibleCard(page, /berapa jumlah anggota keluarga|^Provinsi/i, 3500);
+          if (!unlockedNext) {
+            await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
+            throw new FailSafeError(
+              'Step 1 (Usulan Keluarga Baru): Nomor KK tidak lolos validasi Dukcapil/Adminduk di Form BPS (pertanyaan lanjutan tidak terbuka). Periksa kembali kebenaran 16 digit Nomor KK di SINDEN.'
+            );
+          }
+        }
+      }
+    }
+
+    const jmlAnggotaCard = await findVisibleCard(
+      page,
+      /berapa jumlah anggota keluarga/i,
+      isNewFamily || namaKepalaCard ? 4000 : 600
+    );
+    if (jmlAnggotaCard) {
+      const anggotaList = Array.isArray(item.anggota) ? item.anggota : [];
+      const targetJml = Math.max(1, (anggotaList.length > 0 ? anggotaList.length : parseNumber(perum.jumlah_anggota)) || 1);
+      const jmlInp = jmlAnggotaCard.locator('input:not([type="radio"]):not([type="checkbox"])').first();
+      const curJml = (await jmlInp.inputValue().catch(() => '')).trim();
+      if (!curJml || Number(curJml) !== targetJml || !(await isCardFilled(jmlAnggotaCard))) {
+        await fillTextAndSave(page, jmlAnggotaCard, targetJml, 0, d);
+        await pauseAction(page, 450);
+        await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
       }
     }
 
@@ -967,12 +1115,15 @@ export class BpsFormFiller {
       }
     };
 
-    const provCard = await findVisibleCard(page, /^Provinsi/i, 5000);
-    const kabCard = await findVisibleCard(page, /^Kabupaten\/Kota/i, 6000);
+    const provCard = await findVisibleCard(page, /^Provinsi/i, 6000);
+    let kabCard = await findVisibleCard(page, /^Kabupaten\/Kota/i, 800);
     await ensureReconfirmed(provCard, wil.provinsi, 'Provinsi', {
       waitGetResponse: true,
       dependentCard: kabCard,
     });
+    if (!kabCard) {
+      kabCard = await findVisibleCard(page, /^Kabupaten\/Kota/i, 6000);
+    }
 
     // Pastikan daftar Kabupaten/Kota sudah siap lalu pilih Kabupaten target (inline maupun via modal "Lainnya")
     if (kabCard && wil.kabupaten) {
@@ -1030,7 +1181,7 @@ export class BpsFormFiller {
     }
 
     if (perum.kode_pos) {
-      const posCard = await findVisibleCard(page, /Kode Pos/i, 4000);
+      const posCard = await findVisibleCard(page, /Kode Pos/i, 6000);
       if (posCard) await fillTextAndSave(page, posCard, perum.kode_pos, 0, d);
     }
 
@@ -1069,17 +1220,22 @@ export class BpsFormFiller {
       }
     }
 
+    if (perum.alamat) {
+      const alamatCard = await findVisibleCard(page, /^Alamat/i, 5000);
+      if (alamatCard) await fillTextAndSave(page, alamatCard, perum.alamat, 0, d);
+    }
     if (perum.nama_jalan || perum.alamat) {
-      const jlnCard = await findVisibleCard(page, /Nama Jalan/i, 3000);
+      const jlnCard = await findVisibleCard(page, /Nama Jalan/i, 5000);
       if (jlnCard) await fillTextAndSave(page, jlnCard, perum.nama_jalan || perum.alamat, 0, d);
     }
-    if (perum.nomor_rumah) {
-      const noRumahCard = await findVisibleCard(page, /Nomor Rumah/i, 3000);
-      if (noRumahCard) await fillTextAndSave(page, noRumahCard, perum.nomor_rumah, 0, d);
-    }
-    if (perum.alamat) {
-      const alamatCard = await findVisibleCard(page, /^Alamat/i, 3000);
-      if (alamatCard) await fillTextAndSave(page, alamatCard, perum.alamat, 0, d);
+    const noRumahCard = await findVisibleCard(page, /Nomor Rumah/i, perum.nomor_rumah || isNewFamily ? 5000 : 1200);
+    if (noRumahCard) {
+      const noRumahVal = perum.nomor_rumah ? String(perum.nomor_rumah).trim() : '';
+      if (noRumahVal) {
+        await fillTextAndSave(page, noRumahCard, noRumahVal, 0, d);
+      } else if (!(await findVisibleCard(page, /apakah alamat .*sesuai dengan (?:kk|kartu keluarga)/i, 500))) {
+        await fillTextAndSave(page, noRumahCard, '-', 0, d);
+      }
     }
 
     // Alamat sesuai KK (BPS terbaru: "Apakah alamat tempat tinggal saat ini sesuai dengan Kartu Keluarga?")
@@ -1521,7 +1677,7 @@ export class BpsFormFiller {
     await clickSelanjutnyaAndWait(page, '/daftar-keluarga', this.config.stepTimeoutMs, 'button:has-text("Selanjutnya")', 'Step 3 (Kepemilikan Aset)');
   }
 
-  async fillSingleMemberForm(page, member) {
+  async fillSingleMemberForm(page, member, { isNewMember = false } = {}) {
     const id = member.identitas || {};
     const edu = member.pendidikan || {};
     const work = member.tenaga_kerja || {};
@@ -1529,7 +1685,7 @@ export class BpsFormFiller {
     const d = this.config.actionDelayMs;
 
     const statusKeberadaan = mapStatusKeberadaan(id.status_keberadaan || 'Tinggal bersama keluarga');
-    const statusCard = await findVisibleCard(page, /dimana keberadaan|status keberadaan/i, 4000);
+    const statusCard = await findVisibleCard(page, /dimana keberadaan|status keberadaan/i, isNewMember ? 800 : 4000);
     if (statusCard && statusKeberadaan) {
       await selectRadioInCard(page, statusCard, statusKeberadaan, {
         allowLainnya: true,
@@ -1564,6 +1720,20 @@ export class BpsFormFiller {
           actionDelay: d,
           labelForError: `Jenis Kelamin (${member.nama})`,
         });
+      }
+    }
+
+    const formattedDob = formatDateDmy(id.tanggal_lahir);
+    if (formattedDob) {
+      const dobCard = await findVisibleCard(page, /tanggal lahir/i, 1200);
+      if (dobCard) {
+        const dobInput = dobCard.locator('input:not([type="radio"]):not([type="checkbox"])').first();
+        if ((await dobInput.isVisible().catch(() => false)) && !(await dobInput.isDisabled().catch(() => false))) {
+          const currentDob = (await dobInput.inputValue().catch(() => '')).trim();
+          if (!currentDob) {
+            await fillTextInputOnly(page, dobCard, formattedDob, 0);
+          }
+        }
       }
     }
 
@@ -1730,12 +1900,16 @@ export class BpsFormFiller {
 
     for (let turn = 0; turn < 12; turn++) {
       await pauseAction(page, d);
-      const nameCard = await findVisibleCard(page, /siapa nama anggota keluarga tersebut/i, 2000);
+      const nameCard = await findVisibleCard(
+        page,
+        /siapa nama (?:kepala keluarga di kartu keluarga|anggota keluarga tersebut)/i,
+        2000
+      );
       if (nameCard) {
         const inp = nameCard.locator('input[type="text"]').first();
         if (await inp.isVisible().catch(() => false)) {
           const current = (await inp.inputValue().catch(() => '')).trim();
-          if (!current) {
+          if (!current || !(await isCardFilled(nameCard))) {
             await fillTextAndSave(page, nameCard, member.nama, 0, d);
             await pauseAction(page, 450);
             await assertZeroInvalidFeedback(page, `Step 4 Tambah Anggota (${member.nama})`);
@@ -1748,33 +1922,9 @@ export class BpsFormFiller {
       if (nikCard) {
         const inp = nikCard.locator('input[type="text"]').first();
         if (await inp.isVisible().catch(() => false)) {
-          const current = (await inp.inputValue().catch(() => '')).trim();
-          if (!current) {
-            const cleanNik = String(id.nik || '').replace(/\D+/g, '');
-            if (cleanNik.length !== 16) {
-              throw new FailSafeError(`Step 4 Tambah Anggota (${member.nama}): NIK di SINDEN kosong atau bukan 16 digit.`);
-            }
-            await fillTextInputOnly(page, nikCard, cleanNik, 0);
-            const nikRespPromise = page
-              .waitForResponse(
-                (r) => r.url().includes('bps.go.id') && ['POST', 'PUT', 'GET'].includes(r.request().method()),
-                { timeout: 6000 }
-              )
-              .catch(() => null);
-            await clickCardSave(page, nikCard, d);
-            await nikRespPromise;
-            await pauseAction(page, 600);
-            await assertZeroInvalidFeedback(page, `Step 4 Tambah Anggota (${member.nama})`);
-
-            const nikHasInvalid =
-              (await nikCard.locator('.is-invalid, [aria-invalid="true"]').count().catch(() => 0)) > 0;
-            if (nikHasInvalid) {
-              await pauseAction(page, 600);
-              await assertZeroInvalidFeedback(page, `Step 4 Tambah Anggota (${member.nama})`);
-              throw new FailSafeError(
-                `Step 4 Tambah Anggota (${member.nama}) masih memiliki error validasi BPS: Nomor Induk Kependudukan tidak valid atau tidak sesuai dengan Nomor KK di Dukcapil.`
-              );
-            }
+          const current = (await inp.inputValue().catch(() => '')).replace(/\D+/g, '');
+          if (current.length !== 16 || !(await isCardFilled(nikCard))) {
+            await submitNikCardAndCheckCapil(page, nikCard, id.nik, `Step 4 Tambah Anggota (${member.nama})`, d);
             continue;
           }
           await assertZeroInvalidFeedback(page, `Step 4 Tambah Anggota (${member.nama})`);
@@ -1782,16 +1932,25 @@ export class BpsFormFiller {
       }
 
       // Isi pertanyaan lanjutan menggunakan handler umum lalu simpan/lanjut
-      await this.fillSingleMemberForm(page, member);
+      await this.fillSingleMemberForm(page, member, { isNewMember: true });
 
-      const submitBtn = page.locator('button:has-text("Simpan Anggota"), button:has-text("Selesai"), button:has-text("Simpan")').last();
+      const nextMemberBtn = page.locator('button:has-text("Selanjutnya")').last();
+      const altSubmitBtn = page.locator('button:has-text("Simpan Anggota"), button:has-text("Selesai")').last();
+      const submitBtn = (await nextMemberBtn.isVisible().catch(() => false)) ? nextMemberBtn : altSubmitBtn;
       if ((await submitBtn.isVisible().catch(() => false)) && !(await submitBtn.isDisabled().catch(() => false))) {
+        await scrollCenter(submitBtn);
+        await pauseAction(page, 350);
         await submitBtn.click();
-        await pauseAction(page, 800);
+        await dismissSaveDialogIfAny(page, 12000, `Step 4 Tambah Anggota (${member.nama})`);
+        await pauseAction(page, 500);
+      }
+
+      if (page.url().includes('/ringkasan')) {
+        return;
       }
 
       // Bila kembali ke tampilan daftar keluarga dengan pertanyaan "Apakah ada anggota keluarga lain?" -> selesai
-      const moreCard = await findVisibleCard(page, /apakah ada anggota keluarga lain/i, 2000);
+      const moreCard = await findVisibleCard(page, /apakah ada anggota keluarga lain/i, 2500);
       if (moreCard) {
         return;
       }
@@ -1800,8 +1959,8 @@ export class BpsFormFiller {
     throw new FailSafeError(`Wizard Tambah Anggota untuk "${member.nama}" tidak selesai dalam batas langkah aman.`);
   }
 
-  async fillStep4Anggota(page, item) {
-    logInfo(`[Step 4] Mengisi Daftar Anggota Keluarga KK ${item.no_kk}`);
+  async fillStep4Anggota(page, item, { isNewFamily = false } = {}) {
+    logInfo(`[Step 4] Mengisi Daftar Anggota Keluarga KK ${item.no_kk}${isNewFamily ? ' (Usulan Keluarga Baru)' : ''}`);
     const anggotaList = Array.isArray(item.anggota) ? item.anggota : [];
     const matchedIds = new Set();
     const processedCardKeys = new Set();
@@ -1812,123 +1971,153 @@ export class BpsFormFiller {
         '.question-card-filled:not(.align-items-center):has(.detail-card), .question-card:not(.align-items-center):has(.detail-card)'
       );
 
-    await getMemberSlideCards().first().waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }).catch(() => {});
+    // Pada Usulan Keluarga Baru, Step 4 langsung menampilkan form Kepala Keluarga tanpa carousel
+    const newKkHeadCard = await findVisibleCard(
+      page,
+      /siapa nama kepala keluarga di kartu keluarga/i,
+      isNewFamily ? 4500 : 900
+    );
+    if (newKkHeadCard) {
+      const kepalaInfo = resolveKepalaKeluargaMember(item);
+      const kepalaMember = kepalaInfo.member || {
+        id: `kk_${item.no_kk || 'head'}`,
+        nik: kepalaInfo.nik,
+        nama: kepalaInfo.nama,
+        hubungan: 'Kepala keluarga',
+        identitas: {
+          nik: kepalaInfo.nik,
+          nama: kepalaInfo.nama,
+          hubungan: 'Kepala keluarga',
+        },
+        pendidikan: {},
+        tenaga_kerja: {},
+        kesehatan: {},
+      };
+      logInfo(`[Step 4][Usulan Baru] Mengisi Kepala Keluarga awal: ${kepalaMember.nama}`);
+      await this.runTambahAnggotaWizard(page, kepalaMember);
+      const headIdKey = kepalaMember.id || kepalaMember.nik || kepalaMember.nama;
+      if (headIdKey) matchedIds.add(headIdKey);
+      const headNikClean = String(kepalaMember.nik || kepalaMember.identitas?.nik || '').replace(/\D+/g, '');
+      if (headNikClean) processedCardKeys.add(headNikClean);
+    } else {
+      await getMemberSlideCards().first().waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }).catch(() => {});
 
-    // Iterasi kartu anggota di carousel BPS (jangan ulangi kartu yang sudah diproses)
-    const maxCarouselPasses = 30;
-    let emptyScrollSteps = 0;
-    for (let pageIdx = 0; pageIdx < maxCarouselPasses; pageIdx++) {
-      const slideCards = getMemberSlideCards();
-      const count = await slideCards.count();
-      if (pageIdx === 0) {
-        logInfo(`[Step 4] Ditemukan ${count} slot kartu di carousel BPS (anggota SINDEN: ${anggotaList.length})`);
-      }
+      // Iterasi kartu anggota di carousel BPS (jangan ulangi kartu yang sudah diproses)
+      const maxCarouselPasses = 30;
+      let emptyScrollSteps = 0;
+      for (let pageIdx = 0; pageIdx < maxCarouselPasses; pageIdx++) {
+        const slideCards = getMemberSlideCards();
+        const count = await slideCards.count();
+        if (pageIdx === 0) {
+          logInfo(`[Step 4] Ditemukan ${count} slot kartu di carousel BPS (anggota SINDEN: ${anggotaList.length})`);
+        }
 
-      let processedInPass = 0;
-      for (let i = 0; i < count; i++) {
-        const card = slideCards.nth(i);
-        const cardText = await readLocatorTextWithFallback(card, 1000);
-        if (!cardText.trim()) continue;
+        let processedInPass = 0;
+        for (let i = 0; i < count; i++) {
+          const card = slideCards.nth(i);
+          const cardText = await readLocatorTextWithFallback(card, 1000);
+          if (!cardText.trim()) continue;
 
-        const detailText = await readLocatorTextWithFallback(card.locator('.detail-card').first(), 1000);
-        const cardIdentity = parseCarouselCardIdentity(detailText.trim() ? detailText : cardText);
-        const cardNik = cardIdentity.nik;
-        const cardKey = cardNik || `idx_${i}_${normalizeText(cardText).slice(0, 40)}`;
-        if (processedCardKeys.has(cardKey)) continue;
+          const detailText = await readLocatorTextWithFallback(card.locator('.detail-card').first(), 1000);
+          const cardIdentity = parseCarouselCardIdentity(detailText.trim() ? detailText : cardText);
+          const cardNik = cardIdentity.nik;
+          const cardKey = cardNik || `idx_${i}_${normalizeText(cardText).slice(0, 40)}`;
+          if (processedCardKeys.has(cardKey)) continue;
 
-        const matchRes = matchCarouselMember(anggotaList, cardIdentity, cardText, matchedIds);
-        if (!matchRes) continue;
-        const { member: matched, matchBy } = matchRes;
+          const matchRes = matchCarouselMember(anggotaList, cardIdentity, cardText, matchedIds);
+          if (!matchRes) continue;
+          const { member: matched, matchBy } = matchRes;
 
-        const memberIdKey = matched.id || matched.nik || matched.nama;
-        if (matchedIds.has(memberIdKey)) {
+          const memberIdKey = matched.id || matched.nik || matched.nama;
+          if (matchedIds.has(memberIdKey)) {
+            processedCardKeys.add(cardKey);
+            continue;
+          }
+
+          const btn = card.locator('button:has-text("Konfirmasi Keberadaan"), button:has-text("Ubah")').first();
+          if (!(await btn.isVisible().catch(() => false))) {
+            continue;
+          }
+
+          logInfo(`[Step 4] Mengisi anggota carousel (${matchedIds.size + 1}): ${matched.nama}`);
           processedCardKeys.add(cardKey);
-          continue;
-        }
+          matchedIds.add(memberIdKey);
+          processedInPass++;
 
-        const btn = card.locator('button:has-text("Konfirmasi Keberadaan"), button:has-text("Ubah")').first();
-        if (!(await btn.isVisible().catch(() => false))) {
-          continue;
-        }
+          await scrollCenter(btn);
+          try {
+            await btn.click({ timeout: 5000 });
+          } catch {
+            await btn.evaluate((el) => el.click());
+          }
+          await pauseAction(page, 600);
 
-        logInfo(`[Step 4] Mengisi anggota carousel (${matchedIds.size + 1}): ${matched.nama}`);
-        processedCardKeys.add(cardKey);
-        matchedIds.add(memberIdKey);
-        processedInPass++;
-
-        await scrollCenter(btn);
-        try {
-          await btn.click({ timeout: 5000 });
-        } catch {
-          await btn.evaluate((el) => el.click());
-        }
-        await pauseAction(page, 600);
-
-        if (!cardIdentity.nama) {
-          const statusCard = await findVisibleCard(page, /dimana keberadaan|status keberadaan/i, 1500);
-          if (statusCard) {
-            const qText = await statusCard.innerText().catch(() => '');
-            const mNama = qText.match(/dimana keberadaan\s+(.+?)\s+sekarang\??/i);
-            if (mNama && mNama[1]) {
-              cardIdentity.nama = mNama[1].replace(/\s+/g, ' ').trim();
+          if (!cardIdentity.nama) {
+            const statusCard = await findVisibleCard(page, /dimana keberadaan|status keberadaan/i, 1500);
+            if (statusCard) {
+              const qText = await statusCard.innerText().catch(() => '');
+              const mNama = qText.match(/dimana keberadaan\s+(.+?)\s+sekarang\??/i);
+              if (mNama && mNama[1]) {
+                cardIdentity.nama = mNama[1].replace(/\s+/g, ' ').trim();
+              }
             }
           }
-        }
 
-        const syncDiff = buildMemberSyncDiff(matched, cardIdentity.nik, cardIdentity.nama, matchBy, anggotaList);
-        if (syncDiff) {
-          memberSyncs.push(syncDiff);
-          logInfo(`[Step 4][Auto-Padan] ${formatMemberSyncSummary([syncDiff], { maskNik: true })}`);
-        }
+          const syncDiff = buildMemberSyncDiff(matched, cardIdentity.nik, cardIdentity.nama, matchBy, anggotaList);
+          if (syncDiff) {
+            memberSyncs.push(syncDiff);
+            logInfo(`[Step 4][Auto-Padan] ${formatMemberSyncSummary([syncDiff], { maskNik: true })}`);
+          }
 
-        await this.fillSingleMemberForm(page, matched);
+          await this.fillSingleMemberForm(page, matched);
 
-        // Simpan perubahan anggota dengan tombol Selanjutnya -> tutup alert "Data anggota keluarga berhasil disimpan!"
-        const saveMemberNext = page.locator('button:has-text("Selanjutnya")').last();
-        if ((await saveMemberNext.isVisible().catch(() => false)) && !(await saveMemberNext.isDisabled().catch(() => false))) {
-          await scrollCenter(saveMemberNext);
-          await pauseAction(page, 400);
-          await saveMemberNext.click();
-          await dismissSaveDialogIfAny(page, 12000);
-          // Tunggu form individu menutup atau tombol Simpan Data tampil sebelum lanjut ke anggota berikutnya
-          await page
-            .locator('button:has-text("Simpan Data")')
-            .first()
-            .waitFor({ state: 'visible', timeout: 2500 })
-            .catch(() => {});
-          await pauseAction(page, 500);
+          // Simpan perubahan anggota dengan tombol Selanjutnya -> tutup alert "Data anggota keluarga berhasil disimpan!"
+          const saveMemberNext = page.locator('button:has-text("Selanjutnya")').last();
+          if ((await saveMemberNext.isVisible().catch(() => false)) && !(await saveMemberNext.isDisabled().catch(() => false))) {
+            await scrollCenter(saveMemberNext);
+            await pauseAction(page, 400);
+            await saveMemberNext.click();
+            await dismissSaveDialogIfAny(page, 12000);
+            // Tunggu form individu menutup atau tombol Simpan Data tampil sebelum lanjut ke anggota berikutnya
+            await page
+              .locator('button:has-text("Simpan Data")')
+              .first()
+              .waitFor({ state: 'visible', timeout: 2500 })
+              .catch(() => {});
+            await pauseAction(page, 500);
+          }
+
+          if (page.url().includes('/ringkasan')) {
+            return memberSyncs;
+          }
         }
 
         if (page.url().includes('/ringkasan')) {
           return memberSyncs;
         }
-      }
+        if (matchedIds.size >= anggotaList.length && anggotaList.length > 0) {
+          break;
+        }
 
-      if (page.url().includes('/ringkasan')) {
-        return memberSyncs;
-      }
-      if (matchedIds.size >= anggotaList.length && anggotaList.length > 0) {
-        break;
-      }
+        emptyScrollSteps = processedInPass > 0 ? 0 : emptyScrollSteps + 1;
+        const maxEmptySteps = Math.max(count, 6);
 
-      emptyScrollSteps = processedInPass > 0 ? 0 : emptyScrollSteps + 1;
-      const maxEmptySteps = Math.max(count, 6);
+        const nextCarouselBtn = page.locator('button.carousel__next').first();
+        const isNextDisabled = await nextCarouselBtn.isDisabled().catch(() => false);
+        const nextCls = await nextCarouselBtn.getAttribute('class').catch(() => '');
+        const canNext =
+          (await nextCarouselBtn.isVisible().catch(() => false)) &&
+          !isNextDisabled &&
+          !String(nextCls || '').includes('in-active');
+        if (!canNext || emptyScrollSteps >= maxEmptySteps) break;
 
-      const nextCarouselBtn = page.locator('button.carousel__next').first();
-      const isNextDisabled = await nextCarouselBtn.isDisabled().catch(() => false);
-      const nextCls = await nextCarouselBtn.getAttribute('class').catch(() => '');
-      const canNext =
-        (await nextCarouselBtn.isVisible().catch(() => false)) &&
-        !isNextDisabled &&
-        !String(nextCls || '').includes('in-active');
-      if (!canNext || emptyScrollSteps >= maxEmptySteps) break;
-
-      try {
-        await nextCarouselBtn.click({ timeout: 3000 });
-      } catch {
-        await nextCarouselBtn.evaluate((el) => el.click());
+        try {
+          await nextCarouselBtn.click({ timeout: 3000 });
+        } catch {
+          await nextCarouselBtn.evaluate((el) => el.click());
+        }
+        await pauseAction(page, 500);
       }
-      await pauseAction(page, 500);
     }
 
     if (page.url().includes('/ringkasan')) {
@@ -2055,7 +2244,7 @@ export class BpsFormFiller {
     return { submitted: true, screenshot: shot };
   }
 
-  async fillAllSteps(bpsPage, item, photoFiles, { dryRun = false } = {}) {
+  async fillAllSteps(bpsPage, item, photoFiles, { dryRun = false, isNewFamily = false } = {}) {
     const visited = new Set();
     let memberSyncs = [];
 
@@ -2066,7 +2255,7 @@ export class BpsFormFiller {
       if (currentUrl.includes('/keterangan-keluarga')) {
         if (visited.has('step1')) throw new FailSafeError('Terjebak berulang di Step 1 (/keterangan-keluarga).');
         visited.add('step1');
-        await this.fillStep1Keluarga(bpsPage, item);
+        await this.fillStep1Keluarga(bpsPage, item, { isNewFamily });
       } else if (currentUrl.includes('/keterangan-perumahan')) {
         if (visited.has('step2')) throw new FailSafeError('Terjebak berulang di Step 2 (/keterangan-perumahan).');
         visited.add('step2');
@@ -2078,7 +2267,7 @@ export class BpsFormFiller {
       } else if (currentUrl.includes('/daftar-keluarga')) {
         if (visited.has('step4')) throw new FailSafeError('Terjebak berulang di Step 4 (/daftar-keluarga).');
         visited.add('step4');
-        memberSyncs = (await this.fillStep4Anggota(bpsPage, item)) || [];
+        memberSyncs = (await this.fillStep4Anggota(bpsPage, item, { isNewFamily })) || [];
       } else if (currentUrl.includes('/ringkasan')) {
         const ringRes = await this.finalizeRingkasan(bpsPage, item, { dryRun });
         return { ...ringRes, memberSyncs };
