@@ -145,7 +145,19 @@ async function selectBestLabelOption(labelsLocator, target) {
 
   // 4. Mengandung target
   const contains = candidates.find((c) => c.norm.includes(targetNorm));
-  return contains ? contains.lbl : null;
+  if (contains) return contains.lbl;
+
+  // 5. Fallback compact (abaikan spasi dan garis miring, mis. "Orang tua/mertua" vs "Orangtua/mertua")
+  const compact = (s) => normalizeText(s).replace(/[\s/]+/g, '');
+  const targetCompact = compact(targetNorm);
+  if (targetCompact.length >= 4) {
+    const compactExact = candidates.find((c) => compact(c.norm) === targetCompact);
+    if (compactExact) return compactExact.lbl;
+    const compactContains = candidates.find((c) => compact(c.norm).includes(targetCompact));
+    if (compactContains) return compactContains.lbl;
+  }
+
+  return null;
 }
 
 async function getCheckedLabelTextInCard(page, card) {
@@ -173,7 +185,8 @@ async function pickOptionInOpenModal(page, modal, target, searchHint = '', actio
     (target instanceof RegExp ? target.source.replace(/[\^$\\b*+?()[\]{}|]/g, ' ').trim() : String(target));
 
   const searchInput = modal.locator('input[placeholder^="Cari"]').first();
-  if (await searchInput.isVisible().catch(() => false)) {
+  const hasSearchInput = await searchInput.isVisible().catch(() => false);
+  if (hasSearchInput) {
     await searchInput.click().catch(() => {});
     await searchInput.fill('');
     if (searchQuery) {
@@ -184,12 +197,33 @@ async function pickOptionInOpenModal(page, modal, target, searchHint = '', actio
   }
 
   let optionLbl = null;
-  const optDeadline = Date.now() + 4500;
+  const optDeadline = Date.now() + (hasSearchInput && searchQuery ? 2200 : 4500);
   while (!optionLbl && Date.now() < optDeadline) {
     optionLbl = await selectBestLabelOption(modal.locator('label.radio.options, label'), target);
     if (!optionLbl) await pauseAction(page, 250);
   }
+
+  // Fallback jika filter pencarian Cari menyaring menjadi 0 hasil karena perbedaan ejaan/spasi
+  if (!optionLbl && hasSearchInput && searchQuery) {
+    await searchInput.fill('').catch(() => {});
+    await searchInput.dispatchEvent('input').catch(() => {});
+    await pauseAction(page, Math.max(350, actionDelay));
+    const clearDeadline = Date.now() + 2200;
+    while (!optionLbl && Date.now() < clearDeadline) {
+      optionLbl = await selectBestLabelOption(modal.locator('label.radio.options, label'), target);
+      if (!optionLbl) await pauseAction(page, 250);
+    }
+  }
+
   if (!optionLbl) {
+    const modalLabels = modal.locator('label.radio.options, label');
+    const modalTexts = [];
+    const mCount = await modalLabels.count().catch(() => 0);
+    for (let i = 0; i < Math.min(mCount, 15); i++) {
+      const t = (await modalLabels.nth(i).innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      if (t) modalTexts.push(t);
+    }
+    logWarn(`[Modal Lainnya] Opsi "${target}" tidak ditemukan (opsi dalam modal: ${modalTexts.join(', ') || 'kosong'})`);
     const backBtn = modal.locator('button:has-text("kembali"), button:has-text("Kembali")').first();
     if (await backBtn.isVisible().catch(() => false)) {
       await backBtn.click();
@@ -1741,9 +1775,17 @@ export class BpsFormFiller {
     if (hub) {
       const hubCard = await findVisibleCard(page, /status hubungan.*dengan kepala keluarga/i, 1500);
       if (hubCard) {
-        await selectRadioInCard(page, hubCard, hub, {
+        const isOrtuMertua = /orang\s*tua|mertua/i.test(hub);
+        const isPembantuSopir = /pembantu|sopir/i.test(hub);
+        const hubTarget = isOrtuMertua
+          ? /orang\s*tua\s*\/?\s*mertua|\bmertua\b|\borang\s*tua\b/i
+          : isPembantuSopir
+            ? /pembantu|sopir|asisten\s*rumah\s*tangga/i
+            : hub;
+        const hubSearchHint = isOrtuMertua ? 'mertua' : isPembantuSopir ? 'pembantu' : hub;
+        await selectRadioInCard(page, hubCard, hubTarget, {
           allowLainnya: true,
-          searchHint: hub,
+          searchHint: hubSearchHint,
           actionDelay: d,
           labelForError: `Hubungan Keluarga (${member.nama})`,
         });
