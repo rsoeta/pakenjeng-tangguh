@@ -1,6 +1,60 @@
 <?= $this->extend('templates/index'); ?>
 <?= $this->section('content'); ?>
-<?php $isSiksOperator = ((int) (session()->get('role_id') ?? 99)) <= 3; ?>
+<?php
+$roleId = (int) (session()->get('role_id') ?? 99);
+$isSiksOperator = $roleId <= 3;
+$canBulkSubmitted = $roleId <= 4;
+?>
+
+<style>
+    #submittedBulkBar {
+        position: sticky;
+        top: 0;
+        z-index: 1020;
+        border-radius: 10px;
+        background: linear-gradient(90deg, #1e293b 0%, #0f172a 100%);
+        color: #fff;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        box-shadow: 0 6px 20px rgba(15, 23, 42, 0.22);
+    }
+
+    #tableSubmitted th.dt-col-checkbox,
+    #tableSubmitted td.dt-col-checkbox {
+        width: 38px !important;
+        min-width: 38px;
+        max-width: 38px;
+        text-align: center !important;
+        vertical-align: middle !important;
+        padding: 0.45rem 0.25rem !important;
+        cursor: pointer;
+    }
+
+    #tableSubmitted .submitted-chk-wrap {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 24px;
+    }
+
+    #tableSubmitted .form-check-input.submitted-chk {
+        float: none !important;
+        margin: 0 !important;
+        width: 1.12rem;
+        height: 1.12rem;
+        cursor: pointer;
+        vertical-align: middle;
+        flex-shrink: 0;
+    }
+
+    #tableSubmitted tbody tr.row-submitted-selected {
+        background-color: rgba(13, 110, 253, 0.08) !important;
+    }
+
+    #tableSubmitted tbody tr.row-submitted-selected > td:nth-child(2) {
+        box-shadow: inset 3px 0 0 #0d6efd;
+    }
+</style>
 
 <div class="content-wrapper mt-0">
     <?= $this->include('dtsen/se/layout_nav') ?>
@@ -69,10 +123,54 @@
                     </div>
                 <?php endif; ?>
 
+                <?php if ($canBulkSubmitted): ?>
+                    <div id="submittedBulkBar" class="p-3 mb-3 d-none">
+                        <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-2">
+                            <div class="d-flex align-items-center flex-wrap gap-2">
+                                <span class="badge bg-primary p-2 rounded-circle">
+                                    <i class="fas fa-check-double"></i>
+                                </span>
+                                <div class="d-flex flex-wrap align-items-center gap-2">
+                                    <span class="fw-bold"><span id="submittedSelectedCount">0</span> Data Dipilih</span>
+                                    <span id="submittedSelectedPendingBadge" class="badge bg-info text-dark">0 Antre</span>
+                                    <span id="submittedSelectedIssueBadge" class="badge bg-warning text-dark">0 Error/Hold</span>
+                                </div>
+                            </div>
+
+                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                <button type="button" class="btn btn-sm btn-outline-light" id="btnClearSubmittedSelection">
+                                    <i class="fas fa-times me-1"></i> Batal Pilih
+                                </button>
+                                <button type="button" class="btn btn-sm btn-warning text-dark fw-semibold" id="btnBulkResetSiks">
+                                    <i class="fas fa-redo me-1"></i> Reset ke Antre (<span class="submitted-selected-badge">0</span>)
+                                </button>
+                                <?php if ($isSiksOperator): ?>
+                                    <button type="button" class="btn btn-sm btn-info text-dark fw-semibold" id="btnBulkDryRun" disabled>
+                                        <i class="fas fa-vial me-1"></i> Dry-Run Terpilih (<span class="submitted-selected-badge">0</span>)
+                                    </button>
+                                    <button type="button" class="btn btn-sm btn-success fw-semibold" id="btnBulkAutoSend" disabled>
+                                        <i class="fas fa-paper-plane me-1"></i> Kirim Terpilih (<span class="submitted-selected-badge">0</span>)
+                                    </button>
+                                <?php endif; ?>
+                                <button type="button" class="btn btn-sm btn-danger fw-semibold" id="btnBulkDeleteUsulan">
+                                    <i class="fas fa-trash-alt me-1"></i> Hapus Terpilih (<span class="submitted-selected-badge">0</span>)
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                <?php endif; ?>
+
                 <table id="tableSubmitted" class="table table-striped table-hover nowrap w-100">
                     <thead class="text-center bg-info text-dark">
                         <tr>
                             <th></th>
+                            <?php if ($canBulkSubmitted): ?>
+                                <th class="dt-col-checkbox text-center">
+                                    <span class="submitted-chk-wrap">
+                                        <input type="checkbox" id="checkAllSubmitted" class="form-check-input submitted-chk" title="Pilih semua baris di halaman ini" aria-label="Pilih semua baris di halaman ini">
+                                    </span>
+                                </th>
+                            <?php endif; ?>
                             <th>No.</th>
                             <th>Kepala Keluarga</th>
                             <th>No KK</th>
@@ -121,60 +219,115 @@
                       title="Tahan/Arahkan kursor untuk melihat utuh">${masked}</span>`;
         }
 
-        // ========================= 🟢 TABLE SUBMITTED =========================
-        const tableSubmitted = $('#tableSubmitted').DataTable({
-            ajax: {
-                url: '/pembaruan-keluarga/data?submitted=1',
-                type: 'GET',
-                dataType: 'json',
-                dataSrc: json => json.data || []
+        const CAN_BULK_SUBMITTED = <?= $canBulkSubmitted ? 'true' : 'false' ?>;
+        const IS_SIKS_OPERATOR = <?= $isSiksOperator ? 'true' : 'false' ?>;
+        const NO_COL_IDX = CAN_BULK_SUBMITTED ? 2 : 1;
+        const selectedSubmittedRows = new Map();
+        let lastCheckedRowPos = null;
+
+        function getBulkBarHeight() {
+            const bar = document.getElementById('submittedBulkBar');
+            return (bar && !bar.classList.contains('d-none')) ? bar.offsetHeight : 0;
+        }
+
+        function syncSubmittedHeaderCheckbox() {
+            if (!CAN_BULK_SUBMITTED) return;
+            const $visibleChecks = $('#tableSubmitted tbody .row-submitted-checkbox');
+            const totalVisible = $visibleChecks.length;
+            const checkedVisible = $visibleChecks.filter(':checked').length;
+            const $checkAll = $('#checkAllSubmitted');
+            if (!$checkAll.length) return;
+
+            if (totalVisible > 0 && checkedVisible === totalVisible) {
+                $checkAll.prop('checked', true).prop('indeterminate', false);
+            } else if (checkedVisible > 0) {
+                $checkAll.prop('checked', false).prop('indeterminate', true);
+            } else {
+                $checkAll.prop('checked', false).prop('indeterminate', false);
+            }
+        }
+
+        function updateSubmittedBulkUi() {
+            if (!CAN_BULK_SUBMITTED) return;
+            const count = selectedSubmittedRows.size;
+            let pendingCount = 0;
+            let issueCount = 0;
+
+            selectedSubmittedRows.forEach((meta) => {
+                const st = String(meta?.siks_sync_status || 'pending').toLowerCase();
+                if (st === 'hold_manual' || st === 'error') issueCount++;
+                else pendingCount++;
+            });
+
+            $('#submittedSelectedCount').text(count);
+            $('.submitted-selected-badge').text(count);
+            $('#submittedSelectedPendingBadge').text(`${pendingCount} Antre`).toggleClass('d-none', pendingCount === 0);
+            $('#submittedSelectedIssueBadge').text(`${issueCount} Error/Hold`).toggleClass('d-none', issueCount === 0);
+
+            const $bar = $('#submittedBulkBar');
+            if (count > 0) {
+                $bar.removeClass('d-none');
+            } else {
+                $bar.addClass('d-none');
+            }
+
+            if (typeof tableSubmitted !== 'undefined' && tableSubmitted.fixedHeader) {
+                tableSubmitted.fixedHeader.headerOffset(getBulkBarHeight());
+            }
+            syncSubmittedHeaderCheckbox();
+        }
+
+        const submittedColumns = [{
+                data: null,
+                defaultContent: '',
+                className: 'control text-center',
+                width: '24px',
+                orderable: false,
+                searchable: false,
+                responsivePriority: 1
             },
-            fixedHeader: {
-                header: true,
-                headerOffset: 0
+            ...(CAN_BULK_SUBMITTED ? [{
+                data: 'id',
+                className: 'dt-col-checkbox text-center',
+                width: '38px',
+                orderable: false,
+                searchable: false,
+                responsivePriority: 1,
+                render: function(id, type, row) {
+                    if (type !== 'display') return id;
+                    const uid = String(id || '');
+                    const checked = selectedSubmittedRows.has(uid) ? 'checked' : '';
+                    return `<span class="submitted-chk-wrap"><input type="checkbox" class="form-check-input submitted-chk row-submitted-checkbox" value="${escapeHtmlAttr(uid)}" aria-label="Pilih usulan ${escapeHtmlAttr(row?.nama_kepala || uid)}" ${checked}></span>`;
+                }
+            }] : []),
+            {
+                data: null,
+                defaultContent: '',
+                className: 'text-center',
+                width: '44px',
+                orderable: false,
+                searchable: false
             },
-            order: [], // 🚀 Jangan paksa sort di kolom No
-            // 🚀 KUNCI NOMOR URUT AGAR TIDAK TERPENGARUH SORTING KOLOM LAIN
-            drawCallback: function(settings) {
-                var api = this.api();
-                var info = api.page.info();
-                api.column(1, { page: 'current', search: 'applied', order: 'applied' }).nodes().each(function(cell, i) {
-                    cell.innerHTML = formatRibuanID(info.start + i + 1);
-                });
+            {
+                data: 'nama_kepala'
             },
-            columns: [{
-                    data: null,
-                    defaultContent: '',
-                    className: 'control text-center',
-                    orderable: false
-                },
-                {
-                    data: null,
-                    defaultContent: '',
-                    className: 'text-center',
-                    orderable: false,
-                    searchable: false
-                },
-                {
-                    data: 'nama_kepala'
-                },
 
-                {
-                    data: 'no_kk_target',
-                    className: 'text-nowrap',
-                    render: function(noKK, type, row) {
-                        if (!noKK) return '-';
+            {
+                data: 'no_kk_target',
+                className: 'text-nowrap',
+                render: function(noKK, type, row) {
+                    if (!noKK) return '-';
 
-                        // 🚀 KUNCI SAKTINYA DITARUH DI SINI MBAH!
-                        // Kembalikan No KK asli khusus untuk mesin pencari (filter) dan pengurut (sort) DataTables
-                        if (type === 'filter' || type === 'sort') {
-                            return noKK;
-                        }
+                    // 🚀 KUNCI SAKTINYA DITARUH DI SINI MBAH!
+                    // Kembalikan No KK asli khusus untuk mesin pencari (filter) dan pengurut (sort) DataTables
+                    if (type === 'filter' || type === 'sort') {
+                        return noKK;
+                    }
 
-                        // 🚀 Panggil fungsi penyensoran untuk tampilan (display)
-                        let maskedKK = maskNumberJS(noKK);
+                    // 🚀 Panggil fungsi penyensoran untuk tampilan (display)
+                    let maskedKK = maskNumberJS(noKK);
 
-                        return `
+                    return `
                             <div class="d-flex align-items-center gap-2">
                                 <span class="fw-semibold">${maskedKK}</span>
                                 <button 
@@ -186,66 +339,66 @@
                                 </button>
                             </div>
                         `;
+                }
+            },
+
+            {
+                data: 'kategori_desil',
+                className: 'text-center',
+                render: function(data) {
+                    if (!data || data === '0' || data === '') {
+                        return `<span class="badge bg-secondary px-2 py-1">-</span>`;
                     }
-                },
 
-                {
-                    data: 'kategori_desil',
-                    className: 'text-center',
-                    render: function(data) {
-                        if (!data || data === '0' || data === '') {
-                            return `<span class="badge bg-secondary px-2 py-1">-</span>`;
-                        }
+                    // Warnai badge sesuai tingkat prioritas (1-3 hijau, 4-5 kuning, >5 merah)
+                    let bgClass = 'bg-danger';
+                    if (data <= 3) bgClass = 'bg-success';
+                    else if (data <= 5) bgClass = 'bg-warning text-dark';
 
-                        // Warnai badge sesuai tingkat prioritas (1-3 hijau, 4-5 kuning, >5 merah)
-                        let bgClass = 'bg-danger';
-                        if (data <= 3) bgClass = 'bg-success';
-                        else if (data <= 5) bgClass = 'bg-warning text-dark';
+                    return `<span class="badge ${bgClass} px-2 py-1 shadow-sm">Desil ${data}</span>`;
+                }
+            },
+            {
+                data: 'updated_at',
+                visible: false,
+                render: d => d ? new Date(d).toLocaleString('id-ID') : '-'
+            },
+            {
+                data: 'created_by_name',
+                render: function(name, type, row) {
 
-                        return `<span class="badge ${bgClass} px-2 py-1 shadow-sm">Desil ${data}</span>`;
-                    }
-                },
-                {
-                    data: 'updated_at',
-                    visible: false,
-                    render: d => d ? new Date(d).toLocaleString('id-ID') : '-'
-                },
-                {
-                    data: 'created_by_name',
-                    render: function(name, type, row) {
+                    const nope = row.created_by_nope || '';
 
-                        const nope = row.created_by_nope || '';
+                    // Jika tidak ada nomor → tampilkan nama biasa
+                    if (!nope) return name || '-';
 
-                        // Jika tidak ada nomor → tampilkan nama biasa
-                        if (!nope) return name || '-';
+                    // Normalisasi nomor → ubah ke 62xxx
+                    let phone = nope.replace(/\D/g, ""); // buang spasi / tanda
+                    if (phone.startsWith("0")) phone = "62" + phone.substring(1);
+                    else if (!phone.startsWith("62")) phone = "62" + phone;
 
-                        // Normalisasi nomor → ubah ke 62xxx
-                        let phone = nope.replace(/\D/g, ""); // buang spasi / tanda
-                        if (phone.startsWith("0")) phone = "62" + phone.substring(1);
-                        else if (!phone.startsWith("62")) phone = "62" + phone;
-
-                        return `
+                    return `
                             <a href="https://wa.me/${phone}" 
                             class="text-success fw-bold" 
                             target="_blank">
                                 <i class="fab fa-whatsapp"></i> ${name}
                             </a>
                         `;
-                    }
-                },
+                }
+            },
 
-                {
-                    data: 'siks_sync_status',
-                    defaultContent: '',
-                    className: 'text-center text-nowrap',
-                    render: function(status, type, row) {
-                        const st = (status || 'pending').toString();
-                        const rawNote = (row.siks_sync_note || '').toString();
-                        const note = escapeHtmlAttr(rawNote);
-                        const namaKepala = escapeHtmlAttr(row.nama_kepala || '-');
-                        const desilInfo = row.siks_desil_last ? `<div class="small text-muted mt-1">SIKS D${parseInt(row.siks_desil_last, 10)}</div>` : '';
-                        const noKkSafe = escapeHtmlAttr(row.no_kk_target || '');
-                        const rowTriggerBtns = `
+            {
+                data: 'siks_sync_status',
+                defaultContent: '',
+                className: 'text-center text-nowrap',
+                render: function(status, type, row) {
+                    const st = (status || 'pending').toString();
+                    const rawNote = (row.siks_sync_note || '').toString();
+                    const note = escapeHtmlAttr(rawNote);
+                    const namaKepala = escapeHtmlAttr(row.nama_kepala || '-');
+                    const desilInfo = row.siks_desil_last ? `<div class="small text-muted mt-1">SIKS D${parseInt(row.siks_desil_last, 10)}</div>` : '';
+                    const noKkSafe = escapeHtmlAttr(row.no_kk_target || '');
+                    const rowTriggerBtns = `
                             <?php if ($isSiksOperator): ?>
                             <button type="button" class="btn btn-outline-primary btn-xs ms-1 btnRunSiksRow" data-id="${row.id}" data-kk="${noKkSafe}" data-mode="dry-run" title="Dry-Run KK ini di PC lokal">
                                 <i class="fas fa-vial"></i>
@@ -256,8 +409,8 @@
                             <?php endif; ?>
                         `;
 
-                        if (st === 'hold_manual') {
-                            return `
+                    if (st === 'hold_manual') {
+                        return `
                                 <button type="button"
                                     class="badge bg-warning text-dark border-0 btnShowSiksNote"
                                     style="cursor: pointer;"
@@ -275,10 +428,10 @@
                                 ${rowTriggerBtns}
                                 ${desilInfo}
                             `;
-                        }
+                    }
 
-                        if (st === 'error') {
-                            return `
+                    if (st === 'error') {
+                        return `
                                 <button type="button"
                                     class="badge bg-danger border-0 btnShowSiksNote"
                                     style="cursor: pointer;"
@@ -296,10 +449,10 @@
                                 ${rowTriggerBtns}
                                 ${desilInfo}
                             `;
-                        }
+                    }
 
-                        if (rawNote) {
-                            return `
+                    if (rawNote) {
+                        return `
                                 <button type="button"
                                     class="badge bg-info text-dark border-0 btnShowSiksNote"
                                     style="cursor: pointer;"
@@ -313,17 +466,17 @@
                                 </button>
                                 ${rowTriggerBtns}${desilInfo}
                             `;
-                        }
-
-                        return `<span class="badge bg-info text-dark">Antre</span>${rowTriggerBtns}${desilInfo}`;
                     }
-                },
 
-                // PERBAIKAN DI SINI
-                {
-                    data: 'id',
-                    render: function(id, type, row, meta) {
-                        return `
+                    return `<span class="badge bg-info text-dark">Antre</span>${rowTriggerBtns}${desilInfo}`;
+                }
+            },
+
+            // PERBAIKAN DI SINI
+            {
+                data: 'id',
+                render: function(id, type, row, meta) {
+                    return `
                     <a href="/pembaruan-keluarga/lanjutkan/${id}" 
                        class="btn btn-success btn-sm">
                         <i class="fas fa-eye"></i> Lihat
@@ -332,10 +485,54 @@
                         <i class="fas fa-trash-alt"></i>
                     </button>
                 `;
-                    }
                 }
-            ],
-            responsive: true,
+            }
+        ];
+
+        // ========================= 🟢 TABLE SUBMITTED =========================
+        const tableSubmitted = $('#tableSubmitted').DataTable({
+            ajax: {
+                url: '/pembaruan-keluarga/data?submitted=1',
+                type: 'GET',
+                dataType: 'json',
+                dataSrc: json => json.data || []
+            },
+            fixedHeader: {
+                header: true,
+                headerOffset: getBulkBarHeight()
+            },
+            order: [], // 🚀 Jangan paksa sort di kolom No
+            // 🚀 KUNCI NOMOR URUT AGAR TIDAK TERPENGARUH SORTING KOLOM LAIN
+            drawCallback: function(settings) {
+                var api = this.api();
+                var info = api.page.info();
+                api.column(NO_COL_IDX, { page: 'current', search: 'applied', order: 'applied' }).nodes().each(function(cell, i) {
+                    cell.innerHTML = formatRibuanID(info.start + i + 1);
+                });
+
+                if (CAN_BULK_SUBMITTED) {
+                    api.rows({ page: 'current' }).every(function() {
+                        const rowData = this.data() || {};
+                        const uid = String(rowData.id || '');
+                        const isSelected = uid !== '' && selectedSubmittedRows.has(uid);
+                        if (isSelected) {
+                            selectedSubmittedRows.set(uid, rowData);
+                        }
+                        const $tr = $(this.node());
+                        $tr.toggleClass('row-submitted-selected', isSelected);
+                        $tr.find('.row-submitted-checkbox').prop('checked', isSelected);
+                    });
+                    syncSubmittedHeaderCheckbox();
+                    updateSubmittedBulkUi();
+                }
+            },
+            columns: submittedColumns,
+            responsive: {
+                details: {
+                    type: 'column',
+                    target: 0
+                }
+            },
             pageLength: 10
         });
 
@@ -378,10 +575,29 @@
             ].join('|')).join(';;');
         }
 
+        function reconcileSubmittedSelection(rows) {
+            if (!CAN_BULK_SUBMITTED || !Array.isArray(rows)) return;
+            const freshById = new Map();
+            rows.forEach((r) => {
+                if (r && r.id !== undefined && r.id !== null) {
+                    freshById.set(String(r.id), r);
+                }
+            });
+            Array.from(selectedSubmittedRows.keys()).forEach((uid) => {
+                if (freshById.has(uid)) {
+                    selectedSubmittedRows.set(uid, freshById.get(uid));
+                } else {
+                    selectedSubmittedRows.delete(uid);
+                }
+            });
+            updateSubmittedBulkUi();
+        }
+
         tableSubmitted.on('xhr.dt', function(e, settings, json) {
             if (json && Array.isArray(json.data)) {
                 lastSubmittedSignature = buildSubmittedSignature(json.data);
                 lastSubmittedSyncAt = Date.now();
+                reconcileSubmittedSelection(json.data);
             }
         });
 
@@ -405,6 +621,7 @@
                 const nextSignature = buildSubmittedSignature(json.data);
                 if (nextSignature !== lastSubmittedSignature) {
                     lastSubmittedSignature = nextSignature;
+                    reconcileSubmittedSelection(json.data);
                     tableSubmitted.clear();
                     tableSubmitted.rows.add(json.data);
                     tableSubmitted.draw(false);
@@ -959,7 +1176,7 @@
             const busy = Boolean(data.busy);
             if (!online) {
                 $badge.attr('class', 'badge bg-secondary').text('⚪ Bridge Lokal: Offline');
-                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch').prop('disabled', true);
+                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch, #btnBulkDryRun, #btnBulkAutoSend').prop('disabled', true);
                 $('#bridgeBatchLimit').prop('disabled', false);
                 $('#btnBridgeStop').addClass('d-none');
                 return;
@@ -970,12 +1187,12 @@
                     ? `🟡 Berjalan (${prog.completed}/${prog.total} • Sisa ${prog.remaining} KK)`
                     : '🟡 Bridge Lokal: Berjalan...';
                 $badge.attr('class', 'badge bg-warning text-dark').text(progressText);
-                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch, #bridgeBatchLimit').prop('disabled', true);
+                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch, #bridgeBatchLimit, #btnBulkDryRun, #btnBulkAutoSend').prop('disabled', true);
                 $('#btnBridgeStop').removeClass('d-none');
             } else {
                 const cdpText = data.browserReady ? 'Siap (Browser OK)' : 'Siap (Browser Belum Dibuka)';
                 $badge.attr('class', data.browserReady ? 'badge bg-success' : 'badge bg-info text-dark').text(`🟢 Bridge Lokal: ${cdpText}`);
-                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch, #bridgeBatchLimit').prop('disabled', false);
+                $('#btnBridgeDryRunBatch, #btnBridgeAutoBatch, #bridgeBatchLimit, #btnBulkDryRun, #btnBulkAutoSend').prop('disabled', false);
                 $('#btnBridgeStop').addClass('d-none');
             }
             renderBridgeProgress(online, data);
@@ -1062,19 +1279,26 @@
             let token = getBridgeToken();
             if (!token) {
                 token = await askBridgeToken();
-                if (!token) return;
+                if (!token) return false;
             }
 
+            const bulkCount = Array.isArray(payload.usulan_ids) ? payload.usulan_ids.length : 0;
+
             if (payload.mode === 'auto') {
+                const confirmText = payload.kk
+                    ? `KK ${payload.kk} akan diisi dan dikirim hingga BPS + Apply SINDEN.`
+                    : bulkCount > 0
+                        ? `${bulkCount} KK terpilih akan diisi dan dikirim hingga BPS + Apply SINDEN.`
+                        : `Antrean (maks ${payload.limit || 5} KK) akan diproses otomatis.`;
                 const confirm = await Swal.fire({
                     title: 'Kirim Otomatis ke SIKS-NG?',
-                    text: payload.kk ? `KK ${payload.kk} akan diisi dan dikirim hingga BPS + Apply SINDEN.` : `Antrean (maks ${payload.limit || 5} KK) akan diproses otomatis.`,
+                    text: confirmText,
                     icon: 'question',
                     showCancelButton: true,
                     confirmButtonText: 'Ya, Jalankan',
                     cancelButtonText: 'Batal'
                 });
-                if (!confirm.isConfirmed) return;
+                if (!confirm.isConfirmed) return false;
             }
 
             try {
@@ -1092,14 +1316,18 @@
                 const res = await resp.json().catch(() => ({}));
                 if (resp.status === 401) {
                     await askBridgeToken();
-                    return;
+                    return false;
                 }
                 if (!resp.ok || !res.ok) {
                     Swal.fire('Gagal Memicu Bridge', res.message || `HTTP ${resp.status}`, 'warning');
-                    return;
+                    return false;
                 }
                 bridgeProgressDismissed = false;
-                bridgeActiveRequestedLimit = payload.kk ? 1 : clampBatchLimit(payload.limit || 5);
+                bridgeActiveRequestedLimit = payload.kk
+                    ? 1
+                    : bulkCount > 0
+                        ? Math.min(200, bulkCount)
+                        : clampBatchLimit(payload.limit || 5);
                 renderBridgeProgress(true, {
                     busy: true,
                     mode: payload.mode,
@@ -1116,8 +1344,10 @@
                 });
                 $('#bridgeLogPanel').removeClass('d-none');
                 startBridgeStatusPolling();
+                return true;
             } catch {
                 Swal.fire('Bridge Lokal Offline', 'Jalankan ".\\start-agent.ps1" di folder tools/siks-bridge pada PC Anda terlebih dahulu.', 'warning');
+                return false;
             }
         }
 
@@ -1169,6 +1399,237 @@
 
         refreshBridgeHealth();
         setInterval(refreshBridgeHealth, 12000);
+        <?php endif; ?>
+
+        <?php if ($canBulkSubmitted): ?>
+        // ========================= ☑️ CHECKBOX PRESISI & AKSI BULK SUBMITTED =========================
+        function setRowCheckboxSelection($chk, isChecked) {
+            const $tr = $chk.closest('tr');
+            const rowData = tableSubmitted.row($tr).data() || {};
+            const uid = String($chk.val() || rowData.id || '');
+            if (!uid) return;
+            $chk.prop('checked', isChecked);
+            $tr.toggleClass('row-submitted-selected', isChecked);
+            if (isChecked) {
+                selectedSubmittedRows.set(uid, rowData);
+            } else {
+                selectedSubmittedRows.delete(uid);
+            }
+        }
+
+        let shiftKeyDown = false;
+        $(document).on('click', '#tableSubmitted tbody .row-submitted-checkbox', function(e) {
+            e.stopPropagation();
+            shiftKeyDown = Boolean(e.shiftKey);
+        });
+
+        $(document).on('change', '#tableSubmitted tbody .row-submitted-checkbox', function() {
+            const $chk = $(this);
+            const isChecked = $chk.is(':checked');
+            const $visibleChecks = $('#tableSubmitted tbody .row-submitted-checkbox');
+            const currentPos = $visibleChecks.index($chk);
+
+            if (shiftKeyDown && lastCheckedRowPos !== null && currentPos >= 0 && lastCheckedRowPos >= 0) {
+                const start = Math.min(lastCheckedRowPos, currentPos);
+                const end = Math.max(lastCheckedRowPos, currentPos);
+                for (let idx = start; idx <= end; idx++) {
+                    setRowCheckboxSelection($visibleChecks.eq(idx), isChecked);
+                }
+            } else {
+                setRowCheckboxSelection($chk, isChecked);
+            }
+
+            if (currentPos >= 0) {
+                lastCheckedRowPos = currentPos;
+            }
+            shiftKeyDown = false;
+            updateSubmittedBulkUi();
+        });
+
+        $(document).on('click', '#tableSubmitted tbody td.dt-col-checkbox', function(e) {
+            e.stopPropagation();
+            if ($(e.target).is(':checkbox')) return;
+            const $chk = $(this).find('.row-submitted-checkbox');
+            if ($chk.length) {
+                shiftKeyDown = Boolean(e.shiftKey);
+                $chk.prop('checked', !$chk.is(':checked')).trigger('change');
+            }
+        });
+
+        $('#checkAllSubmitted').on('change', function() {
+            const checkAll = $(this).is(':checked');
+            $('#tableSubmitted tbody .row-submitted-checkbox').each(function() {
+                setRowCheckboxSelection($(this), checkAll);
+            });
+            lastCheckedRowPos = null;
+            updateSubmittedBulkUi();
+        });
+
+        $('#btnClearSubmittedSelection').on('click', function() {
+            selectedSubmittedRows.clear();
+            lastCheckedRowPos = null;
+            $('#tableSubmitted tbody tr').removeClass('row-submitted-selected');
+            $('#tableSubmitted tbody .row-submitted-checkbox').prop('checked', false);
+            updateSubmittedBulkUi();
+        });
+
+        function getSelectedSubmittedIds() {
+            return Array.from(selectedSubmittedRows.keys())
+                .map((id) => parseInt(id, 10))
+                .filter((id) => Number.isInteger(id) && id > 0);
+        }
+
+        $('#btnBulkResetSiks').on('click', function() {
+            const ids = getSelectedSubmittedIds();
+            if (ids.length === 0) return;
+
+            Swal.fire({
+                title: `Reset ${ids.length} Data ke Antre?`,
+                text: 'Semua baris terpilih (Error / Hold Manual / lainnya) akan direset ke status Antre SIKS-NG.',
+                icon: 'question',
+                showCancelButton: true,
+                confirmButtonText: '<i class="fas fa-redo me-1"></i> Ya, Reset ke Antre',
+                cancelButtonText: 'Batal',
+                confirmButtonColor: '#ffc107'
+            }).then((result) => {
+                if (!result.isConfirmed) return;
+
+                Swal.fire({
+                    title: 'Mereset antrean...',
+                    allowOutsideClick: false,
+                    width: '320px',
+                    didOpen: () => Swal.showLoading()
+                });
+
+                $.ajax({
+                    url: '/pembaruan-keluarga/siks-status-bulk',
+                    type: 'POST',
+                    data: { usulan_ids: ids, status: 'pending' },
+                    dataType: 'json',
+                    success: function(res) {
+                        if (res && res.status === 'success') {
+                            selectedSubmittedRows.clear();
+                            lastCheckedRowPos = null;
+                            updateSubmittedBulkUi();
+                            tableSubmitted.ajax.reload(null, false);
+                            const skipNotes = [];
+                            if (Number(res.skipped_synced) > 0) skipNotes.push(`${res.skipped_synced} sudah synced dilewati`);
+                            if (Number(res.skipped_forbidden) > 0) skipNotes.push(`${res.skipped_forbidden} di luar kewenangan dilewati`);
+                            const extraMsg = skipNotes.length ? ` (${skipNotes.join(', ')})` : '';
+                            Swal.fire({
+                                icon: 'success',
+                                title: 'Antrean Direset',
+                                text: `${res.updated || 0} usulan berhasil direset ke Antre${extraMsg}.`,
+                                timer: 2200,
+                                showConfirmButton: false
+                            });
+                        } else {
+                            Swal.fire('Gagal', (res && res.message) || 'Tidak dapat mereset massal status SIKS-NG.', 'error');
+                        }
+                    },
+                    error: function(xhr) {
+                        const serverMsg = (xhr && xhr.responseJSON && xhr.responseJSON.message)
+                            ? xhr.responseJSON.message
+                            : (xhr && xhr.status ? `Gagal menghubungi server (HTTP ${xhr.status}).` : 'Gagal menghubungi server.');
+                        Swal.fire(xhr && xhr.status === 403 ? 'Akses Ditolak' : 'Error', serverMsg, 'error');
+                    }
+                });
+            });
+        });
+
+        $('#btnBulkDeleteUsulan').on('click', function() {
+            const ids = getSelectedSubmittedIds();
+            if (ids.length === 0) return;
+
+            const sampleNames = Array.from(selectedSubmittedRows.values())
+                .slice(0, 5)
+                .map((r) => `<li><strong>${escapeHtmlAttr(r?.nama_kepala || '-')}</strong></li>`)
+                .join('');
+            const moreCount = Math.max(0, ids.length - 5);
+            const moreHtml = moreCount > 0 ? `<li class="text-muted">...dan ${moreCount} keluarga lainnya</li>` : '';
+
+            Swal.fire({
+                title: `Hapus ${ids.length} Data Submitted?`,
+                html: `Tindakan ini menghapus data secara <b>permanen</b> dan tidak dapat dibatalkan.<ul class="text-start small mt-2 mb-0">${sampleNames}${moreHtml}</ul>`,
+                icon: 'warning',
+                showCancelButton: true,
+                confirmButtonColor: '#d33',
+                cancelButtonColor: '#6c757d',
+                confirmButtonText: `<i class="fas fa-trash-alt me-1"></i> Ya, Hapus (${ids.length})!`,
+                cancelButtonText: 'Batal',
+                reverseButtons: true,
+                width: '400px'
+            }).then((result) => {
+                if (!result.isConfirmed) return;
+
+                Swal.fire({
+                    title: 'Menghapus massal...',
+                    text: 'Mohon tunggu sebentar',
+                    allowOutsideClick: false,
+                    width: '320px',
+                    didOpen: () => Swal.showLoading()
+                });
+
+                $.ajax({
+                    url: '/pembaruan-keluarga/delete-keluarga-bulk',
+                    type: 'POST',
+                    data: { ids: ids },
+                    dataType: 'json',
+                    success: function(res) {
+                        if (res && res.status) {
+                            selectedSubmittedRows.clear();
+                            lastCheckedRowPos = null;
+                            updateSubmittedBulkUi();
+                            tableSubmitted.ajax.reload(null, false);
+                            const skipMsg = Number(res.skipped_forbidden) > 0
+                                ? ` (${res.skipped_forbidden} data di luar wilayah/wewenang dilewati)`
+                                : '';
+                            Swal.fire({
+                                icon: 'success',
+                                title: 'Terhapus!',
+                                text: `${res.deleted || 0} usulan berhasil dihapus permanen${skipMsg}.`,
+                                timer: 2000,
+                                showConfirmButton: false
+                            });
+                        } else {
+                            Swal.fire('Gagal', (res && res.message) || 'Tidak dapat menghapus massal.', 'error');
+                        }
+                    },
+                    error: function(xhr) {
+                        const serverMsg = (xhr && xhr.responseJSON && xhr.responseJSON.message)
+                            ? xhr.responseJSON.message
+                            : (xhr && xhr.status ? `Terjadi kesalahan (HTTP ${xhr.status}).` : 'Terjadi kesalahan saat menghubungi server.');
+                        Swal.fire(xhr && xhr.status === 403 ? 'Akses Ditolak' : 'Error Server', serverMsg, 'error');
+                    }
+                });
+            });
+        });
+
+        <?php if ($isSiksOperator): ?>
+        $('#btnBulkDryRun').on('click', async function() {
+            const ids = getSelectedSubmittedIds();
+            if (ids.length === 0) return;
+            const started = await triggerLocalRunner({ mode: 'dry-run', usulan_ids: ids, include_hold: true });
+            if (started) {
+                selectedSubmittedRows.clear();
+                lastCheckedRowPos = null;
+                updateSubmittedBulkUi();
+                tableSubmitted.draw(false);
+            }
+        });
+
+        $('#btnBulkAutoSend').on('click', async function() {
+            const ids = getSelectedSubmittedIds();
+            if (ids.length === 0) return;
+            const started = await triggerLocalRunner({ mode: 'auto', usulan_ids: ids, include_hold: true });
+            if (started) {
+                selectedSubmittedRows.clear();
+                lastCheckedRowPos = null;
+                updateSubmittedBulkUi();
+                tableSubmitted.draw(false);
+            }
+        });
+        <?php endif; ?>
         <?php endif; ?>
 
     });

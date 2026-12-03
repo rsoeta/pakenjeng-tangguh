@@ -49,6 +49,7 @@ Opsi:
   --dry-run             Isi Step 1 s.d. /ringkasan lalu STOP sebelum modal Kirim (disarankan untuk uji awal)
   --kk=<16-digit>       Proses hanya 1 Nomor KK tertentu
   --usulan-id=<angka>   Proses hanya 1 usulan_id tertentu
+  --usulan-ids=<daftar> Proses daftar usulan_id tertentu (dipisah koma, maks 200)
   --limit=<angka>       Batasi jumlah KK per sesi (default: 20, max: 200)
   --include-hold        Sertakan usulan berstatus hold_manual / error
   --fast                Gunakan jeda lebih singkat (mode cepat)
@@ -78,6 +79,7 @@ export function parseConfig(argv = process.argv.slice(2)) {
     fast: false,
     kk: '',
     usulanId: 0,
+    usulanIds: [],
     limit: 20,
     includeHold: false,
     help: false,
@@ -100,6 +102,16 @@ export function parseConfig(argv = process.argv.slice(2)) {
       cfg.kk = arg.slice(5).replace(/\D+/g, '');
     } else if (arg.startsWith('--usulan-id=')) {
       cfg.usulanId = Number(arg.slice(12)) || 0;
+    } else if (arg.startsWith('--usulan-ids=')) {
+      const seen = new Set();
+      for (const part of arg.slice(13).split(',')) {
+        const idNum = parseInt(part.trim(), 10);
+        if (Number.isInteger(idNum) && idNum > 0 && !seen.has(idNum)) {
+          seen.add(idNum);
+          cfg.usulanIds.push(idNum);
+          if (cfg.usulanIds.length >= 200) break;
+        }
+      }
     } else if (arg.startsWith('--limit=')) {
       cfg.limit = Math.max(1, Math.min(200, Number(arg.slice(8)) || 20));
     } else if (arg.startsWith('--sinden-url=')) {

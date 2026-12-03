@@ -172,6 +172,7 @@ $routes->group('pembaruan-keluarga', ['filter' => ['authfilterdtks', 'globalview
 	$routes->post('save-anggota', 'Dtsen\PembaruanKeluarga::saveAnggota');
 	$routes->post('delete-anggota', 'Dtsen\PembaruanKeluarga::deleteAnggota');
 	$routes->post('delete-keluarga', 'Dtsen\PembaruanKeluarga::deleteKeluarga');
+	$routes->post('delete-keluarga-bulk', 'Dtsen\PembaruanKeluarga::deleteKeluargaBulk');
 	$routes->post('save-rumah', 'Dtsen\PembaruanKeluarga::saveRumah');
 	$routes->post('save-aset', 'Dtsen\PembaruanKeluarga::saveAset');
 	$routes->post('save-foto', 'Dtsen\PembaruanKeluarga::saveFoto');
@@ -196,6 +197,7 @@ $routes->group('pembaruan-keluarga', ['filter' => ['authfilterdtks', 'globalview
 	// 🤖 Jembatan Otomasi Lokal SINDEN ↔ SIKS-NG (Operator role <= 3)
 	$routes->get('siks-queue', 'Dtsen\PembaruanKeluarga::siksQueue');
 	$routes->post('siks-status', 'Dtsen\PembaruanKeluarga::siksStatus');
+	$routes->post('siks-status-bulk', 'Dtsen\PembaruanKeluarga::siksStatusBulk');
 	$routes->post('siks-complete', 'Dtsen\PembaruanKeluarga::siksComplete');
 });
 

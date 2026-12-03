@@ -1753,6 +1753,168 @@ class PembaruanKeluarga extends BaseController
     }
 
     /**
+     * Parsing daftar ID integer positif dari input array atau string dipisah koma.
+     *
+     * @param mixed $raw
+     * @return int[]
+     */
+    private function parseBulkIntIds($raw, int $max = 200): array
+    {
+        $items = [];
+        if (is_array($raw)) {
+            $items = $raw;
+        } elseif (is_string($raw) && trim($raw) !== '') {
+            $items = preg_split('/[\s,;]+/', trim($raw)) ?: [];
+        }
+
+        $ids = [];
+        foreach ($items as $val) {
+            $id = (int) $val;
+            if ($id > 0) {
+                $ids[$id] = true;
+            }
+            if (count($ids) >= $max) {
+                break;
+            }
+        }
+        return array_keys($ids);
+    }
+
+    /**
+     * Memastikan Petugas Entri (role_id === 4) hanya mengelola usulan pada wilayah tugas atau buatannya di desa yang sama.
+     */
+    private function canRole4ManageUsulan(array $row, $session): bool
+    {
+        $payload = json_decode((string) ($row['payload'] ?? '{}'), true);
+        $payload = is_array($payload) ? $payload : [];
+        $recordKodeDesa = $row['kode_desa'] ?: ($payload['perumahan']['wilayah']['desa'] ?? null);
+        $recordRw       = $row['rw'] ?: ($payload['perumahan']['rw'] ?? null);
+        $recordRt       = $row['rt'] ?: ($payload['perumahan']['rt'] ?? null);
+
+        $userData = [
+            'kode_desa'     => $session->get('kode_desa') ?? '',
+            'role_id'       => 4,
+            'level'         => $session->get('level') ?? '',
+            'wilayah_tugas' => $session->get('wilayah_tugas') ?? '',
+        ];
+
+        if (self::isRecordAllowed($userData, 4, $recordKodeDesa, $recordRw, $recordRt)) {
+            return true;
+        }
+
+        $createdBy     = trim((string) ($row['created_by'] ?? ''));
+        $sessionUserId = trim((string) ($session->get('id') ?? $session->get('id_user') ?? ''));
+        $sessionNik    = trim((string) ($session->get('nik') ?? ''));
+        $isCreator     = $createdBy !== '' && (
+            ($sessionUserId !== '' && $createdBy === $sessionUserId)
+            || ($sessionNik !== '' && $createdBy === $sessionNik)
+        );
+        $userDesa = trim((string) $userData['kode_desa']);
+        $sameDesa = $userDesa === '' || empty($recordKodeDesa) || trim((string) $recordKodeDesa) === $userDesa;
+
+        return $isCreator && $sameDesa;
+    }
+
+    /**
+     * Hapus massal usulan Submitted yang dicentang (Operator role <= 3 atau Petugas Entri role === 4 sesuai wilayah/creator).
+     */
+    public function deleteKeluargaBulk()
+    {
+        $session = session();
+        if (!$session->get('logDtks')) {
+            return $this->response->setStatusCode(401)->setJSON([
+                'status'  => false,
+                'message' => 'Sesi login telah berakhir.',
+            ]);
+        }
+
+        $roleId = (int) ($session->get('role_id') ?? 99);
+        if ($roleId > 4) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => false,
+                'message' => 'Anda tidak berwenang menghapus data usulan.',
+            ]);
+        }
+
+        try {
+            $input = $this->getRequestDataAssoc();
+            $ids   = $this->parseBulkIntIds($input['ids'] ?? ($input['usulan_ids'] ?? []), 200);
+            if (empty($ids)) {
+                return $this->response->setStatusCode(400)->setJSON([
+                    'status'  => false,
+                    'message' => 'Pilih minimal 1 data usulan yang ingin dihapus.',
+                ]);
+            }
+
+            $rows = $this->db->table('dtsen_usulan u')
+                ->select('u.id, u.created_by, u.payload, r.kode_desa, r.rw, r.rt')
+                ->join('dtsen_kk kk', 'kk.id_kk = u.dtsen_kk_id', 'left')
+                ->join('dtsen_rt r', 'r.id_rt = kk.id_rt', 'left')
+                ->whereIn('u.id', $ids)
+                ->get()
+                ->getResultArray();
+
+            $sessionKodeDesa = trim((string) ($session->get('kode_desa') ?? ''));
+            $allowedIds      = [];
+            $skippedForbidden = 0;
+
+            foreach ($rows as $row) {
+                $rowId = (int) ($row['id'] ?? 0);
+                if ($rowId <= 0) {
+                    continue;
+                }
+                if ($roleId === 4 && !$this->canRole4ManageUsulan($row, $session)) {
+                    $skippedForbidden++;
+                    continue;
+                }
+                $rowKodeDesa = trim((string) ($row['kode_desa'] ?? ''));
+                if ($roleId <= 3 && $sessionKodeDesa !== '' && $rowKodeDesa !== '' && $rowKodeDesa !== $sessionKodeDesa) {
+                    $skippedForbidden++;
+                    continue;
+                }
+                $allowedIds[] = $rowId;
+            }
+
+            $skippedNotFound = max(0, count($ids) - count($rows));
+
+            if (empty($allowedIds) && $skippedForbidden > 0) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'            => false,
+                    'message'           => 'Akses ditolak: Anda tidak berwenang menghapus usulan yang dipilih.',
+                    'deleted'           => 0,
+                    'skipped_forbidden' => $skippedForbidden,
+                    'skipped_not_found' => $skippedNotFound,
+                ]);
+            }
+
+            if (!empty($allowedIds)) {
+                $this->db->transStart();
+                $this->db->table('dtsen_usulan_art')->whereIn('dtsen_usulan_id', $allowedIds)->delete();
+                $this->db->table('dtsen_usulan')->whereIn('id', $allowedIds)->delete();
+                $this->db->transComplete();
+                if ($this->db->transStatus() === false) {
+                    throw new \RuntimeException('Transaksi database gagal saat menghapus usulan massal.');
+                }
+            }
+
+            $deletedCount = count($allowedIds);
+            return $this->response->setJSON([
+                'status'            => true,
+                'deleted'           => $deletedCount,
+                'skipped_forbidden' => $skippedForbidden,
+                'skipped_not_found' => $skippedNotFound,
+                'message'           => "{$deletedCount} usulan berhasil dihapus permanen.",
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', '❌ [deleteKeluargaBulk] ' . $e->getMessage());
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'  => false,
+                'message' => 'Gagal menghapus massal: ' . $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * =========================================================================
      * 🔙 FUNGSI MANUAL ROLLBACK: Tombol "Tolak / Kembalikan Data"
      * =========================================================================
@@ -2959,6 +3121,10 @@ class PembaruanKeluarga extends BaseController
             $kodeDesa    = $session->get('kode_desa');
             $limit       = max(1, min(200, (int) ($this->request->getGet('limit') ?? 20)));
             $usulanId    = (int) ($this->request->getGet('usulan_id') ?? 0);
+            $usulanIds   = $this->parseBulkIntIds($this->request->getGet('usulan_ids') ?? '', 200);
+            if (!empty($usulanIds)) {
+                $limit = max($limit, count($usulanIds));
+            }
             $noKkFilter  = preg_replace('/\D+/', '', (string) ($this->request->getGet('no_kk') ?? ''));
             $includeHold = ((string) ($this->request->getGet('include_hold') ?? '0')) === '1';
 
@@ -2997,6 +3163,8 @@ class PembaruanKeluarga extends BaseController
 
             if ($usulanId > 0) {
                 $builder->where('u.id', $usulanId);
+            } elseif (!empty($usulanIds)) {
+                $builder->whereIn('u.id', $usulanIds);
             } elseif ($noKkFilter !== '') {
                 $builder->groupStart()
                     ->where('u.no_kk_target', $noKkFilter)
@@ -3077,6 +3245,15 @@ class PembaruanKeluarga extends BaseController
                 if (count($items) >= $limit) {
                     break;
                 }
+            }
+
+            if (!empty($usulanIds) && count($items) > 1) {
+                $orderMap = array_flip($usulanIds);
+                usort($items, static function (array $a, array $b) use ($orderMap): int {
+                    $posA = $orderMap[(int) ($a['usulan_id'] ?? 0)] ?? PHP_INT_MAX;
+                    $posB = $orderMap[(int) ($b['usulan_id'] ?? 0)] ?? PHP_INT_MAX;
+                    return $posA <=> $posB;
+                });
             }
 
             return $this->response->setJSON([
@@ -3441,33 +3618,7 @@ class PembaruanKeluarga extends BaseController
                     ]);
                 }
 
-                $payload = json_decode((string) ($exists['payload'] ?? '{}'), true);
-                $payload = is_array($payload) ? $payload : [];
-                $recordKodeDesa = $exists['kode_desa'] ?: ($payload['perumahan']['wilayah']['desa'] ?? null);
-                $recordRw       = $exists['rw'] ?: ($payload['perumahan']['rw'] ?? null);
-                $recordRt       = $exists['rt'] ?: ($payload['perumahan']['rt'] ?? null);
-
-                $userData = [
-                    'kode_desa'     => $session->get('kode_desa') ?? '',
-                    'role_id'       => $roleId,
-                    'level'         => $session->get('level') ?? '',
-                    'wilayah_tugas' => $session->get('wilayah_tugas') ?? '',
-                ];
-
-                $inWilayah = self::isRecordAllowed($userData, $roleId, $recordKodeDesa, $recordRw, $recordRt);
-
-                $createdBy     = trim((string) ($exists['created_by'] ?? ''));
-                $sessionUserId = trim((string) ($session->get('id') ?? $session->get('id_user') ?? ''));
-                $sessionNik    = trim((string) ($session->get('nik') ?? ''));
-                $isCreator     = $createdBy !== '' && (
-                    ($sessionUserId !== '' && $createdBy === $sessionUserId)
-                    || ($sessionNik !== '' && $createdBy === $sessionNik)
-                );
-                $userDesa          = trim((string) $userData['kode_desa']);
-                $sameDesa          = $userDesa === '' || empty($recordKodeDesa) || trim((string) $recordKodeDesa) === $userDesa;
-                $isCreatorSameDesa = $isCreator && $sameDesa;
-
-                if (!$inWilayah && !$isCreatorSameDesa) {
+                if (!$this->canRole4ManageUsulan($exists, $session)) {
                     return $this->response->setStatusCode(403)->setJSON([
                         'status'  => 'forbidden',
                         'message' => 'Akses ditolak: Anda tidak berwenang mereset usulan di luar wilayah tugas Anda.',
@@ -3518,6 +3669,125 @@ class PembaruanKeluarga extends BaseController
             ]);
         } catch (\Throwable $e) {
             log_message('error', '❌ [siksStatus] ' . $e->getMessage());
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'  => 'error',
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Memperbarui status antrean sinkronisasi secara massal (default: Reset ke 'pending').
+     */
+    public function siksStatusBulk()
+    {
+        $session = session();
+        if (!$session->get('logDtks')) {
+            return $this->response->setStatusCode(401)->setJSON([
+                'status'  => 'error',
+                'message' => 'Sesi login telah berakhir.',
+            ]);
+        }
+
+        $roleId = (int) ($session->get('role_id') ?? 99);
+        if ($roleId > 4) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'  => 'forbidden',
+                'message' => 'Akses jembatan SIKS-NG hanya diperuntukkan bagi operator atau petugas entri.',
+            ]);
+        }
+
+        try {
+            $input  = $this->getRequestDataAssoc();
+            $ids    = $this->parseBulkIntIds($input['usulan_ids'] ?? ($input['ids'] ?? []), 200);
+            $status = trim((string) ($input['status'] ?? 'pending'));
+
+            if (empty($ids) || !in_array($status, ['pending', 'hold_manual', 'error'], true)) {
+                return $this->response->setStatusCode(400)->setJSON([
+                    'status'  => 'error',
+                    'message' => 'Parameter usulan_ids atau status tidak valid.',
+                ]);
+            }
+
+            if ($roleId === 4 && $status !== 'pending') {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'  => 'forbidden',
+                    'message' => 'Petugas entri hanya diperbolehkan mereset status antrean ke Antre.',
+                ]);
+            }
+
+            $rows = $this->db->table('dtsen_usulan u')
+                ->select('u.id, u.created_by, u.siks_sync_status, u.payload, r.kode_desa, r.rw, r.rt')
+                ->join('dtsen_kk kk', 'kk.id_kk = u.dtsen_kk_id', 'left')
+                ->join('dtsen_rt r', 'r.id_rt = kk.id_rt', 'left')
+                ->whereIn('u.id', $ids)
+                ->get()
+                ->getResultArray();
+
+            $sessionKodeDesa  = trim((string) ($session->get('kode_desa') ?? ''));
+            $allowedIds       = [];
+            $skippedSynced    = 0;
+            $skippedForbidden = 0;
+
+            foreach ($rows as $row) {
+                $rowId = (int) ($row['id'] ?? 0);
+                if ($rowId <= 0) {
+                    continue;
+                }
+                if (trim((string) ($row['siks_sync_status'] ?? '')) === 'synced') {
+                    $skippedSynced++;
+                    continue;
+                }
+                if ($roleId === 4 && !$this->canRole4ManageUsulan($row, $session)) {
+                    $skippedForbidden++;
+                    continue;
+                }
+                $rowKodeDesa = trim((string) ($row['kode_desa'] ?? ''));
+                if ($roleId <= 3 && $sessionKodeDesa !== '' && $rowKodeDesa !== '' && $rowKodeDesa !== $sessionKodeDesa) {
+                    $skippedForbidden++;
+                    continue;
+                }
+                $allowedIds[] = $rowId;
+            }
+
+            $skippedNotFound = max(0, count($ids) - count($rows));
+
+            if (empty($allowedIds) && $skippedForbidden > 0) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'            => 'forbidden',
+                    'message'           => 'Akses ditolak: Anda tidak berwenang memperbarui usulan di luar wilayah tugas Anda.',
+                    'updated'           => 0,
+                    'skipped_synced'    => $skippedSynced,
+                    'skipped_forbidden' => $skippedForbidden,
+                    'skipped_not_found' => $skippedNotFound,
+                ]);
+            }
+
+            if (!empty($allowedIds)) {
+                $noteRaw    = $input['note'] ?? null;
+                $note       = $noteRaw !== null ? mb_substr(trim((string) $noteRaw), 0, 2000) : null;
+                $updateData = [
+                    'siks_sync_status' => $status,
+                    'siks_sync_note'   => ($status === 'pending' && ($note === null || $note === '')) ? null : $note,
+                ];
+                if (in_array($status, ['error', 'hold_manual'], true)) {
+                    $updateData['updated_at'] = date('Y-m-d H:i:s');
+                }
+                $this->db->table('dtsen_usulan')->whereIn('id', $allowedIds)->update($updateData);
+            }
+
+            $updatedCount = count($allowedIds);
+            return $this->response->setJSON([
+                'status'            => 'success',
+                'updated'           => $updatedCount,
+                'siks_sync_status'  => $status,
+                'skipped_synced'    => $skippedSynced,
+                'skipped_forbidden' => $skippedForbidden,
+                'skipped_not_found' => $skippedNotFound,
+                'message'           => "{$updatedCount} usulan berhasil direset ke Antre.",
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', '❌ [siksStatusBulk] ' . $e->getMessage());
             return $this->response->setStatusCode(500)->setJSON([
                 'status'  => 'error',
                 'message' => $e->getMessage(),

@@ -282,6 +282,31 @@ async function main() {
         return;
       }
 
+      let usulanIds = [];
+      if (body.usulan_ids !== undefined) {
+        if (!Array.isArray(body.usulan_ids)) {
+          sendJson(res, 400, { ok: false, message: 'usulan_ids harus berupa array angka.' }, corsOrigin);
+          return;
+        }
+        const seenIds = new Set();
+        for (const rawId of body.usulan_ids) {
+          const parsedId = Number(rawId);
+          if (!Number.isInteger(parsedId) || parsedId <= 0) {
+            sendJson(res, 400, { ok: false, message: 'Setiap elemen usulan_ids harus integer positif.' }, corsOrigin);
+            return;
+          }
+          if (!seenIds.has(parsedId)) {
+            seenIds.add(parsedId);
+            usulanIds.push(parsedId);
+            if (usulanIds.length >= 200) break;
+          }
+        }
+        if (usulanIds.length === 0) {
+          sendJson(res, 400, { ok: false, message: 'usulan_ids tidak boleh kosong.' }, corsOrigin);
+          return;
+        }
+      }
+
       const limit = body.limit ? Math.max(1, Math.min(200, Number(body.limit) || 5)) : 5;
       let targetSindenUrl = config.sindenUrl;
       if (body.sinden_url) {
@@ -315,20 +340,28 @@ async function main() {
       const runnerArgs = ['src/runner.js'];
       if (mode === 'dry-run') runnerArgs.push('--dry-run');
       if (kk) runnerArgs.push(`--kk=${kk}`);
+      else if (usulanIds.length > 0) runnerArgs.push(`--usulan-ids=${usulanIds.join(',')}`);
       else if (usulanId) runnerArgs.push(`--usulan-id=${usulanId}`);
       else runnerArgs.push(`--limit=${limit}`);
       if (body.include_hold) runnerArgs.push('--include-hold');
       runnerArgs.push(`--sinden-url=${targetSindenUrl}`);
 
+      const requestedTotal = usulanIds.length > 0 ? usulanIds.length : (kk || usulanId ? 1 : limit);
+      const startTargetLabel = kk
+        ? ` KK ${kk.slice(0, 6)}******${kk.slice(-4)}`
+        : usulanIds.length > 0
+          ? ` ${usulanIds.length} KK terpilih`
+          : ` limit=${limit}`;
+
       state.busy = true;
       state.mode = mode;
       state.targetKk = kk;
-      state.usulanId = usulanId;
+      state.usulanId = usulanIds.length === 1 ? usulanIds[0] : usulanId;
       state.startedAt = new Date().toISOString();
       state.finishedAt = '';
       state.exitCode = null;
-      state.progress = createBridgeProgress(kk || usulanId ? 1 : limit);
-      state.logs = [`[AGENT] Memulai runner (${mode}${kk ? ' KK ' + kk.slice(0, 6) + '******' + kk.slice(-4) : ' limit=' + limit})...`];
+      state.progress = createBridgeProgress(requestedTotal);
+      state.logs = [`[AGENT] Memulai runner (${mode}${startTargetLabel})...`];
 
       const child = spawn(process.execPath, runnerArgs, {
         cwd: BRIDGE_ROOT,

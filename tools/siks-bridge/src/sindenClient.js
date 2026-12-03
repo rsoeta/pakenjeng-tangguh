@@ -109,9 +109,14 @@ export class SindenClient {
 
   async fetchQueue() {
     const qs = new URLSearchParams();
-    qs.set('limit', String(this.config.limit));
+    const bulkIds = Array.isArray(this.config.usulanIds)
+      ? this.config.usulanIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+    const effectiveLimit = bulkIds.length > 0 ? Math.max(this.config.limit || 20, bulkIds.length) : this.config.limit;
+    qs.set('limit', String(effectiveLimit));
     if (this.config.kk) qs.set('no_kk', this.config.kk);
     if (this.config.usulanId) qs.set('usulan_id', String(this.config.usulanId));
+    if (bulkIds.length > 0) qs.set('usulan_ids', bulkIds.join(','));
     if (this.config.includeHold) qs.set('include_hold', '1');
 
     return this.apiGet(`/pembaruan-keluarga/siks-queue?${qs.toString()}`);
