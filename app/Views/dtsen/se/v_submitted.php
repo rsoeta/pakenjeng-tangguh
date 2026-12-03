@@ -224,6 +224,7 @@ $canBulkSubmitted = $roleId <= 4;
         const NO_COL_IDX = CAN_BULK_SUBMITTED ? 2 : 1;
         const selectedSubmittedRows = new Map();
         let lastCheckedRowPos = null;
+        let tableSubmitted = null;
 
         function getBulkBarHeight() {
             const bar = document.getElementById('submittedBulkBar');
@@ -247,7 +248,7 @@ $canBulkSubmitted = $roleId <= 4;
             }
         }
 
-        function updateSubmittedBulkUi() {
+        function updateSubmittedBulkUi(dtApi = null) {
             if (!CAN_BULK_SUBMITTED) return;
             const count = selectedSubmittedRows.size;
             let pendingCount = 0;
@@ -271,8 +272,9 @@ $canBulkSubmitted = $roleId <= 4;
                 $bar.addClass('d-none');
             }
 
-            if (typeof tableSubmitted !== 'undefined' && tableSubmitted.fixedHeader) {
-                tableSubmitted.fixedHeader.headerOffset(getBulkBarHeight());
+            const dt = dtApi || tableSubmitted;
+            if (dt && dt.fixedHeader) {
+                dt.fixedHeader.headerOffset(getBulkBarHeight());
             }
             syncSubmittedHeaderCheckbox();
         }
@@ -490,7 +492,7 @@ $canBulkSubmitted = $roleId <= 4;
         ];
 
         // ========================= 🟢 TABLE SUBMITTED =========================
-        const tableSubmitted = $('#tableSubmitted').DataTable({
+        tableSubmitted = $('#tableSubmitted').DataTable({
             ajax: {
                 url: '/pembaruan-keluarga/data?submitted=1',
                 type: 'GET',
@@ -523,7 +525,7 @@ $canBulkSubmitted = $roleId <= 4;
                         $tr.find('.row-submitted-checkbox').prop('checked', isSelected);
                     });
                     syncSubmittedHeaderCheckbox();
-                    updateSubmittedBulkUi();
+                    updateSubmittedBulkUi(api);
                 }
             },
             columns: submittedColumns,
