@@ -73,7 +73,7 @@ async function scrollCenter(locator) {
   await new Promise((r) => setTimeout(r, 220));
 }
 
-async function findVisibleCard(page, matcher, timeoutMs = 8000) {
+export async function findVisibleCard(page, matcher, timeoutMs = 8000) {
   const cards = page.locator('.question-card-filled, .question-card');
   const deadline = Date.now() + timeoutMs;
 
@@ -88,6 +88,21 @@ async function findVisibleCard(page, matcher, timeoutMs = 8000) {
         ? await qLoc.innerText({ timeout: 500 }).catch(() => '')
         : await card.innerText({ timeout: 500 }).catch(() => '');
       if (matchTarget(qText, matcher)) {
+        if (qCount > 0) {
+          const cleanQ = qText.replace(/\s+/g, ' ').trim();
+          if (cleanQ) {
+            const anchored = cards.filter({ has: page.locator('.question', { hasText: cleanQ }) });
+            if ((await anchored.count().catch(() => 0)) === 1) {
+              return anchored.first();
+            }
+          }
+          if (matcher instanceof RegExp) {
+            const anchoredRe = cards.filter({ has: page.locator('.question', { hasText: matcher }) });
+            if ((await anchoredRe.count().catch(() => 0)) === 1) {
+              return anchoredRe.first();
+            }
+          }
+        }
         return card;
       }
     }
@@ -1487,8 +1502,8 @@ export class BpsFormFiller {
 
     // Jika Meninggal / Pindah / Pisah KK, BPS menyembunyikan pertanyaan lanjutan
     const isTinggalBersama = normalizeText(statusKeberadaan) === 'tinggal bersama keluarga';
-    const jkCard = await findVisibleCard(page, /jenis kelamin/i, isTinggalBersama ? 2500 : 800);
-    if (!jkCard && !isTinggalBersama) {
+    const jkDetected = await findVisibleCard(page, /jenis kelamin/i, isTinggalBersama ? 2500 : 800);
+    if (!jkDetected && !isTinggalBersama) {
       await assertZeroInvalidFeedback(page, `Step 4 Anggota (${member.nama})`);
       return;
     }
@@ -1499,12 +1514,19 @@ export class BpsFormFiller {
     }
 
     const jk = mapJenisKelamin(id.jenis_kelamin);
-    if (jk && jkCard) {
-      await selectRadioInCard(page, jkCard, jk, {
-        allowLainnya: false,
-        actionDelay: d,
-        labelForError: `Jenis Kelamin (${member.nama})`,
-      });
+    if (jk) {
+      let jkCard = (await findVisibleCard(page, /jenis kelamin/i, 1500)) || jkDetected;
+      if (jkCard && (await jkCard.locator('label').count().catch(() => 0)) < 2) {
+        await pauseAction(page, 350);
+        jkCard = (await findVisibleCard(page, /jenis kelamin/i, 1500)) || jkCard;
+      }
+      if (jkCard) {
+        await selectRadioInCard(page, jkCard, jk, {
+          allowLainnya: false,
+          actionDelay: d,
+          labelForError: `Jenis Kelamin (${member.nama})`,
+        });
+      }
     }
 
     const hub = mapHubunganKeluarga(id.hubungan || member.hubungan);
