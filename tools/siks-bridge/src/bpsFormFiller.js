@@ -743,6 +743,39 @@ async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector
   await pauseAction(page, 600);
 }
 
+export async function collectUnconfirmedCarouselMembers(slideCards) {
+  const unconfirmed = [];
+  const seen = new Set();
+  const count = await slideCards.count().catch(() => 0);
+
+  for (let i = 0; i < count; i++) {
+    const card = slideCards.nth(i);
+    const hasKonfirmasiBtn =
+      (await card.locator('button:has-text("Konfirmasi Keberadaan")').count().catch(() => 0)) > 0;
+    if (!hasKonfirmasiBtn) continue;
+
+    const detailText = await card.locator('.detail-card').first().innerText({ timeout: 1000 }).catch(() => '');
+    const cardText = detailText.trim() ? detailText : await card.innerText({ timeout: 1000 }).catch(() => '');
+    const { nik, nama } = parseCarouselCardIdentity(cardText);
+    const key = nik || normalizeText(nama) || `idx_${i}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    const maskedNik = nik.length > 8 ? `${nik.slice(0, 6)}******${nik.slice(-4)}` : nik;
+    let label = `kartu #${i + 1}`;
+    if (nama && maskedNik) {
+      label = `"${nama}" (${maskedNik})`;
+    } else if (nama) {
+      label = `"${nama}"`;
+    } else if (maskedNik) {
+      label = `NIK ${maskedNik}`;
+    }
+    unconfirmed.push(label);
+  }
+
+  return unconfirmed;
+}
+
 export class BpsFormFiller {
   constructor(config) {
     this.config = config;
@@ -1824,6 +1857,13 @@ export class BpsFormFiller {
 
     if (page.url().includes('/ringkasan')) {
       return memberSyncs;
+    }
+
+    const unconfirmedMembers = await collectUnconfirmedCarouselMembers(getMemberSlideCards());
+    if (unconfirmedMembers.length > 0) {
+      throw new FailSafeError(
+        `Step 4 (Daftar Keluarga): Anggota di Form BPS ${unconfirmedMembers.join(', ')} belum terkonfirmasi karena tidak ditemukan/tidak cocok dengan data Tab Anggota di SINDEN. Silakan tambahkan atau sesuaikan data anggota tersebut di SINDEN (termasuk jika sudah meninggal/pindah/pisah KK).`
+      );
     }
 
     // Anggota baru SINDEN yang belum ada di carousel BPS
