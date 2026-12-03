@@ -2,7 +2,7 @@ param(
     [ValidateSet('edge', 'chrome')]
     [string]$Browser = 'edge',
     [int]$Port = 9222,
-    [string]$SindenUrl = 'https://sinden.pasirlangu.desa.id',
+    [string]$SindenUrl = 'https://sinden.pasirlangu.desa.id/pembaruan-keluarga/submitted',
     [string]$SiksUrl = 'https://siks.kemensos.go.id/dtsen-list-pemutakhiran-bps-form'
 )
 
