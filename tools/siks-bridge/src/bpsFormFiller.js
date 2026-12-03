@@ -1462,29 +1462,42 @@ export class BpsFormFiller {
     }
 
     const partSekolah = mapPartisipasiSekolah(edu.partisipasi_sekolah);
+    const isBelumPernahSekolah = normalizeText(partSekolah).includes('belum pernah sekolah');
     if (partSekolah) {
       const pCard = await findVisibleCard(page, /status partisipasi sekolah|partisipasi sekolah/i, 1500);
       if (pCard) {
         await selectRadioInCard(page, pCard, partSekolah, {
           allowLainnya: false,
-          actionDelay: d,
+          actionDelay: isBelumPernahSekolah ? d + 250 : d,
           labelForError: `Partisipasi Sekolah (${member.nama})`,
         });
       }
     }
 
-    const ijazah =
-      mapIjazahTertinggi(edu.ijazah_tertinggi) ||
-      mapIjazahTertinggi(id.pendidikan_terakhir);
-    if (ijazah) {
-      const iCard = await findVisibleCard(page, /ijazah.*sttb.*tertinggi|ijazah.*tertinggi|ijazah yang dimiliki/i, 1500);
-      if (iCard) {
-        await selectRadioInCard(page, iCard, ijazah, {
-          allowLainnya: true,
-          searchHint: ijazah,
-          actionDelay: d,
-          labelForError: `Ijazah (${member.nama})`,
-        });
+    if (isBelumPernahSekolah) {
+      logInfo(`[Step 4] Partisipasi Sekolah "${partSekolah}" (${member.nama}) -> lewati kartu Ijazah di Form BPS.`);
+    } else {
+      const ijazah =
+        mapIjazahTertinggi(edu.ijazah_tertinggi) ||
+        mapIjazahTertinggi(id.pendidikan_terakhir);
+      if (ijazah) {
+        const iCard = await findVisibleCard(page, /ijazah.*sttb.*tertinggi|ijazah.*tertinggi|ijazah yang dimiliki/i, 1500);
+        if (iCard) {
+          const qTextRaw = await iCard.locator('.question').first().innerText({ timeout: 500 }).catch(() => '');
+          const iCardQ = qTextRaw.trim()
+            ? qTextRaw
+            : await iCard.innerText({ timeout: 500 }).catch(() => '');
+          if (/ijazah/i.test(iCardQ)) {
+            await selectRadioInCard(page, iCard, ijazah, {
+              allowLainnya: true,
+              searchHint: ijazah,
+              actionDelay: d,
+              labelForError: `Ijazah (${member.nama})`,
+            });
+          } else {
+            logWarn(`[Step 4] Kartu Ijazah (${member.nama}) sudah tidak tampil di DOM (bergeser ke "${iCardQ.replace(/\s+/g, ' ').trim().slice(0, 60)}"), dilewati.`);
+          }
+        }
       }
     }
 
