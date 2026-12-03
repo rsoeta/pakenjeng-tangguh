@@ -2167,9 +2167,63 @@ export class BpsFormFiller {
       }
     }
 
-    const moreAfter = await findVisibleCard(page, /apakah ada anggota keluarga lain/i, 2000);
-    if (moreAfter) {
-      await selectRadioInCard(page, moreAfter, /^Tidak$/i, { allowLainnya: false, actionDelay: 350 });
+    const waitForNextActionOrMore = async (timeoutMs = 6000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (page.url().includes('/ringkasan')) return { ringkasan: true };
+        const moreCard = await findVisibleCard(page, /apakah ada anggota keluarga lain/i, 200);
+        if (moreCard) return { moreCard };
+        const simpanVisible = await page.locator('button:has-text("Simpan Data")').first().isVisible().catch(() => false);
+        const nextVisible = await page.locator('button:has-text("Selanjutnya")').last().isVisible().catch(() => false);
+        if (simpanVisible || nextVisible) return { ready: true };
+        await pauseAction(page, 250);
+      }
+      return {};
+    };
+
+    const waitForStep4SubmitReady = async (timeoutMs = 3500) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (page.url().includes('/ringkasan')) return true;
+        const simpanVisible = await page.locator('button:has-text("Simpan Data")').first().isVisible().catch(() => false);
+        const nextVisible = await page.locator('button:has-text("Selanjutnya")').last().isVisible().catch(() => false);
+        if (simpanVisible || nextVisible) return true;
+        await pauseAction(page, 250);
+      }
+      return false;
+    };
+
+    const clickTidakOnMoreCard = async (card) => {
+      try {
+        await selectRadioInCard(page, card, /^Tidak$/i, {
+          allowLainnya: false,
+          forceConfirm: true,
+          actionDelay: 450,
+          labelForError: 'Apakah ada anggota keluarga lain?',
+        });
+      } catch (radioErr) {
+        const tidakBtn = card.locator('button:text-is("Tidak"), button:has-text("Tidak")').first();
+        if (await tidakBtn.isVisible().catch(() => false)) {
+          await tidakBtn.click();
+          await pauseAction(page, 450);
+          return;
+        }
+        throw radioErr;
+      }
+    };
+
+    const afterState = await waitForNextActionOrMore(6000);
+    if (afterState.moreCard) {
+      await clickTidakOnMoreCard(afterState.moreCard);
+      const readyAfterFirst = await waitForStep4SubmitReady(3500);
+      if (!readyAfterFirst && !page.url().includes('/ringkasan')) {
+        const retryCard = await findVisibleCard(page, /apakah ada anggota keluarga lain/i, 400);
+        if (retryCard) {
+          logWarn('[Step 4] Tombol Simpan Data/Selanjutnya belum muncul setelah pilih Tidak; mengulang klik Tidak.');
+          await clickTidakOnMoreCard(retryCard);
+          await waitForStep4SubmitReady(3000);
+        }
+      }
     }
 
     await assertZeroInvalidFeedback(page, 'Step 4 (Daftar Keluarga)');
@@ -2217,7 +2271,7 @@ export class BpsFormFiller {
           await modal.locator(`label[for="${cleanId}"]`).first().click();
         });
       }
-      await pauseAction(page, 150);
+      await pauseAction(page, 220);
     }
 
     const finalKirimBtn = modal.locator('button:text-is("Kirim"), button:has-text("Kirim")').last();
@@ -2232,12 +2286,63 @@ export class BpsFormFiller {
       throw new FailSafeError('Tombol "Kirim" di modal konfirmasi masih nonaktif setelah 3 checkbox dicentang.');
     }
 
-    await finalKirimBtn.click();
+    await pauseAction(page, 700);
 
-    await page
-      .locator('text=/Data berhasil disubmit/i')
-      .first()
-      .waitFor({ state: 'visible', timeout: 30000 });
+    let bpsSubmit2xx = false;
+    let sawHttp403 = false;
+    const onResponse = (resp) => {
+      try {
+        const st = typeof resp.status === 'function' ? resp.status() : 0;
+        const url = typeof resp.url === 'function' ? String(resp.url() || '') : '';
+        const req = typeof resp.request === 'function' ? resp.request() : null;
+        const method = req && typeof req.method === 'function' ? req.method() : '';
+        if (url.includes('bps.go.id') && ['POST', 'PUT'].includes(method) && st >= 200 && st < 300) {
+          bpsSubmit2xx = true;
+        }
+        if (st === 403) {
+          sawHttp403 = true;
+        }
+      } catch {
+        // abaikan error listener respons
+      }
+    };
+
+    page.on?.('response', onResponse);
+    try {
+      await finalKirimBtn.click();
+
+      const successP = page
+        .locator('text=/Data berhasil disubmit/i')
+        .first()
+        .waitFor({ state: 'visible', timeout: 30000 })
+        .then(() => ({ outcome: 'success' }))
+        .catch((err) => ({ outcome: 'error', err }));
+
+      const forbiddenP = page
+        .locator('text=/403 Forbidden|Request forbidden by administrative rules/i')
+        .first()
+        .waitFor({ state: 'visible', timeout: 30000 })
+        .then(() => ({ outcome: 'forbidden' }))
+        .catch(() => new Promise(() => {}));
+
+      const raceRes = await Promise.race([successP, forbiddenP]);
+      if (raceRes.outcome === 'forbidden' || (raceRes.outcome === 'error' && sawHttp403)) {
+        const redirectedAway = !String(page.url?.() || '').includes('dtsen-form.bps.go.id');
+        if (bpsSubmit2xx || redirectedAway) {
+          throw new Error(
+            'Submit BPS kemungkinan sudah masuk, namun halaman konfirmasi SIKS-NG terkena blokir sementara 403 Forbidden (WAF). Tunggu 1-2 menit lalu Reset ke Antre agar otomatis tersinkronisasi (SV-DTSENBE-APU-BPS-003).'
+          );
+        }
+        throw new Error(
+          'Permintaan submit ditolak sementara oleh server BPS/SIKS-NG (403 Forbidden / WAF). Tunggu 1-2 menit lalu Reset ke Antre dan coba ulang.'
+        );
+      }
+      if (raceRes.outcome === 'error') {
+        throw raceRes.err;
+      }
+    } finally {
+      page.off?.('response', onResponse);
+    }
 
     const shot = await saveScreenshot(page, `submitted_${item.no_kk}`);
     logInfo(`BPS konfirmasi sukses: "Data berhasil disubmit" untuk KK ${item.no_kk}`);
