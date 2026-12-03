@@ -152,27 +152,7 @@ async function getCheckedLabelTextInCard(page, card) {
   return '';
 }
 
-async function selectViaLainnyaModal(page, card, target, searchHint = '', actionDelay = 350, waitGetResponse = false) {
-  // Cari tombol/label modal "Lainnya", bukan radio inline "Lainnya (tidak ada dalam daftar)"
-  const lainnyaLabels = card.locator('label:has-text("Lainnya")');
-  const lCount = await lainnyaLabels.count();
-  let lainnyaLbl = null;
-  for (let i = 0; i < lCount; i++) {
-    const lbl = lainnyaLabels.nth(i);
-    if (!(await lbl.isVisible().catch(() => false))) continue;
-    const txt = normalizeText(await lbl.innerText().catch(() => ''));
-    if (txt.includes('tidak ada dalam daftar')) continue;
-    lainnyaLbl = lbl;
-    break;
-  }
-  if (!lainnyaLbl) {
-    return false;
-  }
-
-  await lainnyaLbl.click();
-  const modal = page.locator('.modal.fade.show').first();
-  await modal.waitFor({ state: 'visible', timeout: 8000 });
-
+async function pickOptionInOpenModal(page, modal, target, searchHint = '', actionDelay = 350, waitGetResponse = false) {
   const searchQuery =
     searchHint ||
     (target instanceof RegExp ? target.source.replace(/[\^$\\b*+?()[\]{}|]/g, ' ').trim() : String(target));
@@ -217,6 +197,30 @@ async function selectViaLainnyaModal(page, card, target, searchHint = '', action
   await respPromise;
   await pauseAction(page, actionDelay);
   return true;
+}
+
+async function selectViaLainnyaModal(page, card, target, searchHint = '', actionDelay = 350, waitGetResponse = false) {
+  // Cari tombol/label modal "Lainnya" (prioritaskan label paling akhir), bukan radio inline "Lainnya (tidak ada dalam daftar)"
+  const lainnyaLabels = card.locator('label:has-text("Lainnya")');
+  const lCount = await lainnyaLabels.count();
+  let lainnyaLbl = null;
+  for (let i = lCount - 1; i >= 0; i--) {
+    const lbl = lainnyaLabels.nth(i);
+    if (!(await lbl.isVisible().catch(() => false))) continue;
+    const txt = normalizeText(await lbl.innerText().catch(() => ''));
+    if (txt.includes('tidak ada dalam daftar')) continue;
+    lainnyaLbl = lbl;
+    break;
+  }
+  if (!lainnyaLbl) {
+    return false;
+  }
+
+  await lainnyaLbl.click();
+  const modal = page.locator('.modal.fade.show').first();
+  await modal.waitFor({ state: 'visible', timeout: 8000 });
+
+  return await pickOptionInOpenModal(page, modal, target, searchHint, actionDelay, waitGetResponse);
 }
 
 async function isLabelInputChecked(scope, lbl) {
@@ -458,7 +462,7 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
   }
 }
 
-async function selectRadioInCard(page, card, target, options = {}) {
+export async function selectRadioInCard(page, card, target, options = {}) {
   const {
     allowLainnya = true,
     forceConfirm = false,
@@ -483,21 +487,51 @@ async function selectRadioInCard(page, card, target, options = {}) {
   if (directLbl) {
     const forId = await directLbl.getAttribute('for');
     let alreadyChecked = false;
+    let linkedVal = '';
     if (forId) {
       const safeId = forId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-      alreadyChecked = await page.locator(`[id="${safeId}"]`).isChecked().catch(() => false);
+      const linkedInput = page.locator(`[id="${safeId}"]`).first();
+      if ((await linkedInput.count().catch(() => 0)) > 0) {
+        alreadyChecked = await linkedInput.isChecked({ timeout: 800 }).catch(() => false);
+        linkedVal = (await linkedInput.getAttribute('value').catch(() => '')) || '';
+      }
     }
-    if (!alreadyChecked || forceConfirm) {
-      const respPromise = waitGetResponse
-        ? page
-            .waitForResponse((r) => r.url().includes('bps.go.id') && r.request().method() === 'GET', { timeout: 6500 })
-            .catch(() => null)
-        : Promise.resolve(null);
-      await directLbl.click();
-      await respPromise;
-      await pauseAction(page, actionDelay);
+
+    const directTextNorm = normalizeText(await directLbl.innerText().catch(() => ''));
+    const linkedValNorm = normalizeText(linkedVal);
+    const isLikelyLainnyaTrigger = allowLainnya && (linkedValNorm === 'lainnya' || /^lainnya\s*[+∨v▾▼]?$/.test(directTextNorm));
+
+    if (allowLainnya && linkedValNorm === 'lainnya') {
+      const ok = await selectViaLainnyaModal(page, card, target, searchHint, actionDelay, waitGetResponse);
+      if (ok) return true;
+    } else {
+      if (!alreadyChecked || forceConfirm || isLikelyLainnyaTrigger) {
+        const respPromise = waitGetResponse
+          ? page
+              .waitForResponse((r) => r.url().includes('bps.go.id') && r.request().method() === 'GET', { timeout: 6500 })
+              .catch(() => null)
+          : Promise.resolve(null);
+        await directLbl.click();
+
+        if (isLikelyLainnyaTrigger) {
+          const modal = page.locator('.modal.fade.show').first();
+          const modalOpened = await modal.waitFor({ state: 'visible', timeout: 1000 }).then(() => true).catch(() => false);
+          if (modalOpened) {
+            const ok = await pickOptionInOpenModal(page, modal, target, searchHint, actionDelay, waitGetResponse);
+            await respPromise;
+            if (ok) return true;
+            const availModal = await card.locator('label').allInnerTexts().catch(() => []);
+            throw new FailSafeError(
+              `Opsi "${target}" tidak ditemukan pada modal pertanyaan "${labelForError}" (opsi terlihat: ${availModal.map((s) => s.trim()).filter(Boolean).join(', ') || 'kosong'}).`
+            );
+          }
+        }
+
+        await respPromise;
+        await pauseAction(page, actionDelay);
+      }
+      return true;
     }
-    return true;
   }
 
   if (allowLainnya) {

@@ -292,7 +292,7 @@ export function mapHubunganKeluarga(val) {
   if (raw === '5' || norm.includes('menantu')) return 'Menantu';
   if (raw === '6' || norm.includes('cucu')) return 'Cucu';
   if (raw === '7' || raw === '8' || norm.includes('orang tua') || norm.includes('mertua')) return 'Orang tua/mertua';
-  if (raw === '9' || norm.includes('famili')) return 'Famili lain';
+  if (raw === '9' || norm.includes('famili')) return 'Lainnya';
   if (raw === '10' || norm.includes('pembantu') || norm.includes('sopir')) return 'Pembantu/sopir';
   if (raw === '11' || norm.includes('lain')) return 'Lainnya';
   return raw;
