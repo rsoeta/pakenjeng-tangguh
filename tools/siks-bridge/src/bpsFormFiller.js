@@ -693,7 +693,7 @@ async function dismissSaveDialogIfAny(page, waitMs = 4500, stepName = '') {
   return false;
 }
 
-async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector = 'button:has-text("Selanjutnya")', stepName = '') {
+export async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector = 'button:has-text("Selanjutnya")', stepName = '') {
   const stepLabel = stepName || `Halaman sebelum ${nextUrlPart}`;
   const nextBtn = page.locator(btnSelector).last();
   await nextBtn.waitFor({ state: 'visible', timeout: timeoutMs });
@@ -705,9 +705,11 @@ async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector
 
   if (!page.url().includes(nextUrlPart)) {
     await pauseAction(page, 600);
-    const immediateErrs = await collectBpsValidationAlerts(page);
-    if (immediateErrs.length > 0) {
-      throw new FailSafeError(`${stepLabel} masih memiliki error validasi BPS: ${immediateErrs.join(' | ')}`);
+    if (!page.url().includes(nextUrlPart)) {
+      const immediateErrs = await collectBpsValidationAlerts(page);
+      if (immediateErrs.length > 0 && !page.url().includes(nextUrlPart)) {
+        throw new FailSafeError(`${stepLabel} masih memiliki error validasi BPS: ${immediateErrs.join(' | ')}`);
+      }
     }
   }
 
@@ -724,7 +726,7 @@ async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector
     }
     if (!page.url().includes(nextUrlPart)) {
       const modalAfterErrs = await collectBpsValidationAlerts(page);
-      if (modalAfterErrs.length > 0) {
+      if (modalAfterErrs.length > 0 && !page.url().includes(nextUrlPart)) {
         throw new FailSafeError(`${stepLabel} masih memiliki error validasi BPS: ${modalAfterErrs.join(' | ')}`);
       }
     }
@@ -733,9 +735,11 @@ async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnSelector
   try {
     await page.waitForURL((u) => u.toString().includes(nextUrlPart), { timeout: timeoutMs });
   } catch (waitErr) {
-    const lateErrs = await collectBpsValidationAlerts(page);
-    if (lateErrs.length > 0) {
-      throw new FailSafeError(`${stepLabel} masih memiliki error validasi BPS: ${lateErrs.join(' | ')}`);
+    if (!page.url().includes(nextUrlPart)) {
+      const lateErrs = await collectBpsValidationAlerts(page);
+      if (lateErrs.length > 0 && !page.url().includes(nextUrlPart)) {
+        throw new FailSafeError(`${stepLabel} masih memiliki error validasi BPS: ${lateErrs.join(' | ')}`);
+      }
     }
     throw waitErr;
   }
