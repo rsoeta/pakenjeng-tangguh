@@ -1,5 +1,6 @@
 import { logInfo, logWarn } from './logger.js';
 import { extractDesilFromChartData } from './mapper.js';
+import { FailSafeError } from './bpsFormFiller.js';
 
 export class SiksBlockedError extends Error {
   constructor(message, code = 'SIKS_BLOCKED') {
@@ -71,11 +72,85 @@ function extractDesilFromAnyJson(obj, seen = new Set()) {
   return null;
 }
 
+export function parseSiksSearchNoticeText(rawText) {
+  const cleaned = String(rawText || '')
+    .replace(/\b(?:Pembaruan\s+DTSEN|Riwayat\s+Pembaruan)\b/gi, ' ')
+    .replace(/\r/g, '\n')
+    .trim();
+  if (!cleaned) return null;
+
+  const regionMatch = cleaned.match(
+    /berada\s+di\s+wilayah\s+domisili\s+berbeda(?:\s+yaitu\s*[:\-]?)?([\s\S]*)/i
+  );
+  if (regionMatch) {
+    const detail = String(regionMatch[1] || '')
+      .replace(/^[:\-\s]+/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 220);
+    return {
+      type: 'different_region',
+      detail,
+      message: detail
+        ? `Nomor KK berada di wilayah domisili berbeda (${detail})`
+        : 'Nomor KK berada di wilayah domisili berbeda di DTSEN SIKS-NG',
+    };
+  }
+
+  if (
+    /(?:data|nomor\s*kk|no\.?\s*kk|keluarga)\s+(?:tidak\s+ditemukan|belum\s+terdaftar|tidak\s+terdaftar)|data\s+kosong|tidak\s+ada\s+data/i.test(
+      cleaned
+    )
+  ) {
+    return {
+      type: 'not_found',
+      detail: '',
+      message: 'Nomor KK tidak ditemukan pada daftar Pembaruan DTSEN SIKS-NG',
+    };
+  }
+
+  return null;
+}
+
 export class SiksNavigator {
   constructor(context, config) {
     this.context = context;
     this.config = config;
     this.siksHost = getHost(config.siksUrl);
+    this.lastSiksPage = null;
+  }
+
+  async readSiksSearchNotice(siksPage) {
+    const texts = await siksPage
+      .evaluate(() => {
+        const isVisible = (el) =>
+          Boolean(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length));
+        const selectors = [
+          '.MuiCard-root.card-shadow',
+          '.MuiCard-root',
+          '.MuiAlert-root',
+          '.MuiSnackbar-root',
+        ];
+        const out = [];
+        const seen = new Set();
+        for (const sel of selectors) {
+          for (const el of document.querySelectorAll(sel)) {
+            if (seen.has(el) || !isVisible(el)) continue;
+            if (el.closest('.MuiDrawer-root, .MuiDialog-paperFullScreen, nav')) continue;
+            seen.add(el);
+            const txt = (el.innerText || el.textContent || '').trim();
+            if (txt) out.push(txt);
+          }
+        }
+        return out;
+      })
+      .catch(() => []);
+
+    for (const txt of texts) {
+      const parsed = parseSiksSearchNoticeText(txt);
+      if (parsed) return parsed;
+    }
+    return null;
   }
 
   async closeStaleTabs({ keepPage = null } = {}) {
@@ -162,7 +237,9 @@ export class SiksNavigator {
   }
 
   async searchAndOpenForm(noKk) {
+    this.lastSiksPage = null;
     const siksPage = await this.getSiksPage({ forceFresh: true });
+    this.lastSiksPage = siksPage;
     await siksPage.bringToFront();
     await this.dismissAnyOpenDialog(siksPage);
 
@@ -202,14 +279,41 @@ export class SiksNavigator {
       await searchInput.fill(String(noKk));
       await searchInput.press('Enter');
 
-      // Tunggu hasil kartu muncul atau tombol Pemutakhiran Data
+      // Tunggu hasil kartu muncul, tombol Pemutakhiran Data, atau pemberitahuan KK luar wilayah/tidak ditemukan
       const resultBtn = siksPage.locator('button.MuiButton-containedSuccess:has-text("Pemutakhiran Data")').first();
       const cardArea = siksPage.locator('.MuiCardActionArea-root').first();
 
-      await Promise.race([
-        resultBtn.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }),
-        cardArea.waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }),
-      ]);
+      const searchDeadline = Date.now() + this.config.stepTimeoutMs;
+      let searchFound = false;
+      while (Date.now() < searchDeadline) {
+        if (
+          (await resultBtn.isVisible().catch(() => false)) ||
+          (await cardArea.isVisible().catch(() => false))
+        ) {
+          searchFound = true;
+          break;
+        }
+
+        const notice = await this.readSiksSearchNotice(siksPage);
+        if (notice) {
+          await siksPage.waitForTimeout(300);
+          const fullNotice = (await this.readSiksSearchNotice(siksPage)) || notice;
+          if (fullNotice.type === 'different_region') {
+            throw new FailSafeError(
+              `SIKS-NG: ${fullNotice.message}. Ajukan Pindah Domisili di SIKS-NG atau periksa domisili keluarga.`
+            );
+          }
+          throw new FailSafeError(
+            `SIKS-NG: ${fullNotice.message}. Cek kebenaran No. KK atau pastikan sudah terdaftar di DTSEN wilayah desa.`
+          );
+        }
+
+        await siksPage.waitForTimeout(250);
+      }
+
+      if (!searchFound) {
+        throw new Error(`Timeout ${this.config.stepTimeoutMs}ms exceeded waiting for hasil pencarian SIKS-NG`);
+      }
 
       // Tunggu sebentar agar grafik Desil Nasional (<canvas> React Chart.js) & XHR sempat dimuat
       let desilSiks = null;

@@ -3139,6 +3139,18 @@ class PembaruanKeluarga extends BaseController
             } elseif (preg_match('/locator\.waitFor.*Selanjutnya|Tombol navigasi.*Selanjutnya.*nonaktif|masih nonaktif/i', $rawNote)) {
                 $kendala = 'Masih ada kolom wajib yang belum lengkap sehingga tombol lanjut di Form BPS belum aktif.';
                 $saran   = 'Periksa kelengkapan alamat, titik koordinat, foto/kondisi rumah, aset, atau data anggota keluarga di SINDEN.';
+            } elseif (preg_match('/wilayah domisili berbeda/i', $rawNote)) {
+                $cleaned = trim((string) preg_split('/\n=+\s*logs\s*=+/i', $rawNote)[0]);
+                if ($cleaned !== '') {
+                    $kendala = mb_substr($cleaned, 0, 500);
+                }
+                $saran = 'Keluarga ini tercatat di wilayah desa/kecamatan/kabupaten lain pada DTSEN SIKS-NG. Silakan ajukan Pindah Domisili di SIKS-NG terlebih dahulu (atau verifikasi alamat domisili keluarga) sebelum mengirim ulang.';
+            } elseif (preg_match('/tidak ditemukan pada daftar Pembaruan DTSEN|tidak ditemukan di SIKS-NG/i', $rawNote)) {
+                $cleaned = trim((string) preg_split('/\n=+\s*logs\s*=+/i', $rawNote)[0]);
+                if ($cleaned !== '') {
+                    $kendala = mb_substr($cleaned, 0, 500);
+                }
+                $saran = 'Periksa kembali kebenaran 16 digit Nomor KK di SINDEN atau pastikan keluarga sudah terdaftar pada basis data DTSEN wilayah desa di SIKS-NG.';
             } else {
                 $cleaned = trim((string) preg_split('/\n=+\s*logs\s*=+/i', $rawNote)[0]);
                 if ($cleaned !== '') {
@@ -3173,8 +3185,10 @@ class PembaruanKeluarga extends BaseController
     }
 
     /**
-     * Mengirim notifikasi WA via Fonnte kepada petugas pembuat usulan
-     * (khusus role_id = 3 / PENTRI tetap dikirim meski akun operatornya sama).
+     * Mengirim notifikasi WA via Fonnte untuk hold_manual.
+     * Kasus wilayah domisili berbeda / KK tidak ditemukan di DTSEN SIKS-NG hanya dikirim
+     * ke operator (role_id = 3) dan tidak ke petugas entri (role_id = 4); kasus lainnya
+     * dikirim ke petugas pembuat usulan (role_id = 3 tetap dikirim meski akun operator sama).
      */
     private function notifyPetugasHoldManualWa(
         array $usulanRow,
@@ -3183,6 +3197,128 @@ class PembaruanKeluarga extends BaseController
         ?\App\Libraries\WaService $waClient = null
     ): array {
         try {
+            $payload   = json_decode((string) ($usulanRow['payload'] ?? '{}'), true);
+            $payload   = is_array($payload) ? $payload : [];
+            $perumahan = is_array($payload['perumahan'] ?? null) ? $payload['perumahan'] : [];
+            $usulanId  = (int) ($usulanRow['id'] ?? 0);
+
+            helper('dtsen');
+            $kepalaKeluarga = trim((string) ($perumahan['kepala_keluarga'] ?? $usulanRow['master_kepala'] ?? '-'));
+            $noKk           = trim((string) ($perumahan['no_kk'] ?? $usulanRow['no_kk_target'] ?? $usulanRow['master_no_kk'] ?? ''));
+            $repairUrl      = $usulanId > 0 ? base_url('pembaruan-keluarga/lanjutkan/' . encode_id($usulanId)) : '';
+            $submittedUrl   = base_url('pembaruan-keluarga/submitted');
+
+            $sendWaToRecipient = function (string $recipientName, string $rawPhone, \App\Libraries\WaService $wa) use (
+                $kepalaKeluarga,
+                $noKk,
+                $usulanId,
+                $note,
+                $repairUrl,
+                $submittedUrl
+            ): array {
+                $phoneDigit = (string) preg_replace('/\D+/', '', $rawPhone);
+                if (strlen($phoneDigit) < 10) {
+                    return ['sent' => false, 'reason' => 'no_phone', 'target_masked' => ''];
+                }
+
+                $message = $this->formatHoldManualWaMessage([
+                    'petugas_nama'    => $recipientName !== '' ? $recipientName : 'Petugas',
+                    'kepala_keluarga' => $kepalaKeluarga !== '' ? $kepalaKeluarga : '-',
+                    'no_kk'           => $noKk,
+                    'usulan_id'       => $usulanId,
+                    'raw_note'        => $note,
+                    'repair_url'      => $repairUrl,
+                    'submitted_url'   => $submittedUrl,
+                ]);
+
+                $send = $wa->sendText($rawPhone, $message);
+                $sent = (bool) ($send['status'] ?? false);
+
+                $maskedPhone = strlen($phoneDigit) > 6
+                    ? (substr($phoneDigit, 0, 4) . '****' . substr($phoneDigit, -3))
+                    : $phoneDigit;
+
+                if ($sent) {
+                    log_message('info', "[siksStatus][WA] Notifikasi hold_manual terkirim untuk usulan #{$usulanId} ke {$maskedPhone}");
+                    return ['sent' => true, 'reason' => 'sent', 'target_masked' => $maskedPhone];
+                }
+
+                $errDetail = is_string($send['error'] ?? null)
+                    ? $send['error']
+                    : json_encode($send['error'] ?? $send['exception'] ?? $send);
+                log_message('warning', "[siksStatus][WA] Gagal kirim hold_manual usulan #{$usulanId} ke {$maskedPhone}: {$errDetail}");
+                return ['sent' => false, 'reason' => 'provider_failed', 'target_masked' => $maskedPhone];
+            };
+
+            $isOperatorOnlyNotice = (bool) preg_match(
+                '/wilayah domisili berbeda|tidak ditemukan pada daftar Pembaruan DTSEN|tidak ditemukan di SIKS-NG/i',
+                $note
+            );
+
+            if ($isOperatorOnlyNotice) {
+                $kodeDesa = trim((string) ($usulanRow['kode_desa'] ?? ''));
+                if ($kodeDesa === '') {
+                    $kodeDesa = trim((string) ($perumahan['wilayah']['desa'] ?? ''));
+                }
+                if ($kodeDesa === '') {
+                    $kodeDesa = trim((string) ($session->get('kode_desa') ?? ''));
+                }
+
+                $opQuery = $this->db->table('dtks_users')
+                    ->select('id, nik, fullname, nope, role_id')
+                    ->where('role_id', 3);
+                if ($kodeDesa !== '') {
+                    $opQuery->where('kode_desa', $kodeDesa);
+                }
+                $operators = $opQuery->get()->getResultArray();
+
+                if (empty($operators)) {
+                    return ['sent' => false, 'reason' => 'operator_not_found'];
+                }
+
+                $wa               = $waClient ?? $this->createWaService();
+                $seenPhones       = [];
+                $validPhoneCount  = 0;
+                $sentMasked       = [];
+                $lastFailedMasked = '';
+
+                foreach ($operators as $op) {
+                    $rawPhone   = trim((string) ($op['nope'] ?? ''));
+                    $phoneDigit = (string) preg_replace('/\D+/', '', $rawPhone);
+                    if (strlen($phoneDigit) < 10) {
+                        continue;
+                    }
+                    if (isset($seenPhones[$phoneDigit])) {
+                        continue;
+                    }
+                    $seenPhones[$phoneDigit] = true;
+                    $validPhoneCount++;
+
+                    $res = $sendWaToRecipient(trim((string) ($op['fullname'] ?? 'Operator')), $rawPhone, $wa);
+                    if (!empty($res['sent'])) {
+                        $sentMasked[] = $res['target_masked'];
+                    } elseif (!empty($res['target_masked'])) {
+                        $lastFailedMasked = $res['target_masked'];
+                    }
+                }
+
+                if (!empty($sentMasked)) {
+                    return [
+                        'sent'          => true,
+                        'reason'        => 'sent_operator',
+                        'target_masked' => implode(', ', $sentMasked),
+                    ];
+                }
+                if ($validPhoneCount === 0) {
+                    return ['sent' => false, 'reason' => 'no_phone'];
+                }
+                return [
+                    'sent'          => false,
+                    'reason'        => 'provider_failed',
+                    'target_masked' => $lastFailedMasked,
+                ];
+            }
+
             $createdBy = trim((string) ($usulanRow['created_by'] ?? ''));
             if ($createdBy === '') {
                 return ['sent' => false, 'reason' => 'petugas_not_found'];
@@ -3213,49 +3349,13 @@ class PembaruanKeluarga extends BaseController
                 return ['sent' => false, 'reason' => 'self_operator'];
             }
 
-            $rawPhone   = trim((string) ($petugas['nope'] ?? ''));
-            $phoneDigit = (string) preg_replace('/\D+/', '', $rawPhone);
-            if (strlen($phoneDigit) < 10) {
+            $rawPhone = trim((string) ($petugas['nope'] ?? ''));
+            if (strlen((string) preg_replace('/\D+/', '', $rawPhone)) < 10) {
                 return ['sent' => false, 'reason' => 'no_phone'];
             }
 
-            $payload   = json_decode((string) ($usulanRow['payload'] ?? '{}'), true);
-            $payload   = is_array($payload) ? $payload : [];
-            $perumahan = is_array($payload['perumahan'] ?? null) ? $payload['perumahan'] : [];
-            $usulanId  = (int) ($usulanRow['id'] ?? 0);
-
-            helper('dtsen');
-            $kepalaKeluarga = trim((string) ($perumahan['kepala_keluarga'] ?? $usulanRow['master_kepala'] ?? '-'));
-            $noKk           = trim((string) ($perumahan['no_kk'] ?? $usulanRow['no_kk_target'] ?? $usulanRow['master_no_kk'] ?? ''));
-
-            $message = $this->formatHoldManualWaMessage([
-                'petugas_nama'    => trim((string) ($petugas['fullname'] ?? 'Petugas')),
-                'kepala_keluarga' => $kepalaKeluarga !== '' ? $kepalaKeluarga : '-',
-                'no_kk'           => $noKk,
-                'usulan_id'       => $usulanId,
-                'raw_note'        => $note,
-                'repair_url'      => $usulanId > 0 ? base_url('pembaruan-keluarga/lanjutkan/' . encode_id($usulanId)) : '',
-                'submitted_url'   => base_url('pembaruan-keluarga/submitted'),
-            ]);
-
-            $wa   = $waClient ?? $this->createWaService();
-            $send = $wa->sendText($rawPhone, $message);
-            $sent = (bool) ($send['status'] ?? false);
-
-            $maskedPhone = strlen($phoneDigit) > 6
-                ? (substr($phoneDigit, 0, 4) . '****' . substr($phoneDigit, -3))
-                : $phoneDigit;
-
-            if ($sent) {
-                log_message('info', "[siksStatus][WA] Notifikasi hold_manual terkirim untuk usulan #{$usulanId} ke {$maskedPhone}");
-                return ['sent' => true, 'reason' => 'sent', 'target_masked' => $maskedPhone];
-            }
-
-            $errDetail = is_string($send['error'] ?? null)
-                ? $send['error']
-                : json_encode($send['error'] ?? $send['exception'] ?? $send);
-            log_message('warning', "[siksStatus][WA] Gagal kirim hold_manual usulan #{$usulanId} ke {$maskedPhone}: {$errDetail}");
-            return ['sent' => false, 'reason' => 'provider_failed', 'target_masked' => $maskedPhone];
+            $wa = $waClient ?? $this->createWaService();
+            return $sendWaToRecipient(trim((string) ($petugas['fullname'] ?? 'Petugas')), $rawPhone, $wa);
         } catch (\Throwable $e) {
             log_message('warning', '[siksStatus][WA] Exception kirim notifikasi hold_manual: ' . $e->getMessage());
             return ['sent' => false, 'reason' => 'exception'];

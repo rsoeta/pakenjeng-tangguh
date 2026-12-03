@@ -60,6 +60,7 @@ async function main() {
 
     try {
       photoSession = await sinden.downloadPhotosToTmp(item.usulan_id, item.foto_urls);
+      siksNav.lastSiksPage = null;
       const navRes = await siksNav.searchAndOpenForm(item.no_kk);
       siksPage = navRes.siksPage;
       bpsPage = navRes.bpsPage;
@@ -128,6 +129,13 @@ async function main() {
         `Selesai KK ${maskedKk}: status=synced | desil_sinden=${item.kategori_desil_sinden ?? '-'} | desil_siks=${desilSiks ?? '-'} | action=${completeRes?.desil_action}`
       );
     } catch (err) {
+      const resolvedSiksPage =
+        siksPage && !siksPage.isClosed()
+          ? siksPage
+          : siksNav.lastSiksPage && !siksNav.lastSiksPage.isClosed()
+            ? siksNav.lastSiksPage
+            : null;
+
       if (err instanceof SiksAlreadySubmittedError) {
         desilSiks = err.desilSiks ?? desilSiks;
         desilPeriode = err.desilPeriode || desilPeriode;
@@ -189,17 +197,17 @@ async function main() {
         }
 
         if (idx < items.length - 1) {
-          await siksNav.closeAfterSubmit(siksPage, bpsPage);
+          await siksNav.closeAfterSubmit(resolvedSiksPage, bpsPage);
           await new Promise((r) => setTimeout(r, Math.min(1200, config.betweenKkDelayMs)));
         } else {
-          await siksNav.closeAfterSubmit(siksPage, bpsPage);
+          await siksNav.closeAfterSubmit(resolvedSiksPage, bpsPage);
         }
         continue;
       }
 
       const isHold = err instanceof FailSafeError;
       const errStatus = isHold ? 'hold_manual' : 'error';
-      const activePage = bpsPage && !bpsPage.isClosed() ? bpsPage : siksPage;
+      const activePage = bpsPage && !bpsPage.isClosed() ? bpsPage : resolvedSiksPage;
       const shot = await saveScreenshot(activePage, `${errStatus}_${item.no_kk}`);
       const friendlyNote = formatHumanError(err.message);
 
@@ -226,9 +234,9 @@ async function main() {
 
       if (err instanceof SiksBlockedError) {
         await sinden.bumpToBottomViaUi(item.usulan_id);
-        await siksNav.closeAfterSubmit(siksPage, bpsPage);
+        await siksNav.closeAfterSubmit(resolvedSiksPage, bpsPage);
       } else {
-        await siksNav.closeAfterSubmit(siksPage, bpsPage);
+        await siksNav.closeAfterSubmit(resolvedSiksPage, bpsPage);
       }
     } finally {
       if (photoSession) photoSession.cleanup();
