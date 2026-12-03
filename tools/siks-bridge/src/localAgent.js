@@ -338,12 +338,47 @@ async function main() {
 
       state.child = child;
       state.pid = child.pid;
+      let completionGuardTimer = null;
+
+      const clearCompletionGuard = () => {
+        if (completionGuardTimer) {
+          clearTimeout(completionGuardTimer);
+          completionGuardTimer = null;
+        }
+      };
+
+      const finishChildState = (code, errMsg = '') => {
+        clearCompletionGuard();
+        if (state.child !== child && !state.busy) return;
+        state.busy = false;
+        state.child = null;
+        state.pid = null;
+        state.exitCode = code;
+        state.finishedAt = new Date().toISOString();
+        if (errMsg) {
+          pushLog(`[ERR] Gagal menjalankan/mengawasi runner: ${errMsg}`);
+        } else {
+          pushLog(`[AGENT] Runner selesai dengan kode keluar: ${code}`);
+        }
+      };
 
       child.stdout.on('data', (chunk) => {
         for (const ln of chunk.toString('utf8').split(/\r?\n/)) {
           if (ln.trim()) {
             pushLog(ln);
             console.log(ln);
+            if (
+              !completionGuardTimer &&
+              (ln.includes('Seluruh antrean pada sesi ini selesai diproses.') ||
+                ln.includes('Tidak ada antrean yang perlu diproses. Selesai.'))
+            ) {
+              completionGuardTimer = setTimeout(() => {
+                if (state.child === child && state.busy) {
+                  pushLog('[AGENT] Runner selesai memproses antrean; menutup sisa proses...');
+                  child.kill('SIGTERM');
+                }
+              }, 3000);
+            }
           }
         }
       });
@@ -357,13 +392,12 @@ async function main() {
         }
       });
 
+      child.on('error', (err) => {
+        finishChildState(1, err?.message || 'Child process error');
+      });
+
       child.on('close', (code) => {
-        state.busy = false;
-        state.child = null;
-        state.pid = null;
-        state.exitCode = code;
-        state.finishedAt = new Date().toISOString();
-        pushLog(`[AGENT] Runner selesai dengan kode keluar: ${code}`);
+        finishChildState(code);
       });
 
       sendJson(res, 202, { ok: true, pid: child.pid, mode }, corsOrigin);

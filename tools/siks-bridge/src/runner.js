@@ -250,7 +250,11 @@ async function main() {
   logInfo('Seluruh antrean pada sesi ini selesai diproses.');
 }
 
-main().catch((err) => {
-  logError(`Fatal runner error: ${err.stack || err.message}`);
-  process.exit(1);
-});
+main()
+  .then(() => {
+    setTimeout(() => process.exit(0), 150);
+  })
+  .catch((err) => {
+    logError(`Fatal runner error: ${err.stack || err.message}`);
+    setTimeout(() => process.exit(1), 150);
+  });
