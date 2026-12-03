@@ -1964,6 +1964,7 @@ export class BpsFormFiller {
     const anggotaList = Array.isArray(item.anggota) ? item.anggota : [];
     const matchedIds = new Set();
     const processedCardKeys = new Set();
+    const processedCardNames = new Set();
     const memberSyncs = [];
 
     const getMemberSlideCards = () =>
@@ -2041,6 +2042,8 @@ export class BpsFormFiller {
 
           logInfo(`[Step 4] Mengisi anggota carousel (${matchedIds.size + 1}): ${matched.nama}`);
           processedCardKeys.add(cardKey);
+          if (cardIdentity.nama) processedCardNames.add(normalizeText(cardIdentity.nama));
+          if (matched.nama) processedCardNames.add(normalizeText(matched.nama));
           matchedIds.add(memberIdKey);
           processedInPass++;
 
@@ -2073,18 +2076,75 @@ export class BpsFormFiller {
 
           // Simpan perubahan anggota dengan tombol Selanjutnya -> tutup alert "Data anggota keluarga berhasil disimpan!"
           const saveMemberNext = page.locator('button:has-text("Selanjutnya")').last();
-          if ((await saveMemberNext.isVisible().catch(() => false)) && !(await saveMemberNext.isDisabled().catch(() => false))) {
-            await scrollCenter(saveMemberNext);
-            await pauseAction(page, 400);
-            await saveMemberNext.click();
-            await dismissSaveDialogIfAny(page, 12000);
-            // Tunggu form individu menutup atau tombol Simpan Data tampil sebelum lanjut ke anggota berikutnya
-            await page
-              .locator('button:has-text("Simpan Data")')
-              .first()
-              .waitFor({ state: 'visible', timeout: 2500 })
-              .catch(() => {});
-            await pauseAction(page, 500);
+          const saveVisible = await saveMemberNext.isVisible().catch(() => false);
+          if (saveVisible) {
+            const enableDeadline = Date.now() + 4000;
+            let saveEnabled = !(await saveMemberNext.isDisabled().catch(() => false));
+            while (!saveEnabled && Date.now() < enableDeadline) {
+              await pauseAction(page, 200);
+              if (!(await saveMemberNext.isVisible().catch(() => false))) break;
+              saveEnabled = !(await saveMemberNext.isDisabled().catch(() => false));
+            }
+
+            if (!saveEnabled) {
+              await assertZeroInvalidFeedback(page, `Step 4 Anggota (${matched.nama})`);
+              throw new FailSafeError(
+                `Step 4 Anggota (${matched.nama}): Tombol "Selanjutnya" tetap nonaktif setelah semua field diisi (masih ada kolom wajib belum terpenuhi di Form BPS).`
+              );
+            }
+
+            const isMemberFormStillOpen = async () => {
+              if (page.url().includes('/ringkasan')) return false;
+              return Boolean(await findVisibleCard(page, /dimana keberadaan|status keberadaan/i, 250));
+            };
+
+            for (let attempt = 0; attempt < 2; attempt++) {
+              await scrollCenter(saveMemberNext);
+              await pauseAction(page, 400);
+              await saveMemberNext.click();
+              await dismissSaveDialogIfAny(page, 12000, `Step 4 Anggota (${matched.nama})`);
+
+              const closeDeadline = Date.now() + 2500;
+              while (Date.now() < closeDeadline) {
+                if (page.url().includes('/ringkasan')) break;
+                const hasSimpanData = await page
+                  .locator('button:has-text("Simpan Data")')
+                  .first()
+                  .isVisible()
+                  .catch(() => false);
+                if (hasSimpanData) break;
+                if (!(await isMemberFormStillOpen())) break;
+                await pauseAction(page, 200);
+              }
+              await pauseAction(page, 400);
+
+              if (!(await isMemberFormStillOpen())) {
+                break;
+              }
+
+              await assertZeroInvalidFeedback(page, `Step 4 Anggota (${matched.nama})`);
+              const canRetry =
+                attempt === 0 &&
+                (await saveMemberNext.isVisible().catch(() => false)) &&
+                !(await saveMemberNext.isDisabled().catch(() => false));
+              if (canRetry) {
+                logWarn(`[Step 4] Form anggota (${matched.nama}) belum menutup setelah klik Selanjutnya; mengulang klik 1x.`);
+                continue;
+              }
+              break;
+            }
+
+            if (await isMemberFormStillOpen()) {
+              await assertZeroInvalidFeedback(page, `Step 4 Anggota (${matched.nama})`);
+              if (await saveMemberNext.isDisabled().catch(() => false)) {
+                throw new FailSafeError(
+                  `Step 4 Anggota (${matched.nama}): Tombol "Selanjutnya" menjadi nonaktif saat menyimpan data anggota di Form BPS.`
+                );
+              }
+              throw new Error(
+                `Step 4 Anggota (${matched.nama}): Form anggota sudah terisi tetapi tombol "Selanjutnya" tidak berhasil menyimpan/menutup form di BPS. Silakan Reset ke Antre dan coba ulang.`
+              );
+            }
           }
 
           if (page.url().includes('/ringkasan')) {
@@ -2124,11 +2184,47 @@ export class BpsFormFiller {
       return memberSyncs;
     }
 
-    const unconfirmedMembers = await collectUnconfirmedCarouselMembers(getMemberSlideCards());
-    if (unconfirmedMembers.length > 0) {
-      throw new FailSafeError(
-        `Step 4 (Daftar Keluarga): Anggota di Form BPS ${unconfirmedMembers.join(', ')} belum terkonfirmasi karena tidak ditemukan/tidak cocok dengan data Tab Anggota di SINDEN. Silakan tambahkan atau sesuaikan data anggota tersebut di SINDEN (termasuk jika sudah meninggal/pindah/pisah KK).`
-      );
+    const carouselSnap = await collectCarouselSnapshot(getMemberSlideCards());
+    const unconfirmedSnap = carouselSnap.filter((c) => c.isUnconfirmed);
+    if (unconfirmedSnap.length > 0) {
+      const seenUnconf = new Set();
+      const unmatchedLabels = [];
+      const processedUnconfirmedLabels = [];
+
+      for (const c of unconfirmedSnap) {
+        const key = c.nik || normalizeText(c.nama) || `idx_${c.idx}`;
+        if (seenUnconf.has(key)) continue;
+        seenUnconf.add(key);
+
+        let label = `kartu #${c.idx + 1}`;
+        if (c.nama && c.maskedNik) {
+          label = `"${c.nama}" (${c.maskedNik})`;
+        } else if (c.nama) {
+          label = `"${c.nama}"`;
+        } else if (c.maskedNik) {
+          label = `NIK ${c.maskedNik}`;
+        }
+
+        const wasProcessed =
+          (c.nik && processedCardKeys.has(c.nik)) ||
+          (c.nama && processedCardNames.has(normalizeText(c.nama)));
+        if (wasProcessed) {
+          processedUnconfirmedLabels.push(label);
+        } else {
+          unmatchedLabels.push(label);
+        }
+      }
+
+      if (unmatchedLabels.length > 0) {
+        throw new FailSafeError(
+          `Step 4 (Daftar Keluarga): Anggota di Form BPS ${unmatchedLabels.join(', ')} belum terkonfirmasi karena tidak ditemukan/tidak cocok dengan data Tab Anggota di SINDEN. Silakan tambahkan atau sesuaikan data anggota tersebut di SINDEN (termasuk jika sudah meninggal/pindah/pisah KK).`
+        );
+      }
+      if (processedUnconfirmedLabels.length > 0) {
+        throw new Error(
+          `Step 4 (Daftar Keluarga): Anggota ${processedUnconfirmedLabels.join(', ')} sudah diproses tetapi status konfirmasi di Form BPS belum tersimpan ("Ubah"). Silakan Reset ke Antre dan coba ulang.`
+        );
+      }
     }
 
     // Anggota baru SINDEN yang belum ada di carousel BPS
