@@ -762,32 +762,70 @@ export async function clickSelanjutnyaAndWait(page, nextUrlPart, timeoutMs, btnS
   await pauseAction(page, 600);
 }
 
-export async function collectUnconfirmedCarouselMembers(slideCards) {
-  const unconfirmed = [];
-  const seen = new Set();
+async function readLocatorTextWithFallback(locator, timeoutMs = 1000) {
+  const inner = await locator.innerText({ timeout: timeoutMs }).catch(() => '');
+  if (inner && inner.trim()) return inner;
+  return (await locator.textContent({ timeout: timeoutMs }).catch(() => '')) || '';
+}
+
+export async function collectCarouselSnapshot(slideCards) {
+  const snapshot = [];
   const count = await slideCards.count().catch(() => 0);
 
   for (let i = 0; i < count; i++) {
     const card = slideCards.nth(i);
-    const hasKonfirmasiBtn =
-      (await card.locator('button:has-text("Konfirmasi Keberadaan")').count().catch(() => 0)) > 0;
-    if (!hasKonfirmasiBtn) continue;
-
-    const detailText = await card.locator('.detail-card').first().innerText({ timeout: 1000 }).catch(() => '');
-    const cardText = detailText.trim() ? detailText : await card.innerText({ timeout: 1000 }).catch(() => '');
+    const detailText = await readLocatorTextWithFallback(card.locator('.detail-card').first(), 1000);
+    const cardText = detailText.trim()
+      ? detailText
+      : await readLocatorTextWithFallback(card, 1000);
     const { nik, nama } = parseCarouselCardIdentity(cardText);
-    const key = nik || normalizeText(nama) || `idx_${i}`;
+    const maskedNik = nik.length > 8 ? `${nik.slice(0, 6)}******${nik.slice(-4)}` : nik;
+
+    const konfirmasiBtn = card.locator('button:has-text("Konfirmasi Keberadaan")').first();
+    const ubahBtn = card.locator('button:has-text("Ubah")').first();
+    const hasKonfirmasiBtn = (await konfirmasiBtn.count().catch(() => 0)) > 0;
+    const hasUbahBtn = !hasKonfirmasiBtn && (await ubahBtn.count().catch(() => 0)) > 0;
+
+    let buttonText = '';
+    if (hasKonfirmasiBtn) {
+      buttonText = 'Konfirmasi Keberadaan';
+    } else if (hasUbahBtn) {
+      buttonText = 'Ubah';
+    } else {
+      buttonText = (await readLocatorTextWithFallback(card.locator('button').first(), 600)).replace(/\s+/g, ' ').trim();
+    }
+
+    snapshot.push({
+      idx: i,
+      nik,
+      maskedNik,
+      nama,
+      isUnconfirmed: hasKonfirmasiBtn,
+      buttonText,
+    });
+  }
+
+  return snapshot;
+}
+
+export async function collectUnconfirmedCarouselMembers(slideCards) {
+  const snapshot = await collectCarouselSnapshot(slideCards);
+  const unconfirmed = [];
+  const seen = new Set();
+
+  for (const item of snapshot) {
+    if (!item.isUnconfirmed) continue;
+    const key = item.nik || normalizeText(item.nama) || `idx_${item.idx}`;
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const maskedNik = nik.length > 8 ? `${nik.slice(0, 6)}******${nik.slice(-4)}` : nik;
-    let label = `kartu #${i + 1}`;
-    if (nama && maskedNik) {
-      label = `"${nama}" (${maskedNik})`;
-    } else if (nama) {
-      label = `"${nama}"`;
-    } else if (maskedNik) {
-      label = `NIK ${maskedNik}`;
+    let label = `kartu #${item.idx + 1}`;
+    if (item.nama && item.maskedNik) {
+      label = `"${item.nama}" (${item.maskedNik})`;
+    } else if (item.nama) {
+      label = `"${item.nama}"`;
+    } else if (item.maskedNik) {
+      label = `NIK ${item.maskedNik}`;
     }
     unconfirmed.push(label);
   }
@@ -1777,7 +1815,9 @@ export class BpsFormFiller {
     await getMemberSlideCards().first().waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }).catch(() => {});
 
     // Iterasi kartu anggota di carousel BPS (jangan ulangi kartu yang sudah diproses)
-    for (let pageIdx = 0; pageIdx < 15; pageIdx++) {
+    const maxCarouselPasses = 30;
+    let emptyScrollSteps = 0;
+    for (let pageIdx = 0; pageIdx < maxCarouselPasses; pageIdx++) {
       const slideCards = getMemberSlideCards();
       const count = await slideCards.count();
       if (pageIdx === 0) {
@@ -1787,11 +1827,11 @@ export class BpsFormFiller {
       let processedInPass = 0;
       for (let i = 0; i < count; i++) {
         const card = slideCards.nth(i);
-        const cardText = await card.innerText({ timeout: 1000 }).catch(() => '');
-        if (!cardText) continue;
+        const cardText = await readLocatorTextWithFallback(card, 1000);
+        if (!cardText.trim()) continue;
 
-        const detailText = await card.locator('.detail-card').first().innerText({ timeout: 1000 }).catch(() => '');
-        const cardIdentity = parseCarouselCardIdentity(detailText || cardText);
+        const detailText = await readLocatorTextWithFallback(card.locator('.detail-card').first(), 1000);
+        const cardIdentity = parseCarouselCardIdentity(detailText.trim() ? detailText : cardText);
         const cardNik = cardIdentity.nik;
         const cardKey = cardNik || `idx_${i}_${normalizeText(cardText).slice(0, 40)}`;
         if (processedCardKeys.has(cardKey)) continue;
@@ -1871,13 +1911,23 @@ export class BpsFormFiller {
         break;
       }
 
+      emptyScrollSteps = processedInPass > 0 ? 0 : emptyScrollSteps + 1;
+      const maxEmptySteps = Math.max(count, 6);
+
       const nextCarouselBtn = page.locator('button.carousel__next').first();
+      const isNextDisabled = await nextCarouselBtn.isDisabled().catch(() => false);
+      const nextCls = await nextCarouselBtn.getAttribute('class').catch(() => '');
       const canNext =
         (await nextCarouselBtn.isVisible().catch(() => false)) &&
-        !(await nextCarouselBtn.getAttribute('class').then((c) => String(c || '').includes('in-active')).catch(() => true));
-      if (!canNext || (pageIdx > 0 && processedInPass === 0)) break;
+        !isNextDisabled &&
+        !String(nextCls || '').includes('in-active');
+      if (!canNext || emptyScrollSteps >= maxEmptySteps) break;
 
-      await nextCarouselBtn.click();
+      try {
+        await nextCarouselBtn.click({ timeout: 3000 });
+      } catch {
+        await nextCarouselBtn.evaluate((el) => el.click());
+      }
       await pauseAction(page, 500);
     }
 
@@ -1898,7 +1948,29 @@ export class BpsFormFiller {
       for (const newMember of unmatched) {
         const moreCard = await findVisibleCard(page, /apakah ada anggota keluarga lain/i, 4000);
         if (!moreCard) {
-          throw new FailSafeError(`Anggota "${newMember.nama}" belum ada di carousel BPS, tetapi opsi Tambah Anggota tidak tampil.`);
+          const carouselSnap = await collectCarouselSnapshot(getMemberSlideCards());
+          const snapSummary = carouselSnap
+            .map((c) => `${c.nama || '-'} [${c.maskedNik || '-'}] <${c.buttonText || '-'}>`)
+            .join('; ');
+          const unmatchedNames = unmatched.map((u) => u.nama || u.nik || '-').join(', ');
+          logWarn(
+            `[Step 4] Anggota belum ter-match (${unmatchedNames}) & opsi Tambah Anggota tidak tampil. Carousel BPS (${carouselSnap.length} kartu vs ${anggotaList.length} SINDEN): ${snapSummary || 'kosong'}`
+          );
+
+          const memberNik = String(newMember.nik || newMember.identitas?.nik || '').replace(/\D+/g, '');
+          const memberNamaNorm = normalizeText(newMember.nama || newMember.identitas?.nama || '');
+          const existingCard = carouselSnap.find(
+            (c) => (memberNik && c.nik === memberNik) || (memberNamaNorm && normalizeText(c.nama) === memberNamaNorm)
+          );
+          if (existingCard) {
+            throw new FailSafeError(
+              `Step 4 (Daftar Keluarga): Anggota "${newMember.nama}" sudah tercatat di carousel BPS (status: ${existingCard.buttonText || 'terdaftar'}), tetapi belum berhasil diproses/dicocokkan otomatis. Periksa kesesuaian NIK/Nama atau status pecah KK di SINDEN.`
+            );
+          }
+
+          throw new FailSafeError(
+            `Anggota "${newMember.nama}" belum ada di carousel BPS (${carouselSnap.length} kartu), tetapi opsi Tambah Anggota tidak tampil.`
+          );
         }
         await selectRadioInCard(page, moreCard, /^Ya$/i, { allowLainnya: false, actionDelay: 500 });
         await this.runTambahAnggotaWizard(page, newMember);
