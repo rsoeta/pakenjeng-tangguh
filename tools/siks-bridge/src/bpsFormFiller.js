@@ -935,16 +935,27 @@ export async function collectUnconfirmedCarouselMembers(slideCards) {
   return unconfirmed;
 }
 
-function resolveKepalaKeluargaMember(item) {
+export function resolveKepalaKeluargaMember(item) {
   const anggotaList = Array.isArray(item?.anggota) ? item.anggota : [];
-  const targetNama = normalizeText(item?.perumahan?.kepala_keluarga || item?.kepala_keluarga || '');
+  const rawPerumNama = String(item?.perumahan?.kepala_keluarga || item?.kepala_keluarga || '').trim();
+  const perumNama = rawPerumNama && rawPerumNama !== '-' ? rawPerumNama : '';
+  const perumNik = String(item?.perumahan?.nik_kepala_keluarga || item?.nik_kepala_keluarga || '').replace(/\D+/g, '');
+
   const byHub = anggotaList.find((m) => /kepala\s*keluarga/i.test(String(m?.hubungan || m?.identitas?.hubungan || '')));
-  const byNama = targetNama
-    ? anggotaList.find((m) => normalizeText(m?.nama || m?.identitas?.nama || '') === targetNama)
+  const byNik =
+    perumNik.length === 16
+      ? anggotaList.find((m) => String(m?.nik || m?.identitas?.nik || '').replace(/\D+/g, '') === perumNik)
+      : null;
+  const byNama = perumNama
+    ? anggotaList.find((m) => normalizeText(m?.nama || m?.identitas?.nama || '') === normalizeText(perumNama))
     : null;
-  const member = byHub || byNama || anggotaList[0] || null;
-  const nama = String(member?.nama || member?.identitas?.nama || item?.perumahan?.kepala_keluarga || item?.kepala_keluarga || '').trim();
-  const nik = String(member?.nik || member?.identitas?.nik || '').replace(/\D+/g, '');
+  const member = byHub || byNik || byNama || anggotaList[0] || null;
+
+  const memberNama = String(member?.nama || member?.identitas?.nama || '').trim();
+  const memberNik = String(member?.nik || member?.identitas?.nik || '').replace(/\D+/g, '');
+
+  const nama = perumNama || memberNama;
+  const nik = perumNik.length === 16 ? perumNik : memberNik.length === 16 ? memberNik : perumNik || memberNik;
   return { member, nama, nik };
 }
 
@@ -1009,15 +1020,21 @@ export class BpsFormFiller {
     const d = this.config.actionDelayMs;
     const kepalaInfo = resolveKepalaKeluargaMember(item);
 
-    // 1. Kartu progresif Usulan Keluarga Baru: Nama KK -> NIK KK -> No KK -> Jumlah Anggota
+    // 1. Kartu progresif Usulan Keluarga Baru & sinkronisasi Nama KK / NIK KK mengikuti SINDEN
     const namaKepalaCard = await findVisibleCard(page, /siapa nama kepala keluarga di kartu keluarga/i, isNewFamily ? 5000 : 800);
     if (namaKepalaCard) {
       const inp = namaKepalaCard.locator('input:not([type="radio"]):not([type="checkbox"])').first();
       if (await inp.isVisible().catch(() => false)) {
+        const isDisabled = await inp.isDisabled().catch(() => false);
         const curVal = (await inp.inputValue().catch(() => '')).trim();
-        if (!curVal || !(await isCardFilled(namaKepalaCard))) {
+        const needsFill = !curVal || !(await isCardFilled(namaKepalaCard));
+        const differsFromSinden = Boolean(kepalaInfo.nama) && normalizeText(curVal) !== normalizeText(kepalaInfo.nama);
+        if (!isDisabled && (needsFill || differsFromSinden)) {
           if (!kepalaInfo.nama) {
             throw new FailSafeError('Step 1 (Identitas Keluarga): Nama Kepala Keluarga di SINDEN kosong.');
+          }
+          if (curVal && differsFromSinden) {
+            logInfo(`[Step 1] Memperbarui Nama Kepala Keluarga BPS "${curVal}" -> "${kepalaInfo.nama}"`);
           }
           await fillTextAndSave(page, namaKepalaCard, kepalaInfo.nama, 0, d);
           await pauseAction(page, 450);
@@ -1034,8 +1051,16 @@ export class BpsFormFiller {
     if (nikKepalaCard) {
       const inp = nikKepalaCard.locator('input:not([type="radio"]):not([type="checkbox"])').first();
       if (await inp.isVisible().catch(() => false)) {
+        const isDisabled = await inp.isDisabled().catch(() => false);
         const curDigits = (await inp.inputValue().catch(() => '')).replace(/\D+/g, '');
-        if (curDigits.length !== 16 || !(await isCardFilled(nikKepalaCard))) {
+        const needsFill = curDigits.length !== 16 || !(await isCardFilled(nikKepalaCard));
+        const differsFromSinden = kepalaInfo.nik.length === 16 && curDigits !== kepalaInfo.nik;
+        if (!isDisabled && (needsFill || differsFromSinden)) {
+          if (curDigits.length === 16 && differsFromSinden) {
+            logInfo(
+              `[Step 1] Memperbarui NIK Kepala Keluarga BPS mengikuti data SINDEN (${kepalaInfo.nik.slice(0, 6)}******${kepalaInfo.nik.slice(-4)})`
+            );
+          }
           await submitNikCardAndCheckCapil(page, nikKepalaCard, kepalaInfo.nik, 'Step 1 (Identitas Keluarga)', d);
         }
       }
@@ -1976,14 +2001,21 @@ export class BpsFormFiller {
         logInfo(`[Step 4] Anggota usia <= 5 thn / Tab Tenaga Kerja terkunci (${member.nama}) -> otomatis pilih Rekening Aktif: "Tidak ada"`);
       }
     }
-    if (rek) {
-      const rekCard = await findVisibleCard(page, /rekening aktif|dompet digital/i, 1200);
-      if (rekCard) {
+    const rekCard = await findVisibleCard(page, /rekening aktif|dompet digital/i, 1200);
+    if (rekCard) {
+      if (rek) {
         await selectRadioInCard(page, rekCard, rek, {
           allowLainnya: false,
           actionDelay: d,
           labelForError: `Rekening Aktif (${member.nama})`,
         });
+      } else {
+        const existingRek = normalizeText(await getCheckedLabelTextInCard(page, rekCard));
+        if (!existingRek) {
+          throw new FailSafeError(
+            `Step 4 Anggota (${member.nama}): Rekening Aktif / Dompet Digital belum diisi di Tab Anggota SINDEN.`
+          );
+        }
       }
     }
 

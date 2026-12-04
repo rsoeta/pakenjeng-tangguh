@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FailSafeError, selectKronisInCard } from '../src/bpsFormFiller.js';
+import { FailSafeError, resolveKepalaKeluargaMember, selectKronisInCard } from '../src/bpsFormFiller.js';
 
 function createLiveBpsKronisMock({
   initialOuterChecked = ['Tidak Ada'],
@@ -344,4 +344,34 @@ test('Case 6: pilihan ["Tidak Ada"] saja tidak membuka modal', async () => {
   assert.equal(env.isModalOpen(), false);
   assert.deepEqual(env.events, []);
   assert.equal(env.outerCheckedSet.has('Tidak Ada'), true);
+});
+
+test('resolveKepalaKeluargaMember memprioritaskan Tab Keluarga SINDEN & fallback ke anggota Kepala Keluarga', () => {
+  const fromPerum = resolveKepalaKeluargaMember({
+    kepala_keluarga: 'IDIM',
+    perumahan: {
+      kepala_keluarga: 'IDIM',
+      nik_kepala_keluarga: '3205330101700001',
+    },
+    anggota: [
+      { nama: 'AROH', nik: '3205334110750004', hubungan: 'Kepala Keluarga' },
+      { nama: 'IDIM', nik: '3205330101700002', hubungan: 'Istri/suami' },
+    ],
+  });
+  assert.equal(fromPerum.nama, 'IDIM');
+  assert.equal(fromPerum.nik, '3205330101700001');
+
+  const fallbackAnggota = resolveKepalaKeluargaMember({
+    kepala_keluarga: '-',
+    perumahan: {
+      kepala_keluarga: '-',
+      nik_kepala_keluarga: '',
+    },
+    anggota: [
+      { nama: 'RISKA AMELIA PUTRI', nik: '3205336005120008', hubungan: 'Anak' },
+      { nama: 'IDIM', nik: '3205330101700001', hubungan: 'Kepala Keluarga' },
+    ],
+  });
+  assert.equal(fallbackAnggota.nama, 'IDIM');
+  assert.equal(fallbackAnggota.nik, '3205330101700001');
 });
