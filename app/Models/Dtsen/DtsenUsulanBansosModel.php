@@ -39,6 +39,7 @@ class DtsenUsulanBansosModel extends Model
             ->join('dtsen_kk kk', 'kk.id_kk = ub.id_kk', 'left') // ✅ kolom benar
             ->join('dtsen_rt rt', 'rt.id_rt = kk.id_rt', 'left')
             ->select('COUNT(DISTINCT ub.id) AS total')
+            ->where('ub.status !=', 'ditolak')
             ->where('MONTH(ub.created_at)', date('m'))
             ->where('YEAR(ub.created_at)', date('Y'));
 

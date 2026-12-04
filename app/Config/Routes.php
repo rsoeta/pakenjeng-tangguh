@@ -220,12 +220,12 @@ $routes->group('usulan-bansos', ['filter' => ['authfilterdtks', 'globalview', 'm
 	$routes->get('/', 'Dtsen\UsulanBansos::index');
 	$routes->get('data', 'Dtsen\UsulanBansos::getDataBulanIni');
 	$routes->post('verifikasi/(:num)', 'Dtsen\UsulanBansos::verifikasi/$1');
+	$routes->post('tolak/(:num)', 'Dtsen\UsulanBansos::tolak/$1');
 	$routes->post('delete/(:num)', 'Dtsen\UsulanBansos::delete/$1');
 	$routes->delete('delete/(:num)', 'Dtsen\UsulanBansos::delete/$1');
 	$routes->get('check-desil', 'Dtsen\UsulanBansos::checkDesil');
 	$routes->get('search-art', 'Dtsen\UsulanBansos::searchArt');
 	$routes->post('save', 'Dtsen\UsulanBansos::save');
-	$routes->post('verifikasi/(:num)', 'Dtsen\UsulanBansos::verifikasi/$1');
 
 	// NEW: check deadline API untuk modal + countdown
 	$routes->get('check-deadline', 'Dtsen\UsulanBansos::checkDeadline');

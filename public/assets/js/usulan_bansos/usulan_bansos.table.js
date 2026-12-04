@@ -70,7 +70,7 @@ $(document).ready(function () {
             url: '/usulan-bansos/filter-options',
             type: 'GET',
             dataType: 'json'
-        }).done(function(res) {
+        }).done(function (res) {
 
             if (!res || res.error) {
                 console.error("Filter options error:", res?.error);
@@ -137,11 +137,11 @@ $(document).ready(function () {
                 $('#filterTahun').append(`<option value="${y}">${y}</option>`);
             }
 
-        }).fail(function(xhr) {
+        }).fail(function (xhr) {
             console.error("AJAX error:", xhr.responseText);
         });
     }
-    
+
     function setDefaultPeriode() {
         const now = new Date();
 
@@ -152,7 +152,7 @@ $(document).ready(function () {
         $('#filterTahun').val(tahun);
     }
 
-     loadFilterOptions().then(() => {
+    loadFilterOptions().then(() => {
 
         // 1. Set default dulu
         setDefaultPeriode();
@@ -231,268 +231,6 @@ $(document).ready(function () {
                     ontouchend="this.innerText='${masked}'" 
                     title="Tahan/Arahkan kursor untuk melihat utuh">${masked}</span>`;
     }
-
-    // function initDataTable() {
-
-    //     // Daftar label untuk tampilan Card di Mobile
-    //     const labelsDraft = ['No', 'NIK / No. KK', 'Nama', 'Program', 'Status', 'Tanggal Dibuat', 'Dibuat Oleh', 'Aksi'];
-    //     const labelsVerified = ['No', 'NIK / No. KK', 'Nama', 'Program', 'Status', 'Tanggal Diverifikasi', 'Verifikator'];
-
-    //     /* ============================================================
-    //     📊 DATATABLE — DRAFT
-    //     ============================================================ */
-
-    //     tableDraft = $('#tableUsulanBansosDraft').DataTable({
-    //         ajax: {
-    //             url: '/usulan-bansos/data',
-    //             type: 'GET',
-    //             dataType: 'json',
-    //             data: function (d) {
-    //                 return Object.assign(d, getFilterParams('draft'));
-    //             },
-    //             dataSrc: json => json.data || []
-    //         },
-
-    //         pageLength: 10,
-    //         responsive: false, // 🚀 Matikan collapse agar CSS Card bekerja di HP
-    //         autoWidth: false,
-    //         columnDefs: [], // 🚀 Kunci mencegah error targets parameter 3
-
-    //         columns: [
-    //             {
-    //                 data: null,
-    //                 title: 'No',
-    //                 width: '40px',
-    //                 className: 'text-center align-middle',
-    //                 render: (d, t, r, m) => `<span class="badge bg-light text-dark border">${m.row + 1}</span>`
-    //             },
-    //             {
-    //                 data: null,
-    //                 title: 'NIK / No. KK',
-    //                 className: 'align-middle',
-    //                 render: function (data, type, row) {
-    //                     let nik = row.nik ? row.nik : '-';
-    //                     let noKk = row.no_kk ? row.no_kk : '-';
-
-    //                     if (type === 'filter' || type === 'sort') return nik + ' ' + noKk;
-
-    //                     let maskedNik = maskNumberJS(nik);
-    //                     let maskedKk = maskNumberJS(noKk);
-
-    //                     // 🚀 PERBAIKAN: d-flex align-items-center agar tombol berdampingan
-    //                     // gap-3 untuk jarak antar NIK & KK dalam 1 baris
-    //                     return `
-    //                     <div class="d-flex flex-wrap align-items-center gap-3 w-100" style="font-size: 0.85rem;">
-    //                         <div class="d-flex align-items-center">
-    //                             <small class="text-muted me-1">NIK:</small>
-    //                             <span class="fw-bold nik-text me-1">${maskedNik}</span>
-    //                             <button type="button" class="btn btn-outline-primary btn-sm btnCopyNIK py-0 px-1" data-nik="${nik}" title="Salin NIK">
-    //                                 <i class="fas fa-copy" style="font-size: 0.7rem;"></i>
-    //                             </button>
-    //                         </div>
-    //                         <div class="d-flex align-items-center">
-    //                             <small class="text-muted me-1">KK:</small>
-    //                             <span class="fw-bold text-info nik-text me-1">${maskedKk}</span>
-    //                             <button type="button" class="btn btn-outline-info btn-sm btnCopyNIK py-0 px-1" data-nik="${noKk}" title="Salin No. KK">
-    //                                 <i class="fas fa-copy" style="font-size: 0.7rem;"></i>
-    //                             </button>
-    //                         </div>
-    //                     </div>
-    //                     `;
-    //                 }
-    //             },
-    //             {
-    //                 data: 'nama',
-    //                 title: 'Nama',
-    //                 className: 'text-md-nowrap align-middle',
-    //                 render: nama => `
-    //                     <!-- 🚀 PERBAIKAN: Tombol copy menempel di samping nama -->
-    //                     <div class="d-flex align-items-center gap-2 w-100">
-    //                         <span class="fw-bold text-dark nama-text text-start">${nama || '-'}</span>
-    //                         <button type="button" class="btn btn-outline-primary btn-sm btnCopyNama py-0 px-1 flex-shrink-0" data-nama="${nama || ''}" title="Salin Nama">
-    //                             <i class="fas fa-copy" style="font-size: 0.7rem;"></i>
-    //                         </button>
-    //                     </div>
-    //                 `
-    //             },
-    //             {
-    //                 data: 'dbj_nama_bansos',
-    //                 title: 'Program',
-    //                 className: 'align-middle',
-    //                 defaultContent: '-',
-    //                 render: prog => `<span class="fw-semibold text-primary">${prog || '-'}</span>`
-    //             },
-    //             {
-    //                 data: 'status',
-    //                 title: 'Status',
-    //                 className: 'align-middle',
-    //                 render: s => {
-    //                     const cls = { draft: 'secondary', diverifikasi: 'success' }[s] || 'secondary';
-    //                     return `<span class="badge bg-${cls}">${(s || 'draft').toUpperCase()}</span>`;
-    //                 }
-    //             },
-    //             {
-    //                 data: 'created_at',
-    //                 title: 'Tanggal Dibuat',
-    //                 className: 'align-middle',
-    //                 render: d => d ? `<small class="text-muted">${new Date(d).toLocaleString('id-ID')}</small>` : '-'
-    //             },
-    //             {
-    //                 data: null,
-    //                 title: 'Dibuat Oleh',
-    //                 className: 'align-middle',
-    //                 render: (d, t, row) => renderCreatorWithWA(row)
-    //             },
-    //             {
-    //                 data: 'id',
-    //                 title: 'Aksi',
-    //                 orderable: false,
-    //                 className: 'align-middle',
-    //                 render: function (id) {
-    //                     let btn = `
-    //                         <div class="d-flex flex-wrap gap-1 justify-content-md-center justify-content-end">
-    //                             <button type="button" class="btn btn-danger btn-sm btnHapusUsulan" data-id="${id}">
-    //                                 <i class="fas fa-trash-alt"></i> <span class="d-none d-md-inline">Hapus</span>
-    //                             </button>
-    //                     `;
-
-    //                     if (userRole <= 3) {
-    //                         btn += `
-    //                             <button type="button" class="btn btn-success btn-sm btnVerifikasiUsulan" data-id="${id}">
-    //                                 <i class="fas fa-check-circle"></i> <span class="d-none d-md-inline">Verify</span>
-    //                             </button>
-    //                             <button type="button" class="btn btn-warning btn-sm btnTolakUsulan" data-id="${id}">
-    //                                 <i class="fas fa-times-circle"></i> <span class="d-none d-md-inline">Tolak</span>
-    //                             </button>
-    //                         `;
-    //                     }
-    //                     btn += `</div>`;
-    //                     return btn;
-    //                 }
-    //             }
-    //         ],
-    //         createdRow: function (row) {
-    //             $(row).find('td').each(function (idx) {$(this).attr('data-label', labelsDraft[idx] || '');
-    //             });
-    //         },
-    //         headerCallback: thead => $(thead).find('th').css('text-align', 'center')
-    //     });
-
-
-    //     /* ============================================================
-    //     📊 DATATABLE — VERIFIED
-    //     ============================================================ */
-
-    //     tableVerified = $('#tableUsulanBansosVerified').DataTable({
-    //         ajax: {
-    //             url: '/usulan-bansos/data',
-    //             type: 'GET',
-    //             dataType: 'json',
-    //             data: function (d) {
-    //                 return Object.assign(d, getFilterParams('diverifikasi'));
-    //             },
-    //             dataSrc: json => json.data || []
-    //         },
-
-    //         pageLength: 10,
-    //         responsive: false, // 🚀 Matikan collapse agar CSS Card bekerja di HP
-    //         autoWidth: false,
-    //         columnDefs: [], // 🚀 Kunci mencegah error targets parameter 3
-
-    //         columns: [
-    //             {
-    //                 data: null,
-    //                 title: 'No',
-    //                 width: '40px',
-    //                 className: 'text-center align-middle',
-    //                 render: (d, t, r, m) => `<span class="badge bg-light text-dark border">${m.row + 1}</span>`
-    //             },
-    //             {
-    //                 data: null,
-    //                 title: 'NIK / No. KK',
-    //                 className: 'align-middle',
-    //                 render: function (data, type, row) {
-    //                     let nik = row.nik ? row.nik : '-';
-    //                     let noKk = row.no_kk ? row.no_kk : '-';
-
-    //                     if (type === 'filter' || type === 'sort') return nik + ' ' + noKk;
-
-    //                     let maskedNik = maskNumberJS(nik);
-    //                     let maskedKk = maskNumberJS(noKk);
-
-    //                     // 🚀 PERBAIKAN: d-flex align-items-center agar tombol berdampingan
-    //                     // gap-3 untuk jarak antar NIK & KK dalam 1 baris
-    //                     return `
-    //                     <div class="d-flex flex-wrap align-items-center gap-3 w-100" style="font-size: 0.85rem;">
-    //                         <div class="d-flex align-items-center">
-    //                             <small class="text-muted me-1">NIK:</small>
-    //                             <span class="fw-bold nik-text me-1">${maskedNik}</span>
-    //                             <button type="button" class="btn btn-outline-primary btn-sm btnCopyNIK py-0 px-1" data-nik="${nik}" title="Salin NIK">
-    //                                 <i class="fas fa-copy" style="font-size: 0.7rem;"></i>
-    //                             </button>
-    //                         </div>
-    //                         <div class="d-flex align-items-center">
-    //                             <small class="text-muted me-1">KK:</small>
-    //                             <span class="fw-bold text-info nik-text me-1">${maskedKk}</span>
-    //                             <button type="button" class="btn btn-outline-info btn-sm btnCopyNIK py-0 px-1" data-nik="${noKk}" title="Salin No. KK">
-    //                                 <i class="fas fa-copy" style="font-size: 0.7rem;"></i>
-    //                             </button>
-    //                         </div>
-    //                     </div>
-    //                     `;
-    //                 }
-    //             },
-    //             {
-    //                 data: 'nama',
-    //                 title: 'Nama',
-    //                 className: 'text-md-nowrap align-middle',
-    //                 render: nama => `
-    //                     <!-- 🚀 PERBAIKAN: Tombol copy menempel di samping nama -->
-    //                     <div class="d-flex align-items-center gap-2 w-100">
-    //                         <span class="fw-bold text-dark nama-text text-start">${nama || '-'}</span>
-    //                         <button type="button" class="btn btn-outline-primary btn-sm btnCopyNama py-0 px-1 flex-shrink-0" data-nama="${nama || ''}" title="Salin Nama">
-    //                             <i class="fas fa-copy" style="font-size: 0.7rem;"></i>
-    //                         </button>
-    //                     </div>
-    //                 `
-    //             },
-    //             {
-    //                 data: 'dbj_nama_bansos',
-    //                 title: 'Program',
-    //                 className: 'align-middle',
-    //                 defaultContent: '-',
-    //                 render: prog => `<span class="fw-semibold text-success">${prog || '-'}</span>`
-    //             },
-    //             {
-    //                 data: 'status',
-    //                 title: 'Status',
-    //                 className: 'align-middle',
-    //                 render: s => {
-    //                     const cls = { diverifikasi: 'success', ditolak: 'danger' }[s] || 'secondary';
-    //                     return `<span class="badge bg-${cls}">${(s || '').toUpperCase()}</span>`;
-    //                 }
-    //             },
-    //             {
-    //                 data: 'updated_at',
-    //                 title: 'Tanggal Diverifikasi',
-    //                 className: 'align-middle',
-    //                 render: d => d ? `<small class="text-muted">${new Date(d).toLocaleString('id-ID')}</small>` : '-'
-    //             },
-    //             {
-    //                 data: 'updated_by_name',
-    //                 title: 'Verifikator',
-    //                 className: 'align-middle',
-    //                 defaultContent: '-'
-    //             }
-    //         ],
-    //         createdRow: function (row) {
-    //             $(row).find('td').each(function (idx) {$(this).attr('data-label', labelsVerified[idx] || '');
-    //             });
-    //         },
-    //         headerCallback: thead => $(thead).find('th').css('text-align', 'center')
-    //     });
-
-    // }
 
     function initDataTable() {
 
@@ -634,7 +372,8 @@ $(document).ready(function () {
                 }
             ],
             createdRow: function (row) {
-                $(row).find('td').each(function (idx) {$(this).attr('data-label', labelsDraft[idx] || '');
+                $(row).find('td').each(function (idx) {
+                    $(this).attr('data-label', labelsDraft[idx] || '');
                 });
             },
             headerCallback: thead => $(thead).find('th').css('text-align', 'center')
@@ -661,7 +400,7 @@ $(document).ready(function () {
             pageLength: 10,
             responsive: false,
             autoWidth: false,
-            columnDefs: [], 
+            columnDefs: [],
 
             columns: [
                 {
@@ -752,7 +491,8 @@ $(document).ready(function () {
                 }
             ],
             createdRow: function (row) {
-                $(row).find('td').each(function (idx) {$(this).attr('data-label', labelsVerified[idx] || '');
+                $(row).find('td').each(function (idx) {
+                    $(this).attr('data-label', labelsVerified[idx] || '');
                 });
             },
             headerCallback: thead => $(thead).find('th').css('text-align', 'center')
@@ -817,31 +557,36 @@ $(document).ready(function () {
     function buildWaResponseMessage(row, alasan) {
         if (!row) return '';
 
-        // Format tanggal created_at → "Desember 2025"
-        const created = row.created_at ? new Date(row.created_at) : null;
-        const periode = created
-            ? created.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' })
-            : '-';
-        
+        // Format tanggal created_at → "Desember 2025" (aman lintas browser)
+        let periode = '-';
+        if (row.created_at) {
+            const rawDate = String(row.created_at).trim().replace(' ', 'T');
+            const created = new Date(rawDate);
+            if (!Number.isNaN(created.getTime())) {
+                periode = created.toLocaleDateString('id-ID', { month: 'long', year: 'numeric' });
+            }
+        }
+
         const bansos = row.dbj_nama_bansos || '-';
         const nama = row.nama || '-';
         const nik = row.nik || '-';
 
-        const message =
-                `Assalamualaikum..
-                Dengan ini kami informasikan bahwa Usulan Program *${bansos}* Periode *${periode}* atas nama *${nama}* (NIK ${nik}) tidak dapat diproses ke tahap verifikasi.
-
-                Alasan: *${alasan}*.
-
-                Demikian kami sampaikan. Atas perhatian dan pemahamannya, kami ucapkan terima kasih.
-
-                > _SINDEN System_`;
+        const message = [
+            'Assalamualaikum..',
+            `Dengan ini kami informasikan bahwa Usulan Program *${bansos}* Periode *${periode}* atas nama *${nama}* (NIK ${nik}) tidak dapat diproses ke tahap verifikasi.`,
+            '',
+            `Alasan: *${alasan}*.`,
+            '',
+            'Demikian kami sampaikan. Atas perhatian dan pemahamannya, kami ucapkan terima kasih.',
+            '',
+            '> _SINDEN System_'
+        ].join('\n');
 
         return encodeURIComponent(message);
     }
 
     function openWaResponse(row, alasan) {
-        const rawNumber = row.nope || row.created_by_nope || ''; 
+        const rawNumber = row ? (row.nope || row.created_by_nope || '') : '';
         const waNumber = formatWaNumber(rawNumber);
         if (!waNumber) {
             Swal.fire({
@@ -849,17 +594,18 @@ $(document).ready(function () {
                 title: 'Nomor WA tidak valid',
                 text: 'Nomor WhatsApp pemohon tidak ditemukan atau tidak valid.'
             });
-            return;
+            return false;
         }
 
         const encoded = buildWaResponseMessage(row, alasan);
         const url = `https://wa.me/${waNumber}?text=${encoded}`;
         window.open(url, '_blank');
+        return true;
     }
 
 
     // ============================================================
-    // === Tombol Tolak Usulan (Kirim WA + Delete Data + CSRF) ===
+    // === Tombol Tolak Usulan (Audit Trail + WA Service / Fallback) ===
     // ============================================================
 
     $(document).on('click', '.btnTolakUsulan', function () {
@@ -871,56 +617,106 @@ $(document).ready(function () {
             input: 'textarea',
             inputPlaceholder: 'Tuliskan alasan tidak dapat diverifikasi...',
             showCancelButton: true,
-            confirmButtonText: 'Kirim WA',
+            confirmButtonText: 'Tolak Usulan',
             cancelButtonText: 'Batal',
+            confirmButtonColor: '#d33',
+            showLoaderOnConfirm: true,
+            allowOutsideClick: () => !Swal.isLoading(),
             inputValidator: value => {
-                if (!value) return 'Alasan wajib diisi.';
+                if (!value || !value.trim()) return 'Alasan wajib diisi.';
+            },
+            preConfirm: value => {
+                const alasan = String(value || '').trim();
+                const csrfName = $('#csrfToken').attr('name');
+                const csrfHash = $('#csrfToken').val();
+                const payload = { alasan: alasan };
+
+                if (csrfName && csrfHash) {
+                    payload[csrfName] = csrfHash;
+                }
+
+                return new Promise(resolve => {
+                    $.ajax({
+                        url: `/usulan-bansos/tolak/${id}`,
+                        type: 'POST',
+                        dataType: 'json',
+                        data: payload,
+                        success: function (res) {
+                            if (res && res.csrfToken) {
+                                $('#csrfToken').val(res.csrfToken);
+                            }
+
+                            if (!res || res.success !== true) {
+                                Swal.showValidationMessage((res && res.message) || 'Gagal menolak usulan.');
+                                resolve(false);
+                                return;
+                            }
+
+                            resolve({ res: res, alasan: alasan });
+                        },
+                        error: function (xhr) {
+                            const errJson = xhr && xhr.responseJSON ? xhr.responseJSON : null;
+                            if (errJson && errJson.csrfToken) {
+                                $('#csrfToken').val(errJson.csrfToken);
+                            }
+                            const errMsg = (errJson && errJson.message)
+                                ? errJson.message
+                                : `Status ${xhr.status || 500}: ${xhr.statusText || 'Terjadi kesalahan server'}`;
+                            Swal.showValidationMessage(errMsg);
+                            resolve(false);
+                        }
+                    });
+                });
             }
         }).then(result => {
-            if (!result.isConfirmed) return;
+            if (!result.isConfirmed || !result.value) return;
 
-            const alasan = result.value;
+            const res = result.value.res || {};
+            const alasan = result.value.alasan || '';
 
-            // 1. Kirim pesan WA
-            openWaResponse(row, alasan);
+            tableDraft.ajax.reload(null, false);
 
-            // 2. Ambil token CSRF dari input hidden
-            const csrfName = $('#csrfToken').attr('name');
-            const csrfHash = $('#csrfToken').val();
+            if (res.wa_sent === true) {
+                Swal.fire({
+                    icon: 'success',
+                    title: 'Usulan ditolak',
+                    text: 'Status penolakan tersimpan dan notifikasi WA telah dikirim ke pengusul.',
+                    timer: 2000,
+                    showConfirmButton: false
+                });
+                return;
+            }
 
-            // 3. Hapus usulan menggunakan AJAX + sertakan token
-            $.ajax({
-                url: `/usulan-bansos/delete/${id}`,
-                type: 'POST',
-                data: {
-                    [csrfName]: csrfHash
-                },
-                success: function (res) {
-
-                    // 4. Regenerasi token jika server mengirim token baru
-                    if (res.csrfToken) {
-                        $('#csrfToken').val(res.csrfToken);
-                    }
-
-                    tableDraft.ajax.reload(null, false);
-
-                    // 🚀 Hilangkan tombol OK, gunakan timer otomatis
-                    Swal.fire({
-                        icon: 'success',
-                        title: 'Usulan ditolak dan dihapus',
-                        text: 'Pesan WA telah disiapkan, dan data usulan telah dihapus.',
-                        timer: 2000,
-                        showConfirmButton: false
-                    });
-                },
-                error: function (xhr) {
-                    Swal.fire({
-                        icon: 'error',
-                        title: 'Gagal menghapus',
-                        text: `Status ${xhr.status}: ${xhr.statusText}`
-                    });
+            let fallbackUrl = res.wa_url || '';
+            if (!fallbackUrl && row) {
+                const waNum = formatWaNumber(row.nope || row.created_by_nope || '');
+                if (waNum) {
+                    fallbackUrl = `https://wa.me/${waNum}?text=${buildWaResponseMessage(row, alasan)}`;
                 }
-            });
+            }
+
+            if (fallbackUrl) {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Usulan ditolak (WA Otomatis Gagal)',
+                    text: res.wa_reason
+                        ? `Status penolakan tersimpan, namun WA otomatis gagal (${res.wa_reason}). Klik "Kirim WA Manual" untuk mengirim lewat WhatsApp.`
+                        : 'Status penolakan tersimpan, namun WA otomatis gagal. Klik "Kirim WA Manual" untuk mengirim lewat WhatsApp.',
+                    showCancelButton: true,
+                    confirmButtonText: 'Kirim WA Manual',
+                    cancelButtonText: 'Tutup'
+                }).then(waPrompt => {
+                    if (waPrompt.isConfirmed) {
+                        window.open(fallbackUrl, '_blank');
+                    }
+                });
+            } else {
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Usulan ditolak',
+                    text: 'Status penolakan tersimpan, namun nomor WhatsApp pengusul tidak tersedia.'
+                });
+            }
         });
     });
 
@@ -943,12 +739,23 @@ $(document).ready(function () {
 
             if (!result.isConfirmed) return;
 
+            const csrfName = $('#csrfToken').attr('name');
+            const csrfHash = $('#csrfToken').val();
+            const payload = {};
+            if (csrfName && csrfHash) {
+                payload[csrfName] = csrfHash;
+            }
+
             $.ajax({
                 url: '/usulan-bansos/delete/' + id,
-                type: 'DELETE',
+                type: 'POST',
                 dataType: 'json',
+                data: payload,
                 success: res => {
-                    if (res.success) {
+                    if (res && res.csrfToken) {
+                        $('#csrfToken').val(res.csrfToken);
+                    }
+                    if (res && res.success) {
                         // 🚀 Hilangkan tombol OK, gunakan timer otomatis
                         Swal.fire({
                             icon: 'success',
@@ -959,10 +766,17 @@ $(document).ready(function () {
                         });
                         tableDraft.ajax.reload(null, false);
                     } else {
-                        Swal.fire('Gagal', res.message, 'error');
+                        Swal.fire('Gagal', (res && res.message) || 'Gagal menghapus data.', 'error');
                     }
                 },
-                error: () => Swal.fire('Error', 'Gagal menghapus data.', 'error')
+                error: xhr => {
+                    const errJson = xhr && xhr.responseJSON ? xhr.responseJSON : null;
+                    if (errJson && errJson.csrfToken) {
+                        $('#csrfToken').val(errJson.csrfToken);
+                    }
+                    const msg = (errJson && errJson.message) || 'Gagal menghapus data.';
+                    Swal.fire('Error', msg, 'error');
+                }
             });
 
         });
@@ -1058,7 +872,7 @@ $(document).ready(function () {
 
     $('#btnResetFilter').on('click', function () {
         $('#filterProgram, #filterCreatedBy, #filterRW, #filterRT').val('');
-        
+
         // 🚀 Kunci: Kembalikan ke bulan dan tahun saat ini, bukan dikosongkan
         setDefaultPeriode();
 
@@ -1074,7 +888,7 @@ $(document).ready(function () {
 
         if (!rw) return;
 
-        $.get(`/usulan-bansos/rt-by-rw/${rw}`, function(res) {
+        $.get(`/usulan-bansos/rt-by-rw/${rw}`, function (res) {
             if (!res || res.error) return;
 
             res.rt.forEach(item => {
@@ -1084,6 +898,6 @@ $(document).ready(function () {
             });
         });
     });
-    
+
 
 });
