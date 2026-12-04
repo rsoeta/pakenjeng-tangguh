@@ -289,7 +289,30 @@ async function isLabelInputChecked(scope, lbl) {
   return false;
 }
 
-async function findOuterKronisLabel(kronisCard, target) {
+async function isModalOptionActive(modal, optionLbl) {
+  if (!optionLbl) return false;
+  const cls = (await optionLbl.getAttribute('class').catch(() => '')) || '';
+  if (/\boptions-active\b|\bactive\b|\bselected\b/i.test(cls)) {
+    return true;
+  }
+  return await isLabelInputChecked(modal, optionLbl);
+}
+
+async function isKronisModalTriggerLabel(lbl) {
+  if (!lbl) return false;
+  if (typeof lbl.locator === 'function') {
+    const hasIcon = (await lbl.locator('.vue-feather--chevron-down, svg').count().catch(() => 0)) > 0;
+    if (hasIcon) return true;
+  }
+  const forAttr = (await lbl.getAttribute('for').catch(() => '')) || '';
+  const norm = normalizeText(await lbl.innerText().catch(() => ''));
+  if (!forAttr && (norm === 'lainnya' || /^lainnya\s*\+?$/.test(norm))) {
+    return true;
+  }
+  return false;
+}
+
+async function findOuterKronisLabel(kronisCard, target, { allowRenderedLainnya = false } = {}) {
   const labelsLocator = kronisCard.locator('label');
   const count = await labelsLocator.count();
   const candidates = [];
@@ -300,8 +323,11 @@ async function findOuterKronisLabel(kronisCard, target) {
     const text = (await lbl.innerText().catch(() => '')).trim();
     const norm = normalizeText(text);
     if (!norm) continue;
-    // Tombol pembuka modal "Lainnya +" di kartu luar BUKAN checkbox jawaban "Lainnya"
-    if (norm === 'lainnya' || /^lainnya\s*\+?$/.test(norm)) continue;
+    // Tombol pembuka modal "Lainnya +" / "Lainnya ⌄" di kartu luar BUKAN checkbox jawaban "Lainnya"
+    if (norm === 'lainnya' || /^lainnya\s*\+?$/.test(norm)) {
+      if (!allowRenderedLainnya) continue;
+      if (await isKronisModalTriggerLabel(lbl)) continue;
+    }
     candidates.push({ lbl, text, norm });
   }
 
@@ -343,6 +369,10 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
   for (const penyakit of uniqueList) {
     if (normalizeText(penyakit) === 'tidak ada') continue;
     if (normalizeText(penyakit) === 'lainnya') {
+      const existingLainnya = await findOuterKronisLabel(kronisCard, 'Lainnya', { allowRenderedLainnya: true });
+      if (existingLainnya && (await isLabelInputChecked(page, existingLainnya))) {
+        continue;
+      }
       modalTargets.push('Lainnya');
       continue;
     }
@@ -388,25 +418,40 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
     try {
       const searchInput = modal.locator('input[placeholder^="Cari"]').first();
       const hasSearch = await searchInput.isVisible().catch(() => false);
+      const modalOptionLocator = modal.locator('label.options, label.options-active, label.checkbox.options, label.radio.options, label');
+      const modalFallbackLocator = modal.locator('.options, .options-active, li');
+      const findOptionInModal = async (target, timeoutMs) => {
+        let found = null;
+        const deadline = Date.now() + timeoutMs;
+        while (!found && Date.now() < deadline) {
+          found = await selectBestLabelOption(modalOptionLocator, target);
+          if (!found) {
+            found = await selectBestLabelOption(modalFallbackLocator, target);
+          }
+          if (!found) await pauseAction(page, 250);
+        }
+        return found;
+      };
       const unmatched = [];
 
       for (const target of modalTargets) {
-        if (hasSearch) {
+        // Cari langsung terlebih dahulu tanpa mengetik ke "Cari" karena 13 opsi Kronis sudah tampil langsung
+        let optionLbl = await findOptionInModal(target, 1200);
+
+        if (!optionLbl && hasSearch) {
           await searchInput.click().catch(() => {});
           await searchInput.fill('');
           await searchInput.pressSequentially(target, { delay: randomInt(25, 45) });
           await searchInput.dispatchEvent('input');
           await pauseAction(page, Math.max(300, actionDelay));
-        }
+          optionLbl = await findOptionInModal(target, 2500);
 
-        let optionLbl = null;
-        const optDeadline = Date.now() + 3500;
-        while (!optionLbl && Date.now() < optDeadline) {
-          optionLbl = await selectBestLabelOption(modal.locator('label.checkbox.options, label.radio.options, label'), target);
           if (!optionLbl) {
-            optionLbl = await selectBestLabelOption(modal.locator('.options, li'), target);
+            await searchInput.fill('').catch(() => {});
+            await searchInput.dispatchEvent('input').catch(() => {});
+            await pauseAction(page, Math.max(300, actionDelay));
+            optionLbl = await findOptionInModal(target, 1500);
           }
-          if (!optionLbl) await pauseAction(page, 250);
         }
 
         if (!optionLbl) {
@@ -414,8 +459,9 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
           continue;
         }
 
-        logInfo(`[Step 4] Memilih opsi modal Keluhan Kronis (${memberName || '-'}): "${target}"`);
-        if (!(await isLabelInputChecked(modal, optionLbl))) {
+        const alreadyActive = await isModalOptionActive(modal, optionLbl);
+        logInfo(`[Step 4] Memilih opsi modal Keluhan Kronis (${memberName || '-'}): "${target}" (active=${alreadyActive})`);
+        if (!alreadyActive) {
           await optionLbl.scrollIntoViewIfNeeded().catch(() => {});
           try {
             await optionLbl.click({ timeout: 4000 });
@@ -423,6 +469,22 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
             await optionLbl.evaluate((el) => el.click());
           }
           await pauseAction(page, 250);
+
+          let nowActive = await isModalOptionActive(modal, optionLbl);
+          if (!nowActive) {
+            await optionLbl.evaluate((el) => el.click()).catch(() => {});
+            await pauseAction(page, 250);
+            nowActive = await isModalOptionActive(modal, optionLbl);
+          }
+
+          const clsAfter = (await optionLbl.getAttribute('class').catch(() => '')) || '';
+          if (!nowActive && /\boptions\b/i.test(clsAfter)) {
+            logWarn(`[Step 4] Opsi "${target}" di modal Keluhan Kronis (${memberName || '-'}) gagal aktif (class="${clsAfter}").`);
+            await closeModalSafely();
+            throw new FailSafeError(
+              `Opsi "${target}" pada modal Keluhan Kesehatan Kronis (${memberName}) gagal menjadi aktif (class="${clsAfter}").`
+            );
+          }
         }
       }
 
@@ -479,24 +541,30 @@ export async function selectKronisInCard(page, kronisCard, penyakitList, actionD
   const tidakAdaChecked = tidakAdaLbl ? await isLabelInputChecked(page, tidakAdaLbl) : false;
 
   let anyOtherChecked = false;
-  const allOuterLabels = kronisCard.locator('label');
-  const outerCount = await allOuterLabels.count().catch(() => 0);
-  for (let i = 0; i < outerCount; i++) {
-    const lbl = allOuterLabels.nth(i);
-    if (!(await lbl.isVisible().catch(() => false))) continue;
-    const normTxt = normalizeText(await lbl.innerText().catch(() => ''));
-    if (!normTxt || normTxt === 'tidak ada') continue;
-    if (await isLabelInputChecked(page, lbl)) {
-      anyOtherChecked = true;
-      break;
+  const checkDeadline = Date.now() + 1500;
+  while (!anyOtherChecked) {
+    const allOuterLabels = kronisCard.locator('label');
+    const outerCount = await allOuterLabels.count().catch(() => 0);
+    for (let i = 0; i < outerCount; i++) {
+      const lbl = allOuterLabels.nth(i);
+      if (!(await lbl.isVisible().catch(() => false))) continue;
+      if (await isKronisModalTriggerLabel(lbl)) continue;
+      const normTxt = normalizeText(await lbl.innerText().catch(() => ''));
+      if (!normTxt || normTxt === 'tidak ada') continue;
+      if (await isLabelInputChecked(page, lbl)) {
+        anyOtherChecked = true;
+        break;
+      }
     }
-  }
-  if (!anyOtherChecked) {
-    const checkedBoxes = kronisCard.locator('input[type="checkbox"]:checked');
-    const checkedCount = await checkedBoxes.count().catch(() => 0);
-    if (checkedCount > (tidakAdaChecked ? 1 : 0)) {
-      anyOtherChecked = true;
+    if (!anyOtherChecked) {
+      const checkedBoxes = kronisCard.locator('input[type="checkbox"]:checked');
+      const checkedCount = await checkedBoxes.count().catch(() => 0);
+      if (checkedCount > (tidakAdaChecked ? 1 : 0)) {
+        anyOtherChecked = true;
+      }
     }
+    if (anyOtherChecked || Date.now() >= checkDeadline) break;
+    await pauseAction(page, 200);
   }
 
   if (!anyOtherChecked) {
