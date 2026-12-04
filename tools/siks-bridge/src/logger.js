@@ -41,11 +41,17 @@ export function formatHumanError(rawMsg) {
   if (/waitForEvent.*page|waiting for event "page"/i.test(raw)) {
     return 'Tab formulir BPS tidak kunjung terbuka dari SIKS-NG. Pastikan sesi login SIKS-NG aktif lalu coba ulang.';
   }
-  if (/locator\.waitFor.*Selanjutnya/i.test(raw)) {
+  if (/locator\.waitFor.*Selanjutnya/is.test(raw)) {
     return 'Tombol "Selanjutnya" pada formulir BPS belum muncul karena masih ada kolom wajib yang belum lengkap.';
   }
   if (/Timeout\s+\d+ms\s+exceeded|waitForSelector|locator\.waitFor/i.test(raw)) {
-    return 'Server SIKS-NG atau BPS terlalu lama merespons (batas waktu habis). Silakan Reset ke Antre dan coba beberapa saat lagi.';
+    const waitingMatch = raw.match(/waiting for\s+([^\r\n]+)/i);
+    const prefixLine = raw.split(/\r?\n/)[0].replace(/Timeout\s+\d+ms\s+exceeded\.?/i, '').trim();
+    const rawHint = (waitingMatch ? waitingMatch[1] : prefixLine).replace(/\s+/g, ' ').trim();
+    const cleanHint = rawHint.length > 80 ? `${rawHint.slice(0, 77)}...` : rawHint;
+    return cleanHint
+      ? `Server SIKS-NG atau BPS terlalu lama merespons (batas waktu habis: ${cleanHint}). Silakan Reset ke Antre dan coba beberapa saat lagi.`
+      : 'Server SIKS-NG atau BPS terlalu lama merespons (batas waktu habis). Silakan Reset ke Antre dan coba beberapa saat lagi.';
   }
   if (/Target page, context or browser has been closed|Target closed|Execution context was destroyed/i.test(raw)) {
     return 'Tab atau jendela browser tertutup sebelum pengisian selesai. Jangan menutup tab saat proses berjalan.';

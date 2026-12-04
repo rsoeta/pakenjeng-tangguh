@@ -2046,7 +2046,7 @@ export class BpsFormFiller {
       await getMemberSlideCards().first().waitFor({ state: 'visible', timeout: this.config.stepTimeoutMs }).catch(() => {});
 
       // Iterasi kartu anggota di carousel BPS (jangan ulangi kartu yang sudah diproses)
-      const maxCarouselPasses = 30;
+      const maxCarouselPasses = Math.max(30, anggotaList.length * 6);
       let emptyScrollSteps = 0;
       for (let pageIdx = 0; pageIdx < maxCarouselPasses; pageIdx++) {
         const slideCards = getMemberSlideCards();
@@ -2082,19 +2082,49 @@ export class BpsFormFiller {
             continue;
           }
 
+          if (count > 3) {
+            let clippedOutside = false;
+            try {
+              const vpBox = await page.locator('.carousel__viewport').first().boundingBox?.().catch(() => null);
+              const btnBox = await btn.boundingBox?.().catch(() => null);
+              if (vpBox && btnBox) {
+                const centerX = btnBox.x + btnBox.width / 2;
+                if (centerX < vpBox.x - 4 || centerX > vpBox.x + vpBox.width + 4) {
+                  clippedOutside = true;
+                }
+              }
+            } catch {
+              clippedOutside = false;
+            }
+            if (clippedOutside) {
+              continue;
+            }
+          }
+
+          await scrollCenter(btn);
+          let clickedMemberBtn = false;
+          try {
+            await btn.click({ timeout: 5000 });
+            clickedMemberBtn = true;
+          } catch {
+            try {
+              await btn.evaluate((el) => el.click(), { timeout: 3000 });
+              clickedMemberBtn = true;
+            } catch {
+              clickedMemberBtn = false;
+            }
+          }
+          if (!clickedMemberBtn) {
+            logWarn(`[Step 4] Gagal mengklik kartu carousel untuk ${matched.nama}; akan dicoba ulang pada pass berikutnya.`);
+            continue;
+          }
+
           logInfo(`[Step 4] Mengisi anggota carousel (${matchedIds.size + 1}): ${matched.nama}`);
           processedCardKeys.add(cardKey);
           if (cardIdentity.nama) processedCardNames.add(normalizeText(cardIdentity.nama));
           if (matched.nama) processedCardNames.add(normalizeText(matched.nama));
           matchedIds.add(memberIdKey);
           processedInPass++;
-
-          await scrollCenter(btn);
-          try {
-            await btn.click({ timeout: 5000 });
-          } catch {
-            await btn.evaluate((el) => el.click());
-          }
           await pauseAction(page, 600);
 
           if (!cardIdentity.nama) {
@@ -2192,6 +2222,11 @@ export class BpsFormFiller {
           if (page.url().includes('/ringkasan')) {
             return memberSyncs;
           }
+
+          if (count > 3) {
+            // Carousel vue3-carousel reset ke slide 0..2 setiap selesai menyimpan anggota
+            break;
+          }
         }
 
         if (page.url().includes('/ringkasan')) {
@@ -2199,6 +2234,11 @@ export class BpsFormFiller {
         }
         if (matchedIds.size >= anggotaList.length && anggotaList.length > 0) {
           break;
+        }
+
+        if (processedInPass > 0 && count > 3) {
+          emptyScrollSteps = 0;
+          continue;
         }
 
         emptyScrollSteps = processedInPass > 0 ? 0 : emptyScrollSteps + 1;
@@ -2216,7 +2256,7 @@ export class BpsFormFiller {
         try {
           await nextCarouselBtn.click({ timeout: 3000 });
         } catch {
-          await nextCarouselBtn.evaluate((el) => el.click());
+          await nextCarouselBtn.evaluate((el) => el.click(), { timeout: 3000 }).catch(() => {});
         }
         await pauseAction(page, 500);
       }
@@ -2305,15 +2345,22 @@ export class BpsFormFiller {
       }
     }
 
-    const waitForNextActionOrMore = async (timeoutMs = 6000) => {
-      const deadline = Date.now() + timeoutMs;
+    const waitForNextActionOrMore = async (timeoutMs = 10000) => {
+      const startedAt = Date.now();
+      const deadline = startedAt + timeoutMs;
       while (Date.now() < deadline) {
         if (page.url().includes('/ringkasan')) return { ringkasan: true };
         const moreCard = await findVisibleCard(page, /apakah ada anggota keluarga lain/i, 200);
         if (moreCard) return { moreCard };
         const simpanVisible = await page.locator('button:has-text("Simpan Data")').first().isVisible().catch(() => false);
-        const nextVisible = await page.locator('button:has-text("Selanjutnya")').last().isVisible().catch(() => false);
-        if (simpanVisible || nextVisible) return { ready: true };
+        if (simpanVisible) return { ready: true };
+        if (Date.now() - startedAt >= 1200) {
+          const memberStillOpen = Boolean(await findVisibleCard(page, /dimana keberadaan|status keberadaan/i, 120));
+          const nextVisible =
+            !memberStillOpen &&
+            (await page.locator('button:has-text("Selanjutnya")').last().isVisible().catch(() => false));
+          if (nextVisible) return { ready: true };
+        }
         await pauseAction(page, 250);
       }
       return {};
@@ -2350,7 +2397,7 @@ export class BpsFormFiller {
       }
     };
 
-    const afterState = await waitForNextActionOrMore(6000);
+    const afterState = await waitForNextActionOrMore(10000);
     if (afterState.moreCard) {
       await clickTidakOnMoreCard(afterState.moreCard);
       const readyAfterFirst = await waitForStep4SubmitReady(3500);
@@ -2360,6 +2407,16 @@ export class BpsFormFiller {
           logWarn('[Step 4] Tombol Simpan Data/Selanjutnya belum muncul setelah pilih Tidak; mengulang klik Tidak.');
           await clickTidakOnMoreCard(retryCard);
           await waitForStep4SubmitReady(3000);
+        }
+      }
+    } else if (!page.url().includes('/ringkasan')) {
+      const hasSimpanPre = await page.locator('button:has-text("Simpan Data")').first().isVisible().catch(() => false);
+      const hasNextPre = await page.locator('button:has-text("Selanjutnya")').last().isVisible().catch(() => false);
+      if (!hasSimpanPre && !hasNextPre) {
+        const lateMoreCard = await findVisibleCard(page, /apakah ada anggota keluarga lain/i, 2000);
+        if (lateMoreCard) {
+          await clickTidakOnMoreCard(lateMoreCard);
+          await waitForStep4SubmitReady(3500);
         }
       }
     }

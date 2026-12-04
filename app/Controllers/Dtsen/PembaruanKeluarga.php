@@ -3364,7 +3364,7 @@ class PembaruanKeluarga extends BaseController
             $lines[] = "• Daftar Submitted: {$submittedUrl}";
         }
         $lines[] = '';
-        $lines[] = '_(Notifikasi otomatis SINDEN — tidak perlu dibalas)_';
+        $lines[] = '_(Notifikasi SINDEN — bila ada yang kurang dipahami atau perlu dibantu, silakan balas pesan ini agar kita diskusikan di sini.)_';
 
         return implode("\n", $lines);
     }
