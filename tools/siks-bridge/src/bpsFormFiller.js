@@ -1512,11 +1512,28 @@ export class BpsFormFiller {
       }
     }
 
-    // 4. Perkiraan harga sewa/bulan & luas lantai
+    // 4. Perkiraan harga sewa/bulan (termasuk redaksi Kontrak/Sewa) & luas lantai
     const sewaVal = parseNumber(k.perkiraan_harga_sewa);
-    if (sewaVal > 0) {
-      const sewaCard = await findVisibleCard(page, /perkiraan harga sewa/i, 3000);
-      if (sewaCard) await fillTextAndSave(page, sewaCard, sewaVal, 0, d);
+    const sewaCard = await findVisibleCard(
+      page,
+      /perkiraan harga sewa|harga kontrak\s*\/\s*sewa|harga sewa bangunan/i,
+      3000
+    );
+    if (sewaCard) {
+      if (sewaVal > 0) {
+        await fillTextAndSave(page, sewaCard, sewaVal, 0, d);
+      } else {
+        const existingSewa = await sewaCard
+          .locator('input:not([type="radio"]):not([type="checkbox"]):not([type="file"])')
+          .first()
+          .inputValue()
+          .catch(() => '');
+        if (String(existingSewa).trim() === '') {
+          throw new FailSafeError(
+            'Step 2 (Keterangan Perumahan): Perkiraan Sewa/Bulan (Nilai Bangunan) belum terisi di Tab Rumah SINDEN.'
+          );
+        }
+      }
     }
 
     const luasVal = parseDecimal(k.luas_lantai);
