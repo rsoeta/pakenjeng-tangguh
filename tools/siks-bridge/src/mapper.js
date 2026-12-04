@@ -386,6 +386,8 @@ export function mapStatusPekerjaan(val) {
   return raw;
 }
 
+const LEGACY_EMPTY_SENTINELS = new Set(['0', '-', 'none', 'null', 'belum ditentukan', 'blm ditentukan']);
+
 export function mapPenyakitKronis(raw) {
   const items = splitMultiList(raw);
   if (items.length === 0) return ['Tidak Ada'];
@@ -393,7 +395,7 @@ export function mapPenyakitKronis(raw) {
   const out = [];
   for (const item of items) {
     const norm = normalizeText(item);
-    if (!norm) continue;
+    if (!norm || LEGACY_EMPTY_SENTINELS.has(norm)) continue;
     if (norm === 'tidak ada') return ['Tidak Ada'];
     if (norm.includes('hipertensi')) {
       out.push('Hipertensi (tekanan darah tinggi)');
@@ -450,7 +452,18 @@ export function mapDisabilitasFlags(raw) {
 
   for (const item of items) {
     const norm = normalizeText(item);
-    if (!norm || norm === 'tidak' || norm === 'tidak ada' || norm === 'normal') continue;
+    if (
+      !norm ||
+      LEGACY_EMPTY_SENTINELS.has(norm) ||
+      norm === 'tidak' ||
+      norm === 'tidak ada' ||
+      norm === 'normal' ||
+      norm === 'tidak disabilitas' ||
+      norm === 'bukan disabilitas' ||
+      norm === 'tidak menyandang'
+    ) {
+      continue;
+    }
     if (norm.includes('ganda') || norm.includes('multi')) {
       flags.unmapped.push(item);
       continue;

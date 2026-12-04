@@ -167,6 +167,20 @@ test('mapping penyakit kronis & disabilitas aman (flag unmapped)', () => {
     ]
   );
 
+  assert.deepEqual(mapPenyakitKronis('0'), ['Tidak Ada']);
+
+  const noneZero = mapDisabilitasFlags('0');
+  assert.equal(noneZero.fisik, false);
+  assert.equal(noneZero.mental, false);
+  assert.equal(noneZero.intelektual, false);
+  assert.equal(noneZero.netra, false);
+  assert.equal(noneZero.rungu, false);
+  assert.equal(noneZero.wicara, false);
+  assert.deepEqual(noneZero.unmapped, []);
+
+  assert.deepEqual(mapDisabilitasFlags(0).unmapped, []);
+  assert.deepEqual(mapDisabilitasFlags(['0', '-', 'Belum ditentukan', 'Tidak menyandang']).unmapped, []);
+
   const multi = mapDisabilitasFlags(['Fisik', 'Sensorik Ganda/Multi']);
   assert.equal(multi.fisik, true);
   assert.deepEqual(multi.unmapped, ['Sensorik Ganda/Multi']);
