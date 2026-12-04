@@ -3,7 +3,7 @@
  * Version: 1.0.0
  */
 
-const CACHE_NAME = 'sinden-cache-v1.0.3';
+const CACHE_NAME = 'sinden-cache-v1.0.4';
 
 // Aset statis inti yang dicache saat instalasi
 const CORE_ASSETS = [

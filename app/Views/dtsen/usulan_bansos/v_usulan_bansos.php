@@ -860,8 +860,8 @@
     });
 </script>
 
-<script src="<?= base_url('assets/js/usulan_bansos/usulan_bansos.deadline.js'); ?>"></script>
-<script src="<?= base_url('assets/js/usulan_bansos/usulan_bansos.table.js'); ?>"></script>
-<script src="<?= base_url('assets/js/usulan_bansos/usulan_bansos.form.js'); ?>"></script>
+<script src="<?= base_url('assets/js/usulan_bansos/usulan_bansos.deadline.js'); ?>?v=<?= @filemtime(FCPATH . 'assets/js/usulan_bansos/usulan_bansos.deadline.js') ?: '1'; ?>"></script>
+<script src="<?= base_url('assets/js/usulan_bansos/usulan_bansos.table.js'); ?>?v=<?= @filemtime(FCPATH . 'assets/js/usulan_bansos/usulan_bansos.table.js') ?: '1'; ?>"></script>
+<script src="<?= base_url('assets/js/usulan_bansos/usulan_bansos.form.js'); ?>?v=<?= @filemtime(FCPATH . 'assets/js/usulan_bansos/usulan_bansos.form.js') ?: '1'; ?>"></script>
 
 <?= $this->endSection(); ?>

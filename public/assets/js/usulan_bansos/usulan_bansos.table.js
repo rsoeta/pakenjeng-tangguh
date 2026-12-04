@@ -557,6 +557,20 @@ $(document).ready(function () {
     function buildWaResponseMessage(row, alasan) {
         if (!row) return '';
 
+        const hariIndoList = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+        const bulanIndoList = [
+            'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+            'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+        ];
+
+        const now = new Date();
+        const hariIndo = hariIndoList[now.getDay()];
+        const tgl = String(now.getDate()).padStart(2, '0');
+        const bln = bulanIndoList[now.getMonth()];
+        const thn = now.getFullYear();
+        const jam = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} WIB`;
+        const tanggalLengkap = `${hariIndo}, ${tgl} ${bln} ${thn}, ${jam}`;
+
         // Format tanggal created_at → "Desember 2025" (aman lintas browser)
         let periode = '-';
         if (row.created_at) {
@@ -567,19 +581,27 @@ $(document).ready(function () {
             }
         }
 
+        const pengusul = row.created_by_name || '-';
         const bansos = row.dbj_nama_bansos || '-';
         const nama = row.nama || '-';
         const nik = row.nik || '-';
+        const alasanQuoted = String(alasan || '').replace(/\r\n|\r|\n/g, '\n> ');
 
         const message = [
-            'Assalamualaikum..',
-            `Dengan ini kami informasikan bahwa Usulan Program *${bansos}* Periode *${periode}* atas nama *${nama}* (NIK ${nik}) tidak dapat diproses ke tahap verifikasi.`,
+            '== SINDEN System ==',
+            '⚠️ *Notifikasi Penolakan Usulan Bansos*',
             '',
-            `Alasan: *${alasan}*.`,
+            `Halo ${pengusul},`,
             '',
-            'Demikian kami sampaikan. Atas perhatian dan pemahamannya, kami ucapkan terima kasih.',
+            'Usulan atas nama:',
+            `> Nama   : *${nama}*`,
+            `> NIK    : ${nik}`,
+            `> Program: ${bansos}`,
+            `> Periode: ${periode}`,
+            '> Status : *Ditolak*',
+            `> Alasan : *${alasanQuoted}*`,
             '',
-            '> _SINDEN System_'
+            `*_Waktu: ${tanggalLengkap}_*`
         ].join('\n');
 
         return encodeURIComponent(message);

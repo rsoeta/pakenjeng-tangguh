@@ -1157,6 +1157,16 @@ class UsulanBansos extends Controller
         $wa = new \App\Libraries\WaService();
         $nomorWA = $wa->normalizeNumber((string) ($usulan['created_by_nope'] ?? ''));
 
+        $hari = [
+            'Sunday'    => 'Minggu',
+            'Monday'    => 'Senin',
+            'Tuesday'   => 'Selasa',
+            'Wednesday' => 'Rabu',
+            'Thursday'  => 'Kamis',
+            'Friday'    => 'Jumat',
+            'Saturday'  => 'Sabtu'
+        ];
+
         $bulanIndo = [
             1 => 'Januari',
             2 => 'Februari',
@@ -1172,6 +1182,15 @@ class UsulanBansos extends Controller
             12 => 'Desember',
         ];
 
+        $now      = date('Y-m-d H:i:s');
+        $hariIndo = $hari[date('l', strtotime($now))];
+        $tgl      = date('d', strtotime($now));
+        $bln      = $bulanIndo[intval(date('m', strtotime($now)))];
+        $thn      = date('Y', strtotime($now));
+        $jam      = date('H:i', strtotime($now)) . ' WIB';
+
+        $tanggalLengkap = "{$hariIndo}, {$tgl} {$bln} {$thn}, {$jam}";
+
         $periode = '-';
         if (!empty($usulan['created_at'])) {
             $ts = strtotime((string) $usulan['created_at']);
@@ -1180,15 +1199,23 @@ class UsulanBansos extends Controller
             }
         }
 
-        $bansos = $usulan['dbj_nama_bansos'] ?? '-';
-        $nama   = $usulan['nama'] ?? '-';
-        $nik    = $usulan['nik'] ?? '-';
+        $pengusul     = $usulan['created_by_name'] ?? '-';
+        $bansos       = $usulan['dbj_nama_bansos'] ?? '-';
+        $nama         = $usulan['nama'] ?? '-';
+        $nik          = $usulan['nik'] ?? '-';
+        $alasanQuoted = preg_replace('/\r\n|\r|\n/', "\n> ", $alasan);
 
-        $pesan = "Assalamualaikum..\n"
-            . "Dengan ini kami informasikan bahwa Usulan Program *{$bansos}* Periode *{$periode}* atas nama *{$nama}* (NIK {$nik}) tidak dapat diproses ke tahap verifikasi.\n\n"
-            . "Alasan: *{$alasan}*.\n\n"
-            . "Demikian kami sampaikan. Atas perhatian dan pemahamannya, kami ucapkan terima kasih.\n\n"
-            . "> _SINDEN System_";
+        $pesan = "== SINDEN System ==\n"
+            . "⚠️ *Notifikasi Penolakan Usulan Bansos*\n\n"
+            . "Halo {$pengusul},\n\n"
+            . "Usulan atas nama:\n"
+            . "> Nama   : *{$nama}*\n"
+            . "> NIK    : {$nik}\n"
+            . "> Program: {$bansos}\n"
+            . "> Periode: {$periode}\n"
+            . "> Status : *Ditolak*\n"
+            . "> Alasan : *{$alasanQuoted}*\n\n"
+            . "*_Waktu: {$tanggalLengkap}_*";
 
         $waUrl = $nomorWA !== '' ? ('https://wa.me/' . $nomorWA . '?text=' . rawurlencode($pesan)) : null;
 
