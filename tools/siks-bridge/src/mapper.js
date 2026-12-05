@@ -857,7 +857,7 @@ export function matchUsulanBansosModalRow(rows, target = {}) {
 
   const enriched = list.map((row, idx) => {
     const rawText = String(row?.text || '');
-    const prefixMatch = String(row?.nikPrefix12 || rawText).match(/\b(\d{12})(?:\*+|\d{4})?\b/);
+    const prefixMatch = String(row?.nikPrefix12 || rawText).match(/\b(\d{12})(?:\*+|\d{4})?/);
     const nikPrefix12 = String(row?.nikPrefix12 || (prefixMatch ? prefixMatch[1] : '')).replace(/\D+/g, '').slice(0, 12);
     const nama = normalizeText(row?.nama || '');
     const tglLahir = normalizeDobDmy(row?.tglLahir || row?.tanggal_lahir || '') || normalizeDobDmy((rawText.match(/\b(\d{2}-\d{2}-\d{4})\b/) || [])[1] || '');

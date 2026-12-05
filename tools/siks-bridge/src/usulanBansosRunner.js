@@ -123,7 +123,9 @@ async function main() {
       }
     } catch (err) {
       if (err instanceof UsulanBansosHoldError) {
-        const shot = await saveScreenshot(siksPage, `usulan_bansos_hold_${item.nik || item.usulan_id}`).catch(() => '');
+        const shot =
+          err.screenshot ||
+          (await saveScreenshot(siksPage, `usulan_bansos_hold_${item.nik || item.usulan_id}`).catch(() => ''));
         await sinden.updateUsulanBansosStatus(item.usulan_id, 'hold_manual', err.message).catch(() => {});
         appendUsulanBansosCsv({
           usulan_id: item.usulan_id,

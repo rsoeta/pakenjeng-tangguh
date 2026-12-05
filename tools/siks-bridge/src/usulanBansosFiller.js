@@ -2,9 +2,10 @@ import { saveScreenshot, logInfo, logWarn } from './logger.js';
 import { mapProgramUsulanBansos, matchUsulanBansosModalRow, normalizeText } from './mapper.js';
 
 export class UsulanBansosHoldError extends Error {
-  constructor(message) {
+  constructor(message, screenshot = '') {
     super(message);
     this.name = 'UsulanBansosHoldError';
+    this.screenshot = screenshot || '';
   }
 }
 
@@ -261,7 +262,68 @@ export class UsulanBansosFiller {
     );
   }
 
+  async captureHoldAndReset(page, cleanNik, message) {
+    const shot = await saveScreenshot(page, `usulan_bansos_hold_${cleanNik || 'unknown'}`).catch(() => '');
+    await this.resetSearchPage(page).catch(() => {});
+    throw new UsulanBansosHoldError(message, shot);
+  }
+
+  async scrollSearchResultRight(page) {
+    if (typeof page?.evaluate !== 'function') return;
+    await page
+      .evaluate(() => {
+        const selectors = ['.MuiDataGrid-virtualScroller', '.MuiTableContainer-root', '[role="grid"]'];
+        for (const sel of selectors) {
+          for (const el of document.querySelectorAll(sel)) {
+            if (el && el.scrollWidth > el.clientWidth) {
+              el.scrollLeft = el.scrollWidth;
+            }
+          }
+        }
+      })
+      .catch(() => {});
+  }
+
+  async isSearchLoading(page, cariBtn) {
+    try {
+      if (cariBtn && (await cariBtn.isDisabled().catch(() => false))) {
+        return true;
+      }
+      if (cariBtn && typeof cariBtn.getAttribute === 'function') {
+        const cls = String((await cariBtn.getAttribute('class').catch(() => '')) || '');
+        if (cls.includes('MuiLoadingButton-loading')) return true;
+      }
+      const spinner = page.locator('.MuiCircularProgress-root').first();
+      if (spinner && typeof spinner.isVisible === 'function' && (await spinner.isVisible().catch(() => false))) {
+        return true;
+      }
+    } catch {
+      // Abaikan jika mock tidak mendukung seluruh selector loading
+    }
+    return false;
+  }
+
   async extractModalMemberRows(dialog) {
+    let headerNamaIdx = -1;
+    let headerNikIdx = -1;
+    let headerTglIdx = -1;
+
+    try {
+      const ths = dialog.locator('table thead th');
+      const thCount = typeof ths?.count === 'function' ? await ths.count().catch(() => 0) : 0;
+      for (let h = 0; h < thCount; h++) {
+        const thText = normalizeText(await ths.nth(h).innerText().catch(() => '')).toUpperCase();
+        if (!thText) continue;
+        if (headerNamaIdx < 0 && thText.includes('NAMA')) headerNamaIdx = h;
+        if (headerNikIdx < 0 && /\bNIK\b/.test(thText)) headerNikIdx = h;
+        if (headerTglIdx < 0 && (thText.includes('TGL') || thText.includes('TANGGAL')) && thText.includes('LAHIR')) {
+          headerTglIdx = h;
+        }
+      }
+    } catch {
+      // Gunakan fallback berbasis tdCount bila thead tidak tersedia
+    }
+
     const trs = dialog.locator('table tbody tr');
     const count = await trs.count().catch(() => 0);
     const rows = [];
@@ -271,15 +333,27 @@ export class UsulanBansosFiller {
       const rawText = (await tr.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
       if (!rawText) continue;
 
+      const chk = tr.locator('input[type="checkbox"]').first();
+      const hasCheckbox = (await chk.count().catch(() => 0)) > 0;
+
       const tds = tr.locator('td');
       const tdCount = await tds.count().catch(() => 0);
-      const nama = tdCount >= 2 ? (await tds.nth(1).innerText().catch(() => '')).trim() : '';
-      const nikCell = tdCount >= 3 ? (await tds.nth(2).innerText().catch(() => '')).trim() : rawText;
-      const tglLahir = tdCount >= 5 ? (await tds.nth(4).innerText().catch(() => '')).trim() : '';
+      const namaIdx = headerNamaIdx >= 0 ? headerNamaIdx : tdCount >= 6 ? 2 : 1;
+      const nikIdx = headerNikIdx >= 0 ? headerNikIdx : tdCount >= 6 ? 3 : 2;
+      const tglIdx = headerTglIdx >= 0 ? headerTglIdx : tdCount >= 6 ? 5 : 4;
 
-      const prefixMatch = String(nikCell || rawText).match(/\b(\d{12})(?:\*+|\d{4})?\b/);
-      const chk = tr.locator('input[type="checkbox"]').first();
-      const disabled = (await chk.count().catch(() => 0)) > 0 ? await chk.isDisabled().catch(() => false) : false;
+      const nama = tdCount > namaIdx ? (await tds.nth(namaIdx).innerText().catch(() => '')).trim() : '';
+      const nikCell = tdCount > nikIdx ? (await tds.nth(nikIdx).innerText().catch(() => '')).trim() : rawText;
+      const tglLahir = tdCount > tglIdx ? (await tds.nth(tglIdx).innerText().catch(() => '')).trim() : '';
+
+      const prefixMatch =
+        String(nikCell || '').match(/\b(\d{12})(?:\*+|\d{4})?/) ||
+        String(rawText || '').match(/\b(\d{12})(?:\*+|\d{4})?/);
+
+      // Abaikan baris placeholder / loading sebelum data anggota asli muncul
+      if (!hasCheckbox && !prefixMatch) continue;
+
+      const disabled = hasCheckbox ? await chk.isDisabled().catch(() => false) : false;
 
       rows.push({
         index: i,
@@ -294,6 +368,20 @@ export class UsulanBansosFiller {
     }
 
     return rows;
+  }
+
+  async waitForModalMemberRows(modalDialog, page, timeoutMs = 8000) {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    while (true) {
+      const rows = await this.extractModalMemberRows(modalDialog);
+      if (rows.length > 0) {
+        return rows;
+      }
+      if (Date.now() >= deadline) {
+        return [];
+      }
+      await page.waitForTimeout(250);
+    }
   }
 
   async findProgramCheckbox(dialog, targetProgram) {
@@ -363,16 +451,28 @@ export class UsulanBansosFiller {
       const errDialog = page.locator('.MuiDialog-root').filter({ hasText: /Peringatan|Gagal|Error|SV-/i }).first();
       if (await errDialog.isVisible().catch(() => false)) {
         const errText = (await errDialog.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
-        await this.resetSearchPage(page);
-        throw new UsulanBansosHoldError(errText || `NIK ${maskedNik} ditolak oleh SIKS-NG saat pencarian.`);
+        await this.captureHoldAndReset(
+          page,
+          cleanNik,
+          errText || `NIK ${maskedNik} ditolak oleh SIKS-NG saat pencarian.`
+        );
       }
 
       const resetVisible = await page.locator('button:has-text("Reset")').first().isVisible().catch(() => false);
-      const cariDisabled = await cariBtn.isDisabled().catch(() => false);
-      if (resetVisible && !cariDisabled) {
+      if (resetVisible) {
+        await this.scrollSearchResultRight(page);
+        const btnAfterScroll = page.locator('button:has-text("Usulkan")').first();
+        if (await btnAfterScroll.isVisible().catch(() => false)) {
+          usulkanMainBtn = btnAfterScroll;
+          break;
+        }
+      }
+
+      const stillLoading = await this.isSearchLoading(page, cariBtn);
+      if (resetVisible && !stillLoading) {
         if (!resetSeenWithoutUsulkanSince) {
           resetSeenWithoutUsulkanSince = Date.now();
-        } else if (Date.now() - resetSeenWithoutUsulkanSince >= 1500) {
+        } else if (Date.now() - resetSeenWithoutUsulkanSince >= 2500) {
           break;
         }
       } else {
@@ -383,8 +483,9 @@ export class UsulanBansosFiller {
     }
 
     if (!usulkanMainBtn) {
-      await this.resetSearchPage(page);
-      throw new UsulanBansosHoldError(
+      await this.captureHoldAndReset(
+        page,
+        cleanNik,
         `NIK ${maskedNik} (${item?.nama || '-'}) tidak ditemukan atau tidak tersedia tombol Usulkan di SIKS-NG.`
       );
     }
@@ -400,24 +501,25 @@ export class UsulanBansosFiller {
     try {
       await modalDialog.waitFor({ state: 'visible', timeout: 8000 });
     } catch {
-      await this.resetSearchPage(page);
-      throw new UsulanBansosHoldError('Modal Pengusulan Bansos di SIKS-NG tidak terbuka.');
+      await this.captureHoldAndReset(page, cleanNik, 'Modal Pengusulan Bansos di SIKS-NG tidak terbuka.');
     }
 
     try {
       // 3. Cari & centang perwakilan warga pada tabel Daftar Anggota Keluarga
-      const rows = await this.extractModalMemberRows(modalDialog);
+      const rows = await this.waitForModalMemberRows(modalDialog, page, 8000);
       const { matched, reason } = matchUsulanBansosModalRow(rows, item);
       if (!matched) {
-        await this.resetSearchPage(page);
-        throw new UsulanBansosHoldError(
+        await this.captureHoldAndReset(
+          page,
+          cleanNik,
           `Warga "${item?.nama || '-'}" (${maskedNik}) tidak ditemukan pada tabel Daftar Anggota Keluarga di SIKS-NG (${reason}).`
         );
       }
 
       if (matched.disabled) {
-        await this.resetSearchPage(page);
-        throw new UsulanBansosHoldError(
+        await this.captureHoldAndReset(
+          page,
+          cleanNik,
           `Anggota "${item?.nama || '-'}" (${maskedNik}) tidak dapat dipilih sebagai perwakilan bansos di SIKS-NG (checkbox nonaktif).`
         );
       }
@@ -430,8 +532,9 @@ export class UsulanBansosFiller {
         await page.waitForTimeout(200);
       }
       if (!(await matched.checkbox.isChecked().catch(() => false))) {
-        await this.resetSearchPage(page);
-        throw new UsulanBansosHoldError(
+        await this.captureHoldAndReset(
+          page,
+          cleanNik,
           `Gagal mencentang perwakilan "${item?.nama || '-'}" (${maskedNik}) di modal SIKS-NG.`
         );
       }
@@ -439,15 +542,17 @@ export class UsulanBansosFiller {
       // 4. Centang Jenis Bansos (PKH / SEMBAKO)
       const progCheckbox = await this.findProgramCheckbox(modalDialog, targetProgram);
       if (!progCheckbox) {
-        await this.resetSearchPage(page);
-        throw new UsulanBansosHoldError(
+        await this.captureHoldAndReset(
+          page,
+          cleanNik,
           `Pilihan program "${targetProgram}" tidak ditemukan pada modal Pengusulan Bansos SIKS-NG.`
         );
       }
 
       if (await progCheckbox.isDisabled().catch(() => false)) {
-        await this.resetSearchPage(page);
-        throw new UsulanBansosHoldError(
+        await this.captureHoldAndReset(
+          page,
+          cleanNik,
           `Pilihan program "${targetProgram}" nonaktif (disabled) untuk ${item?.nama || maskedNik} di SIKS-NG.`
         );
       }
@@ -460,8 +565,11 @@ export class UsulanBansosFiller {
         await page.waitForTimeout(200);
       }
       if (!(await progCheckbox.isChecked().catch(() => false))) {
-        await this.resetSearchPage(page);
-        throw new UsulanBansosHoldError(`Gagal mencentang program "${targetProgram}" di modal SIKS-NG.`);
+        await this.captureHoldAndReset(
+          page,
+          cleanNik,
+          `Gagal mencentang program "${targetProgram}" di modal SIKS-NG.`
+        );
       }
 
       // Pastikan tombol Usulkan di dalam modal aktif
@@ -480,8 +588,9 @@ export class UsulanBansosFiller {
       }
 
       if (!isSubmitEnabled) {
-        await this.resetSearchPage(page);
-        throw new UsulanBansosHoldError(
+        await this.captureHoldAndReset(
+          page,
+          cleanNik,
           `Tombol "Usulkan" tetap nonaktif setelah memilih ${item?.nama || maskedNik} & ${targetProgram}.`
         );
       }
@@ -509,8 +618,7 @@ export class UsulanBansosFiller {
       try {
         await confirmDialog.waitFor({ state: 'visible', timeout: 8000 });
       } catch {
-        await this.resetSearchPage(page);
-        throw new UsulanBansosHoldError('Dialog konfirmasi "Ya, lanjutkan" SIKS-NG tidak muncul.');
+        await this.captureHoldAndReset(page, cleanNik, 'Dialog konfirmasi "Ya, lanjutkan" SIKS-NG tidak muncul.');
       }
 
       await confirmDialog.locator('button:has-text("Ya, lanjutkan")').last().click();
@@ -574,7 +682,9 @@ export class UsulanBansosFiller {
         screenshot,
       };
     } catch (err) {
-      await this.resetSearchPage(page).catch(() => {});
+      if (!(err instanceof UsulanBansosHoldError)) {
+        await this.resetSearchPage(page).catch(() => {});
+      }
       throw err;
     }
   }

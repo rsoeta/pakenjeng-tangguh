@@ -501,3 +501,314 @@ test('UsulanBansosFiller.ensureUsulanBansosPage membuka tab baru ke siks.kemenso
   assert.equal(page, newSiksPage);
   assert.equal(sindenTouched, false, 'Tab SINDEN tidak boleh dinavigasi atau diambil alih');
 });
+
+test('extractModalMemberRows membaca tabel 9 kolom SIKS-NG dengan PERWAKILAN BANSOS terisi & memproses IIT hingga sukses', async () => {
+  const headers = [
+    'PILIH',
+    'PERWAKILAN BANSOS',
+    'NAMA PENERIMA',
+    'NIK',
+    'HUBUNGAN KELUARGA',
+    'TGL LAHIR',
+    'TEMPAT LAHIR',
+    'USIA',
+    'PEKERJAAN',
+  ];
+  const filler = new UsulanBansosFiller({ stepTimeoutMs: 5000 });
+  const basePage = createMockSiksUsulanPage();
+  const baseDlgLocator = basePage.locator('.MuiDialog-root');
+
+  let checkedIit = false;
+  const trNode = {
+    innerText: async () => 'SEMBAKO IIT 320533540261****** content_copy Kepala Keluarga 14-02-1961 GARUT 65 Tahun Belum ditentukan',
+    locator: (sel) => {
+      if (sel === 'td') {
+        const cells = [
+          '',
+          'SEMBAKO',
+          'IIT',
+          '320533540261****** content_copy',
+          'Kepala Keluarga',
+          '14-02-1961',
+          'GARUT',
+          '65 Tahun',
+          'Belum ditentukan',
+        ];
+        return {
+          count: async () => cells.length,
+          nth: (idx) => ({ innerText: async () => cells[idx] || '' }),
+        };
+      }
+      if (sel === 'input[type="checkbox"]') {
+        const chk = {
+          count: async () => 1,
+          isDisabled: async () => false,
+          isChecked: async () => checkedIit,
+          scrollIntoViewIfNeeded: async () => {},
+          check: async () => {
+            checkedIit = true;
+            basePage._events.push('member_check:IIT');
+          },
+          click: async () => {
+            checkedIit = true;
+          },
+          first: () => chk,
+        };
+        return chk;
+      }
+      return { count: async () => 0 };
+    },
+  };
+
+  const mockDialog9Cols = {
+    locator: (sel) => {
+      if (sel === 'table thead th') {
+        return {
+          count: async () => headers.length,
+          nth: (h) => ({ innerText: async () => headers[h] }),
+        };
+      }
+      if (sel === 'table tbody tr') {
+        return {
+          count: async () => 1,
+          nth: () => trNode,
+        };
+      }
+      return baseDlgLocator.first().locator(sel);
+    },
+  };
+
+  const extracted = await filler.extractModalMemberRows(mockDialog9Cols);
+  assert.equal(extracted.length, 1);
+  assert.equal(extracted[0].nama, 'IIT');
+  assert.equal(extracted[0].nikPrefix12, '320533540261');
+  assert.equal(extracted[0].tglLahir, '14-02-1961');
+
+  // Pastikan juga jalan penuh via processItem
+  let searched = false;
+  let usulkanAvail = false;
+  let modalOpen = false;
+  let checkedProg = false;
+  const fullPage = {
+    waitForTimeout: async () => {},
+    screenshot: async () => {},
+    isClosed: () => false,
+    locator: (sel) => {
+      if (sel === '.MuiFormControl-root') {
+        const inp = { isVisible: async () => true, click: async () => {}, fill: async () => {}, first: () => inp };
+        return { filter: () => ({ first: () => ({ locator: () => inp }) }) };
+      }
+      if (sel === '.MuiDialog-root') {
+        const makeNode = (kind) => ({
+          isVisible: async () => (kind === 'main' ? modalOpen : false),
+          waitFor: async ({ state } = {}) => {
+            if (state === 'visible' && !modalOpen) throw new Error('not visible');
+          },
+          innerText: async () => (kind === 'main' ? 'Pengusulan Bansos Daftar Anggota Keluarga PILIH PERWAKILAN BANSOS' : ''),
+          locator: (innerSel) => {
+            if (innerSel === 'table thead th') {
+              return { count: async () => headers.length, nth: (h) => ({ innerText: async () => headers[h] }) };
+            }
+            if (innerSel === 'table tbody tr') {
+              return { count: async () => (modalOpen ? 1 : 0), nth: () => trNode };
+            }
+            if (innerSel === '.MuiFormControlLabel-root') {
+              const chk = {
+                count: async () => 1,
+                isDisabled: async () => false,
+                isChecked: async () => checkedProg,
+                scrollIntoViewIfNeeded: async () => {},
+                check: async () => {
+                  checkedProg = true;
+                },
+                first: () => chk,
+              };
+              return { filter: () => ({ first: () => ({ locator: () => chk }) }) };
+            }
+            if (/button:has-text\("Usulkan"\)/.test(innerSel)) {
+              const btn = {
+                isVisible: async () => modalOpen,
+                isDisabled: async () => !(checkedIit && checkedProg),
+                click: async () => {},
+                first: () => btn,
+                last: () => btn,
+              };
+              return btn;
+            }
+            if (/button:has-text\("Batal"\)/.test(innerSel)) {
+              const btn = {
+                isVisible: async () => modalOpen,
+                click: async () => {
+                  modalOpen = false;
+                },
+                first: () => btn,
+                last: () => btn,
+              };
+              return btn;
+            }
+            return {
+              isVisible: async () => false,
+              count: async () => 0,
+              first: () => ({ isVisible: async () => false, count: async () => 0 }),
+              last: () => ({ isVisible: async () => false, count: async () => 0 }),
+            };
+          },
+        });
+        const dlgs = {
+          count: async () => (modalOpen ? 1 : 0),
+          nth: () => makeNode('main'),
+          first: () => makeNode('main'),
+          last: () => makeNode('main'),
+          filter: ({ hasText }) => {
+            const match = modalOpen && hasText.test('Pengusulan Bansos Daftar Anggota Keluarga PILIH PERWAKILAN BANSOS');
+            return {
+              count: async () => (match ? 1 : 0),
+              first: () => (match ? makeNode('main') : makeNode('none')),
+              last: () => (match ? makeNode('main') : makeNode('none')),
+            };
+          },
+        };
+        return dlgs;
+      }
+      if (/button:has-text\("Cari"\)/.test(sel)) {
+        const b = {
+          isVisible: async () => true,
+          isDisabled: async () => false,
+          waitFor: async () => {},
+          click: async () => {
+            searched = true;
+            usulkanAvail = true;
+          },
+          first: () => b,
+        };
+        return b;
+      }
+      if (/button:has-text\("Usulkan"\)/.test(sel)) {
+        const b = {
+          isVisible: async () => usulkanAvail && !modalOpen,
+          click: async () => {
+            modalOpen = true;
+          },
+          first: () => b,
+        };
+        return b;
+      }
+      if (/button:has-text\("Reset"\)/.test(sel)) {
+        const b = {
+          isVisible: async () => searched,
+          click: async () => {
+            searched = false;
+            usulkanAvail = false;
+          },
+          first: () => b,
+        };
+        return b;
+      }
+      return {
+        count: async () => 0,
+        isVisible: async () => false,
+        first: () => ({ isVisible: async () => false, count: async () => 0 }),
+        last: () => ({ isVisible: async () => false, count: async () => 0 }),
+      };
+    },
+  };
+
+  const res = await filler.processItem(
+    fullPage,
+    { usulan_id: 2142, nik: '3205335402610001', nama: 'IIT', tanggal_lahir: '1961-02-14', siks_program_target: 'PKH' },
+    { dryRun: true }
+  );
+  assert.equal(res.outcome, 'dry_run_ok');
+  assert.equal(checkedIit, true);
+  assert.equal(checkedProg, true);
+});
+
+test('waitForModalMemberRows mengabaikan baris loading dan menunggu data IIT muncul asinkron', async () => {
+  const filler = new UsulanBansosFiller({ stepTimeoutMs: 5000 });
+  let pollCalls = 0;
+
+  const loadingTr = {
+    innerText: async () => 'Memuat data...',
+    locator: (sel) => {
+      if (sel === 'td') {
+        return { count: async () => 1, nth: () => ({ innerText: async () => 'Memuat data...' }) };
+      }
+      return { count: async () => 0, first: () => ({ count: async () => 0 }) };
+    },
+  };
+
+  const readyTr = {
+    innerText: async () => 'IIT 320533540261****** Kepala Keluarga 14-02-1961 GARUT',
+    locator: (sel) => {
+      if (sel === 'td') {
+        const cells = ['', '', 'IIT', '320533540261****** content_copy', 'Kepala Keluarga', '14-02-1961'];
+        return { count: async () => cells.length, nth: (idx) => ({ innerText: async () => cells[idx] || '' }) };
+      }
+      if (sel === 'input[type="checkbox"]') {
+        const chk = { count: async () => 1, isDisabled: async () => false, first: () => chk };
+        return chk;
+      }
+      return { count: async () => 0 };
+    },
+  };
+
+  const modalDialog = {
+    locator: (sel) => {
+      if (sel === 'table thead th') return { count: async () => 0 };
+      if (sel === 'table tbody tr') {
+        pollCalls++;
+        const loaded = pollCalls >= 3;
+        return {
+          count: async () => 1,
+          nth: () => (loaded ? readyTr : loadingTr),
+        };
+      }
+      return { count: async () => 0 };
+    },
+  };
+
+  const rows = await filler.waitForModalMemberRows(modalDialog, { waitForTimeout: async () => {} }, 3000);
+  assert.equal(pollCalls, 3);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].nama, 'IIT');
+  assert.equal(rows[0].nikPrefix12, '320533540261');
+});
+
+test('processItem memanggil scroll horizontal DataGrid agar tombol Usulkan terlihat di layar sempit', async () => {
+  const filler = new UsulanBansosFiller({ stepTimeoutMs: 5000 });
+  const basePage = createMockSiksUsulanPage();
+  let scrolledRight = false;
+  let evaluateCalls = 0;
+
+  const narrowPage = {
+    ...basePage,
+    evaluate: async () => {
+      evaluateCalls++;
+      scrolledRight = true;
+    },
+    locator: (sel) => {
+      if (sel === 'button:has-text("Usulkan")') {
+        const orig = basePage.locator(sel);
+        return {
+          ...orig,
+          isVisible: async () => (scrolledRight ? orig.isVisible() : false),
+          first: () => ({
+            ...orig.first(),
+            isVisible: async () => (scrolledRight ? orig.first().isVisible() : false),
+          }),
+        };
+      }
+      return basePage.locator(sel);
+    },
+  };
+
+  const res = await filler.processItem(
+    narrowPage,
+    { usulan_id: 2146, nik: '3205334107580012', nama: 'KAESIH', siks_program_target: 'PKH' },
+    { dryRun: true }
+  );
+
+  assert.ok(evaluateCalls >= 1, 'Harus memanggil page.evaluate untuk menggeser DataGrid ke kanan');
+  assert.equal(scrolledRight, true);
+  assert.equal(res.outcome, 'dry_run_ok');
+});
