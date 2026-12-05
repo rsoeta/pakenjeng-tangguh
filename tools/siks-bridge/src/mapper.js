@@ -715,14 +715,14 @@ export function applyLogLineToProgress(progress, line) {
   const text = String(line || '').trim();
   if (!text) return progress;
 
-  const queueMatch = text.match(/Antrean SINDEN ditemukan:\s*(\d+)\s*KK/i);
+  const queueMatch = text.match(/Antrean SINDEN ditemukan:\s*(\d+)\s*(?:KK|Usulan Bansos)/i);
   if (queueMatch) {
     progress.total = Number(queueMatch[1]) || 0;
     progress.remaining = Math.max(0, progress.total - progress.completed);
     return progress;
   }
 
-  const itemMatch = text.match(/---\s*\[(\d+)\/(\d+)\]\s*Usulan\s*#(\d+)\s*\|\s*KK\s*([^|]+)\|\s*(.+?)\s*---/);
+  const itemMatch = text.match(/---\s*\[(\d+)\/(\d+)\]\s*Usulan\s*#(\d+)\s*\|\s*(?:KK|NIK)\s*([^|]+)\|\s*(.+?)\s*---/);
   if (itemMatch) {
     progress.currentIndex = Number(itemMatch[1]) || 0;
     progress.total = Number(itemMatch[2]) || progress.total;
@@ -739,13 +739,19 @@ export function applyLogLineToProgress(progress, line) {
     return progress;
   }
 
+  const ubStepMatch = text.match(/\[Usulan Bansos\]\s*([^:]+)/i);
+  if (ubStepMatch) {
+    progress.currentStep = ubStepMatch[1].trim().slice(0, 40);
+    return progress;
+  }
+
   if (/Foto sementara disiapkan/i.test(text)) {
     progress.currentStep = 'Membuka SIKS-NG';
     return progress;
   }
 
   if (
-    /Selesai KK\s+.*status=synced|\[DRY-RUN\]\s*Selesai aman untuk KK|\[DRY-RUN\]\s*Melewati Apply SINDEN/i.test(text)
+    /Selesai (?:KK|Usulan Bansos)\s+.*status=synced|\[DRY-RUN\]\s*Selesai aman untuk (?:KK|Usulan Bansos)|\[DRY-RUN\]\s*Melewati Apply SINDEN/i.test(text)
   ) {
     progress.succeeded += 1;
     progress.completed += 1;
@@ -813,4 +819,87 @@ export function computeAgeYears(dobRaw, referenceDate = new Date()) {
     usia--;
   }
   return usia >= 0 ? usia : null;
+}
+
+/**
+ * Memetakan program SINDEN ke checkbox Jenis Bansos di SIKS-NG (/usulan-bansos).
+ * Hanya PKH dan SEMBAKO/BPNT yang didukung; PBI-JK mengembalikan ''.
+ */
+export function mapProgramUsulanBansos(rawName, programId = 0) {
+  const norm = normalizeText(rawName).toUpperCase();
+  const id = Number(programId) || 0;
+  if (id === 5 || norm.includes('PBI')) return '';
+  if (norm.includes('PKH') || id === 1) return 'PKH';
+  if (norm.includes('SEMBAKO') || norm.includes('BPNT') || id === 2) return 'SEMBAKO';
+  return '';
+}
+
+function normalizeDobDmy(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const ymd = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (ymd) return `${ymd[3].padStart(2, '0')}-${ymd[2].padStart(2, '0')}-${ymd[1]}`;
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmy) return `${dmy[1].padStart(2, '0')}-${dmy[2].padStart(2, '0')}-${dmy[3]}`;
+  return '';
+}
+
+/**
+ * Mencocokkan target warga SINDEN ke baris tabel "Daftar Anggota Keluarga" di modal SIKS-NG.
+ * NIK di SIKS-NG dimasking 6 digit akhir (mis. "320533410758******").
+ */
+export function matchUsulanBansosModalRow(rows, target = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const targetNik = String(target.nik || '').replace(/\D+/g, '');
+  const targetPrefix12 = targetNik.length >= 12 ? targetNik.slice(0, 12) : '';
+  const targetNama = normalizeText(target.nama || '');
+  const targetDob = normalizeDobDmy(target.tanggal_lahir || target.tgl_lahir || '');
+
+  const enriched = list.map((row, idx) => {
+    const rawText = String(row?.text || '');
+    const prefixMatch = String(row?.nikPrefix12 || rawText).match(/\b(\d{12})(?:\*+|\d{4})?\b/);
+    const nikPrefix12 = String(row?.nikPrefix12 || (prefixMatch ? prefixMatch[1] : '')).replace(/\D+/g, '').slice(0, 12);
+    const nama = normalizeText(row?.nama || '');
+    const tglLahir = normalizeDobDmy(row?.tglLahir || row?.tanggal_lahir || '') || normalizeDobDmy((rawText.match(/\b(\d{2}-\d{2}-\d{4})\b/) || [])[1] || '');
+    return {
+      ...row,
+      index: row?.index !== undefined ? row.index : idx,
+      nikPrefix12,
+      nama,
+      tglLahir,
+      rawNorm: normalizeText(rawText),
+    };
+  });
+
+  if (targetPrefix12 && targetNama) {
+    const exactBoth = enriched.filter((r) => {
+      if (r.nikPrefix12 !== targetPrefix12) return false;
+      return r.nama ? r.nama === targetNama : r.rawNorm.includes(targetNama);
+    });
+    if (exactBoth.length === 1) return { matched: exactBoth[0], reason: 'nik12+nama' };
+    if (exactBoth.length > 1 && targetDob) {
+      const dobFiltered = exactBoth.filter((r) => r.tglLahir === targetDob);
+      if (dobFiltered.length === 1) return { matched: dobFiltered[0], reason: 'nik12+nama+dob' };
+    }
+  }
+
+  if (targetPrefix12 && targetDob) {
+    const byNikDob = enriched.filter((r) => r.nikPrefix12 === targetPrefix12 && r.tglLahir === targetDob);
+    if (byNikDob.length === 1) return { matched: byNikDob[0], reason: 'nik12+dob' };
+  }
+
+  if (targetPrefix12) {
+    const byPrefix = enriched.filter((r) => r.nikPrefix12 === targetPrefix12);
+    if (byPrefix.length === 1) return { matched: byPrefix[0], reason: 'nik12_unique' };
+  }
+
+  if (targetNama) {
+    const byNama = enriched.filter((r) => (r.nama ? r.nama === targetNama : r.rawNorm.includes(targetNama)));
+    if (byNama.length === 1) return { matched: byNama[0], reason: 'nama_unique' };
+  }
+
+  return {
+    matched: null,
+    reason: enriched.length === 0 ? 'empty_table' : 'not_found_or_ambiguous',
+  };
 }

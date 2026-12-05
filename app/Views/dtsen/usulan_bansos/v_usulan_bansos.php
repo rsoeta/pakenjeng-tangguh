@@ -293,14 +293,21 @@
         }
 
         /* 1. Baris Pertama (Atas): Nama & Badge Program */
-        #tableUsulanBansosDraft tbody td:nth-child(3),
-        #tableUsulanBansosVerified tbody td:nth-child(3) {
+        #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(3),
+        #tableUsulanBansosVerified tbody td:nth-child(3),
+        #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(4) {
             margin-bottom: 0.4rem;
         }
 
+        #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(4) {
+            padding-left: 1.75rem !important;
+            padding-right: 2.5rem !important;
+        }
+
         /* 2. Baris Kedua (Tengah): Kotak NIK & KK */
-        #tableUsulanBansosDraft tbody td:nth-child(2),
-        #tableUsulanBansosVerified tbody td:nth-child(2) {
+        #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(2),
+        #tableUsulanBansosVerified tbody td:nth-child(2),
+        #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(3) {
             background: #f8f9fa;
             border: 1px solid #e9ecef !important;
             border-radius: 0.4rem;
@@ -311,14 +318,17 @@
         }
 
         /* 3. Baris Ketiga (Bawah): Status & Info Tambahan */
-        #tableUsulanBansosDraft tbody td:nth-child(4),
+        #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(4),
         #tableUsulanBansosVerified tbody td:nth-child(4),
-        #tableUsulanBansosDraft tbody td:nth-child(5),
+        #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(5),
         #tableUsulanBansosVerified tbody td:nth-child(5),
-        #tableUsulanBansosDraft tbody td:nth-child(6),
+        #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(6),
         #tableUsulanBansosVerified tbody td:nth-child(6),
-        #tableUsulanBansosDraft tbody td:nth-child(7),
-        #tableUsulanBansosVerified tbody td:nth-child(7) {
+        #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(7),
+        #tableUsulanBansosVerified tbody td:nth-child(7),
+        #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(5),
+        #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(6),
+        #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(7) {
             display: inline-block;
             width: auto !important;
             font-size: 0.8rem;
@@ -336,14 +346,73 @@
             text-align: right !important;
         }
 
-        /* Posisikan Nomor Urut (Kolom 1) di pojok kanan atas mutlak */
-        #tableUsulanBansosDraft tbody td:first-child,
-        #tableUsulanBansosVerified tbody td:first-child {
+        /* Checkbox (Kolom 1 saat .has-bulk-select) di pojok kiri atas mutlak */
+        #tableUsulanBansosDraft.has-bulk-select tbody td:first-child {
+            position: absolute;
+            top: 0.62rem;
+            left: 0.65rem;
+            width: auto !important;
+            z-index: 2;
+        }
+
+        /* Posisikan Nomor Urut di pojok kanan atas mutlak */
+        #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:first-child,
+        #tableUsulanBansosVerified tbody td:first-child,
+        #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(2) {
             position: absolute;
             top: 0.6rem;
             right: 0.6rem;
             width: auto !important;
         }
+    }
+
+    /* Presisi Checkbox Bulk Draft Usulan Bansos */
+    #tableUsulanBansosDraft th.dt-col-checkbox,
+    #tableUsulanBansosDraft td.dt-col-checkbox {
+        width: 38px !important;
+        min-width: 38px !important;
+        max-width: 38px !important;
+        text-align: center !important;
+        vertical-align: middle !important;
+        padding-left: 0.35rem !important;
+        padding-right: 0.35rem !important;
+    }
+
+    .bansos-chk-wrap {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 22px;
+    }
+
+    #tableUsulanBansosDraft .form-check-input.bansos-chk {
+        float: none !important;
+        margin: 0 !important;
+        width: 1.1rem;
+        height: 1.1rem;
+        cursor: pointer;
+        vertical-align: middle;
+        flex-shrink: 0;
+    }
+
+    #tableUsulanBansosDraft .form-check-input.bansos-chk:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+    }
+
+    #tableUsulanBansosDraft tbody tr.row-bansos-selected {
+        background-color: rgba(13, 110, 253, 0.08) !important;
+    }
+
+    #draftBansosBulkBar {
+        position: sticky;
+        top: 0.5rem;
+        z-index: 1030;
+        background: #212529;
+        color: #ffffff;
+        border-radius: 0.65rem;
+        box-shadow: 0 0.5rem 1.25rem rgba(0, 0, 0, 0.22);
     }
 </style>
 
@@ -469,16 +538,102 @@
                     </li>
                 </ul>
 
+                <?php $isBansosBridgeOperator = ((int) ($user_login['role_id'] ?? session()->get('role_id') ?? 99) <= 3); ?>
                 <div class="tab-content pt-3">
                     <!-- 🟡 Draft -->
                     <div class="tab-pane fade show active" id="tabDraft" role="tabpanel">
-                        <div class="d-flex justify-content-end mb-2">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <?php if ($isBansosBridgeOperator): ?>
+                                <div class="d-flex flex-wrap align-items-center gap-2" id="bansosBridgeToolbar">
+                                    <span id="bansosBridgeBadge" class="badge bg-secondary">⚪ Bridge Lokal: Memeriksa...</span>
+                                    <button type="button" id="btnBansosBridgeToken" class="btn btn-outline-dark btn-sm" title="Atur Token Local Bridge Agent">
+                                        <i class="fas fa-key"></i> Token
+                                    </button>
+                                    <button type="button" id="btnBansosBridgeOpenBrowser" class="btn btn-outline-info btn-sm" title="Buka Browser Debug (Port 9222)">
+                                        <i class="fas fa-window-restore"></i> Buka Browser
+                                    </button>
+                                    <div class="input-group input-group-sm" style="width: auto;" title="Jumlah maksimal usulan PKH/Sembako yang diproses per batch (1-200)">
+                                        <span class="input-group-text">Batch</span>
+                                        <input type="number" id="bansosBridgeLimit" class="form-control text-center" value="10" min="1" max="200" step="1" style="width: 68px;" aria-label="Jumlah maksimal usulan PKH/Sembako per batch">
+                                    </div>
+                                    <button type="button" id="btnBansosDryRunBatch" class="btn btn-outline-primary btn-sm" disabled title="Uji coba PKH/Sembako di SIKS-NG tanpa menekan Ya, lanjutkan">
+                                        <i class="fas fa-vial"></i> Dry-Run (<span class="bansos-limit-label">10</span>)
+                                    </button>
+                                    <button type="button" id="btnBansosAutoBatch" class="btn btn-success btn-sm" disabled title="Kirim otomatis antrean Draft (PKH &amp; Sembako) ke SIKS-NG">
+                                        <i class="fas fa-paper-plane"></i> Kirim SIKS-NG (<span class="bansos-limit-label">10</span>)
+                                    </button>
+                                    <button type="button" id="btnBansosBridgeStop" class="btn btn-danger btn-sm d-none">
+                                        <i class="fas fa-stop"></i> Hentikan
+                                    </button>
+                                </div>
+                            <?php else: ?>
+                                <div></div>
+                            <?php endif; ?>
+
                             <button id="btnReloadDraft" class="btn btn-outline-warning btn-sm">
                                 <i class="fas fa-sync-alt"></i> Reload
                             </button>
                         </div>
 
-                        <table id="tableUsulanBansosDraft" class="table table-striped table-bordered w-100"></table>
+                        <?php if ($isBansosBridgeOperator): ?>
+                            <div id="bansosBridgeProgressCard" class="card border-primary mb-2 d-none">
+                                <div class="card-body py-2 px-3">
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-1">
+                                        <div class="d-flex flex-wrap align-items-center gap-2">
+                                            <span id="bansosBridgeProgressMode" class="badge bg-primary">Batch</span>
+                                            <span id="bansosBridgeProgressRemaining" class="badge bg-warning text-dark">Sisa: 0</span>
+                                            <span id="bansosBridgeProgressCurrent" class="small fw-semibold text-dark">Memuat antrean...</span>
+                                        </div>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <small id="bansosBridgeProgressCounts" class="text-muted">Selesai: 0/0</small>
+                                            <button type="button" id="btnCloseBansosProgress" class="btn btn-sm btn-link text-muted p-0 text-decoration-none" title="Tutup ringkasan progres">&times;</button>
+                                        </div>
+                                    </div>
+                                    <div class="progress" style="height: 8px;">
+                                        <div id="bansosBridgeProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" role="progressbar" style="width: 0%;" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100"></div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="bansosBridgeLogPanel" class="card bg-dark text-light mb-2 d-none">
+                                <div class="card-header py-1 px-3 d-flex justify-content-between align-items-center">
+                                    <small class="fw-bold"><i class="fas fa-terminal me-1"></i> Log Otomasi Usulan Bansos SIKS-NG</small>
+                                    <button type="button" id="btnCloseBansosLog" class="btn btn-sm btn-link text-light p-0 text-decoration-none">&times;</button>
+                                </div>
+                                <pre id="bansosBridgeLogBox" class="mb-0 p-2 small" style="max-height: 170px; overflow-y: auto; white-space: pre-wrap; font-size: 0.78rem;"></pre>
+                            </div>
+
+                            <div id="draftBansosBulkBar" class="p-3 mb-3 d-none">
+                                <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-2">
+                                    <div class="d-flex align-items-center flex-wrap gap-2">
+                                        <span class="badge bg-primary p-2 rounded-circle">
+                                            <i class="fas fa-check-double"></i>
+                                        </span>
+                                        <div class="d-flex flex-wrap align-items-center gap-2">
+                                            <span class="fw-bold"><span id="draftBansosSelectedCount">0</span> Usulan Dipilih</span>
+                                            <span id="draftBansosSelectedIssueBadge" class="badge bg-warning text-dark d-none">0 Error/Hold</span>
+                                        </div>
+                                    </div>
+
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <button type="button" class="btn btn-sm btn-outline-light" id="btnClearDraftBansosSelection">
+                                            <i class="fas fa-times me-1"></i> Batal Pilih
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-warning text-dark fw-semibold" id="btnBulkResetBansos">
+                                            <i class="fas fa-redo me-1"></i> Reset ke Antre (<span class="bansos-selected-badge">0</span>)
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-info text-dark fw-semibold" id="btnBulkDryRunBansos" disabled>
+                                            <i class="fas fa-vial me-1"></i> Dry-Run Terpilih (<span class="bansos-selected-badge">0</span>)
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-success fw-semibold" id="btnBulkAutoBansos" disabled>
+                                            <i class="fas fa-paper-plane me-1"></i> Kirim ke SIKS-NG (<span class="bansos-selected-badge">0</span>)
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        <?php endif; ?>
+
+                        <table id="tableUsulanBansosDraft" class="table table-striped table-bordered w-100<?= $isBansosBridgeOperator ? ' has-bulk-select' : '' ?>"></table>
                     </div>
 
                     <!-- ✅ Diverifikasi -->

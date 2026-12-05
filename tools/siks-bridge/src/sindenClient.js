@@ -147,6 +147,39 @@ export class SindenClient {
     return this.apiPost('/pembaruan-keluarga/siks-complete', payload);
   }
 
+  async fetchUsulanBansosQueue() {
+    const qs = new URLSearchParams();
+    const bulkIds = Array.isArray(this.config.usulanIds)
+      ? this.config.usulanIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+    const effectiveLimit = bulkIds.length > 0 ? Math.max(this.config.limit || 20, bulkIds.length) : this.config.limit;
+    qs.set('limit', String(effectiveLimit));
+    if (this.config.nik) qs.set('nik', this.config.nik);
+    if (this.config.usulanId) qs.set('usulan_id', String(this.config.usulanId));
+    if (bulkIds.length > 0) qs.set('usulan_ids', bulkIds.join(','));
+    if (this.config.bulan) qs.set('bulan', String(this.config.bulan));
+    if (this.config.tahun) qs.set('tahun', String(this.config.tahun));
+    if (this.config.includeHold) qs.set('include_hold', '1');
+
+    return this.apiGet(`/usulan-bansos/siks-queue?${qs.toString()}`);
+  }
+
+  async updateUsulanBansosStatus(usulanId, status, note = '') {
+    return this.apiPost('/usulan-bansos/siks-status', {
+      usulan_id: usulanId,
+      status,
+      note,
+    });
+  }
+
+  async completeUsulanBansos(usulanId, note = '', resultCode = '') {
+    return this.apiPost('/usulan-bansos/siks-complete', {
+      usulan_id: usulanId,
+      note,
+      result_code: resultCode,
+    });
+  }
+
   /**
    * Turunkan antrean ke urutan paling bawah di /pembaruan-keluarga/submitted
    * dengan menekan #btnSimpanDataLokasi -> konfirmasi "Ya, Simpan Data!".

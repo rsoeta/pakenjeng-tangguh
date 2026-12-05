@@ -1,0 +1,489 @@
+import { saveScreenshot, logInfo, logWarn } from './logger.js';
+import { mapProgramUsulanBansos, matchUsulanBansosModalRow, normalizeText } from './mapper.js';
+
+export class UsulanBansosHoldError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UsulanBansosHoldError';
+  }
+}
+
+function maskNikShort(nik) {
+  const s = String(nik || '').replace(/\D+/g, '');
+  if (s.length <= 8) return s || '-';
+  return `${s.slice(0, 6)}******${s.slice(-4)}`;
+}
+
+/**
+ * Mengklasifikasikan teks dialog respons SIKS-NG setelah klik "Ya, lanjutkan".
+ * Sesuai ketentuan operator:
+ * - Berhasil / Data berhasil diusulkan -> synced (code: OK)
+ * - SV-DTSENBE-APU-19 (sudah diusulkan pada periode ini) -> synced (code: SV-DTSENBE-APU-19)
+ * - SV-DTSENBE-APU-18 (masih penerima aktif PKH/Sembako) -> synced (code: SV-DTSENBE-APU-18)
+ * - Peringatan/error lain -> hold_manual
+ */
+export function classifySiksUsulanResponse(dialogText) {
+  const clean = String(dialogText || '').replace(/\s+/g, ' ').trim();
+  const codeMatch = clean.match(/\b(SV-[A-Z0-9-]+)\b/i);
+  const extractedCode = codeMatch ? codeMatch[1].toUpperCase() : '';
+
+  if (/SV-DTSENBE-APU-19|sudah diusulkan pada periode ini/i.test(clean)) {
+    return {
+      outcome: 'synced',
+      code: 'SV-DTSENBE-APU-19',
+      message: clean || 'Data sudah diusulkan pada periode ini (SV-DTSENBE-APU-19).',
+    };
+  }
+
+  if (/SV-DTSENBE-APU-18|masih penerima aktif/i.test(clean)) {
+    return {
+      outcome: 'synced',
+      code: 'SV-DTSENBE-APU-18',
+      message: clean || 'Masih penerima aktif PKH/Sembako di SIKS-NG (SV-DTSENBE-APU-18).',
+    };
+  }
+
+  if (/data berhasil diusulkan|\bberhasil\b/i.test(clean)) {
+    return {
+      outcome: 'synced',
+      code: 'OK',
+      message: clean || 'Data berhasil diusulkan di SIKS-NG.',
+    };
+  }
+
+  return {
+    outcome: 'hold_manual',
+    code: extractedCode || 'SIKS_WARNING',
+    message: clean || 'SIKS-NG menampilkan peringatan yang belum dikenali.',
+  };
+}
+
+export class UsulanBansosFiller {
+  constructor(config) {
+    this.config = config;
+  }
+
+  getTargetUrl() {
+    return this.config.siksUsulanBansosUrl || 'https://siks.kemensos.go.id/usulan-bansos';
+  }
+
+  async ensureUsulanBansosPage(context) {
+    const pages = context.pages().filter((p) => !p.isClosed());
+    const targetUrl = this.getTargetUrl();
+    let targetHost = 'siks.kemensos.go.id';
+    try {
+      targetHost = new URL(targetUrl).host.toLowerCase();
+    } catch {
+      // Gunakan default host
+    }
+
+    let page =
+      pages.find((p) => p.url().toLowerCase().includes('/usulan-bansos')) ||
+      pages.find((p) => p.url().toLowerCase().includes(targetHost)) ||
+      null;
+
+    if (!page) {
+      page = await context.newPage();
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: this.config.stepTimeoutMs });
+    } else if (!page.url().toLowerCase().includes('/usulan-bansos')) {
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: this.config.stepTimeoutMs });
+    }
+
+    await page.bringToFront().catch(() => {});
+    await page.waitForTimeout(800);
+
+    const curUrl = page.url().toLowerCase();
+    if (curUrl.includes('/login') || curUrl.includes('sso') || curUrl.includes('auth')) {
+      throw new Error('SIKS-NG belum login atau sesi telah habis. Silakan login terlebih dahulu di browser operator.');
+    }
+
+    // Pastikan tab "Pengusulan" yang aktif
+    const pengusulanTab = page.locator('[role="tab"]:has-text("Pengusulan"), button:has-text("Pengusulan")').first();
+    if (await pengusulanTab.isVisible().catch(() => false)) {
+      const selected = await pengusulanTab.getAttribute('aria-selected').catch(() => 'true');
+      if (selected !== 'true') {
+        await pengusulanTab.click().catch(() => {});
+        await page.waitForTimeout(500);
+      }
+    }
+
+    await this.resetSearchPage(page);
+    return page;
+  }
+
+  async closeAllResponseDialogs(page) {
+    for (let i = 0; i < 6; i++) {
+      const tutupBtn = page.locator('.MuiDialog-root button:has-text("Tutup")').last();
+      if (!(await tutupBtn.isVisible().catch(() => false))) break;
+      await tutupBtn.click().catch(() => {});
+      await page.waitForTimeout(350);
+    }
+  }
+
+  async resetSearchPage(page) {
+    await this.closeAllResponseDialogs(page);
+
+    const batalBtn = page.locator('.MuiDialog-root button:has-text("Batal")').last();
+    if (await batalBtn.isVisible().catch(() => false)) {
+      await batalBtn.click().catch(() => {});
+      await page.waitForTimeout(300);
+    }
+
+    const kembaliBtn = page.locator('.MuiDialog-root button:has-text("Kembali")').last();
+    if (await kembaliBtn.isVisible().catch(() => false)) {
+      await kembaliBtn.click().catch(() => {});
+      await page.waitForTimeout(300);
+    }
+
+    const resetBtn = page.locator('button:has-text("Reset")').first();
+    if (await resetBtn.isVisible().catch(() => false)) {
+      await resetBtn.click().catch(() => {});
+      await page.waitForTimeout(500);
+    }
+  }
+
+  async findNikInput(page) {
+    const labeled = page
+      .locator('.MuiFormControl-root')
+      .filter({ has: page.locator('label', { hasText: /^NIK\s*\*?$/i }) })
+      .first()
+      .locator('input')
+      .first();
+
+    if (await labeled.isVisible().catch(() => false)) {
+      return labeled;
+    }
+
+    const controls = page.locator('.MuiFormControl-root');
+    const count = await controls.count().catch(() => 0);
+    for (let i = 0; i < count; i++) {
+      const fc = controls.nth(i);
+      if (!(await fc.isVisible().catch(() => false))) continue;
+      const lblTxt = normalizeText(await fc.locator('label').first().innerText().catch(() => ''));
+      if (lblTxt === 'nik') {
+        const inp = fc.locator('input').first();
+        if (await inp.isVisible().catch(() => false)) return inp;
+      }
+    }
+
+    throw new Error('Kolom input NIK pada halaman Pengusulan SIKS-NG tidak ditemukan.');
+  }
+
+  async extractModalMemberRows(dialog) {
+    const trs = dialog.locator('table tbody tr');
+    const count = await trs.count().catch(() => 0);
+    const rows = [];
+
+    for (let i = 0; i < count; i++) {
+      const tr = trs.nth(i);
+      const rawText = (await tr.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+      if (!rawText) continue;
+
+      const tds = tr.locator('td');
+      const tdCount = await tds.count().catch(() => 0);
+      const nama = tdCount >= 2 ? (await tds.nth(1).innerText().catch(() => '')).trim() : '';
+      const nikCell = tdCount >= 3 ? (await tds.nth(2).innerText().catch(() => '')).trim() : rawText;
+      const tglLahir = tdCount >= 5 ? (await tds.nth(4).innerText().catch(() => '')).trim() : '';
+
+      const prefixMatch = String(nikCell || rawText).match(/\b(\d{12})(?:\*+|\d{4})?\b/);
+      const chk = tr.locator('input[type="checkbox"]').first();
+      const disabled = (await chk.count().catch(() => 0)) > 0 ? await chk.isDisabled().catch(() => false) : false;
+
+      rows.push({
+        index: i,
+        locator: tr,
+        checkbox: chk,
+        text: rawText,
+        nama,
+        nikPrefix12: prefixMatch ? prefixMatch[1] : '',
+        tglLahir,
+        disabled,
+      });
+    }
+
+    return rows;
+  }
+
+  async findProgramCheckbox(dialog, targetProgram) {
+    const expectedValue = targetProgram === 'SEMBAKO' ? '2' : targetProgram === 'PKH' ? '3' : '';
+    const byLabel = dialog
+      .locator('.MuiFormControlLabel-root')
+      .filter({ hasText: new RegExp(`\\b${targetProgram}\\b`, 'i') })
+      .first()
+      .locator('input[type="checkbox"]')
+      .first();
+
+    if ((await byLabel.count().catch(() => 0)) > 0) {
+      return byLabel;
+    }
+
+    if (expectedValue) {
+      const byVal = dialog.locator(`input[type="checkbox"][value="${expectedValue}"]`).first();
+      if ((await byVal.count().catch(() => 0)) > 0) {
+        return byVal;
+      }
+    }
+
+    return null;
+  }
+
+  async processItem(page, item, { dryRun = false } = {}) {
+    const cleanNik = String(item?.nik || '').replace(/\D+/g, '');
+    if (cleanNik.length !== 16) {
+      throw new UsulanBansosHoldError(`NIK di SINDEN tidak valid (harus 16 digit): "${item?.nik || '-'}".`);
+    }
+
+    const targetProgram =
+      item?.siks_program_target || mapProgramUsulanBansos(item?.program_nama, item?.program_bansos);
+    if (!targetProgram) {
+      throw new UsulanBansosHoldError(
+        `Program "${item?.program_nama || item?.program_bansos || '-'}" tidak didukung otomasi /usulan-bansos (hanya PKH & SEMBAKO).`
+      );
+    }
+
+    const maskedNik = maskNikShort(cleanNik);
+    await this.resetSearchPage(page);
+
+    // 1. Ketik NIK & klik Cari
+    logInfo(`[Usulan Bansos] Mencari NIK ${maskedNik} di SIKS-NG...`);
+    const nikInput = await this.findNikInput(page);
+    await nikInput.click().catch(() => {});
+    await nikInput.fill('');
+    await nikInput.fill(cleanNik);
+    await page.waitForTimeout(250);
+
+    const cariBtn = page.locator('button:has-text("Cari")').first();
+    await cariBtn.waitFor({ state: 'visible', timeout: 5000 });
+    await cariBtn.click();
+
+    // Tunggu muncul tombol Usulkan (valid) atau Reset tanpa Usulkan (NIK tidak ditemukan)
+    const searchDeadline = Date.now() + Math.max(12000, this.config.stepTimeoutMs);
+    let resetSeenWithoutUsulkanSince = 0;
+    let usulkanMainBtn = null;
+
+    while (Date.now() < searchDeadline) {
+      const candidateBtn = page.locator('button:has-text("Usulkan")').first();
+      if (await candidateBtn.isVisible().catch(() => false)) {
+        usulkanMainBtn = candidateBtn;
+        break;
+      }
+
+      const errDialog = page.locator('.MuiDialog-root').filter({ hasText: /Peringatan|Gagal|Error|SV-/i }).first();
+      if (await errDialog.isVisible().catch(() => false)) {
+        const errText = (await errDialog.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+        await this.resetSearchPage(page);
+        throw new UsulanBansosHoldError(errText || `NIK ${maskedNik} ditolak oleh SIKS-NG saat pencarian.`);
+      }
+
+      const resetVisible = await page.locator('button:has-text("Reset")').first().isVisible().catch(() => false);
+      const cariDisabled = await cariBtn.isDisabled().catch(() => false);
+      if (resetVisible && !cariDisabled) {
+        if (!resetSeenWithoutUsulkanSince) {
+          resetSeenWithoutUsulkanSince = Date.now();
+        } else if (Date.now() - resetSeenWithoutUsulkanSince >= 1500) {
+          break;
+        }
+      } else {
+        resetSeenWithoutUsulkanSince = 0;
+      }
+
+      await page.waitForTimeout(300);
+    }
+
+    if (!usulkanMainBtn) {
+      await this.resetSearchPage(page);
+      throw new UsulanBansosHoldError(
+        `NIK ${maskedNik} (${item?.nama || '-'}) tidak ditemukan atau tidak tersedia tombol Usulkan di SIKS-NG.`
+      );
+    }
+
+    // 2. Klik tombol Usulkan -> buka modal Pengusulan Bansos
+    logInfo(`[Usulan Bansos] Membuka modal Pengusulan Bansos (${targetProgram}) untuk ${item?.nama || maskedNik}...`);
+    await usulkanMainBtn.click();
+
+    const modalDialog = page
+      .locator('.MuiDialog-root')
+      .filter({ hasText: /Pengusulan Bansos/i })
+      .first();
+    try {
+      await modalDialog.waitFor({ state: 'visible', timeout: 8000 });
+    } catch {
+      await this.resetSearchPage(page);
+      throw new UsulanBansosHoldError('Modal Pengusulan Bansos di SIKS-NG tidak terbuka.');
+    }
+
+    try {
+      // 3. Cari & centang perwakilan warga pada tabel Daftar Anggota Keluarga
+      const rows = await this.extractModalMemberRows(modalDialog);
+      const { matched, reason } = matchUsulanBansosModalRow(rows, item);
+      if (!matched) {
+        await this.resetSearchPage(page);
+        throw new UsulanBansosHoldError(
+          `Warga "${item?.nama || '-'}" (${maskedNik}) tidak ditemukan pada tabel Daftar Anggota Keluarga di SIKS-NG (${reason}).`
+        );
+      }
+
+      if (matched.disabled) {
+        await this.resetSearchPage(page);
+        throw new UsulanBansosHoldError(
+          `Anggota "${item?.nama || '-'}" (${maskedNik}) tidak dapat dipilih sebagai perwakilan bansos di SIKS-NG (checkbox nonaktif).`
+        );
+      }
+
+      if (!(await matched.checkbox.isChecked().catch(() => false))) {
+        await matched.checkbox.scrollIntoViewIfNeeded().catch(() => {});
+        await matched.checkbox.check().catch(async () => {
+          await matched.checkbox.click({ force: true });
+        });
+        await page.waitForTimeout(200);
+      }
+      if (!(await matched.checkbox.isChecked().catch(() => false))) {
+        await this.resetSearchPage(page);
+        throw new UsulanBansosHoldError(
+          `Gagal mencentang perwakilan "${item?.nama || '-'}" (${maskedNik}) di modal SIKS-NG.`
+        );
+      }
+
+      // 4. Centang Jenis Bansos (PKH / SEMBAKO)
+      const progCheckbox = await this.findProgramCheckbox(modalDialog, targetProgram);
+      if (!progCheckbox) {
+        await this.resetSearchPage(page);
+        throw new UsulanBansosHoldError(
+          `Pilihan program "${targetProgram}" tidak ditemukan pada modal Pengusulan Bansos SIKS-NG.`
+        );
+      }
+
+      if (await progCheckbox.isDisabled().catch(() => false)) {
+        await this.resetSearchPage(page);
+        throw new UsulanBansosHoldError(
+          `Pilihan program "${targetProgram}" nonaktif (disabled) untuk ${item?.nama || maskedNik} di SIKS-NG.`
+        );
+      }
+
+      if (!(await progCheckbox.isChecked().catch(() => false))) {
+        await progCheckbox.scrollIntoViewIfNeeded().catch(() => {});
+        await progCheckbox.check().catch(async () => {
+          await progCheckbox.click({ force: true });
+        });
+        await page.waitForTimeout(200);
+      }
+      if (!(await progCheckbox.isChecked().catch(() => false))) {
+        await this.resetSearchPage(page);
+        throw new UsulanBansosHoldError(`Gagal mencentang program "${targetProgram}" di modal SIKS-NG.`);
+      }
+
+      // Pastikan tombol Usulkan di dalam modal aktif
+      const modalUsulkanBtn = modalDialog.locator('button:has-text("Usulkan")').last();
+      const enableDeadline = Date.now() + 3000;
+      let isSubmitEnabled = false;
+      while (Date.now() < enableDeadline) {
+        if (
+          (await modalUsulkanBtn.isVisible().catch(() => false)) &&
+          !(await modalUsulkanBtn.isDisabled().catch(() => true))
+        ) {
+          isSubmitEnabled = true;
+          break;
+        }
+        await page.waitForTimeout(150);
+      }
+
+      if (!isSubmitEnabled) {
+        await this.resetSearchPage(page);
+        throw new UsulanBansosHoldError(
+          `Tombol "Usulkan" tetap nonaktif setelah memilih ${item?.nama || maskedNik} & ${targetProgram}.`
+        );
+      }
+
+      // 5. Dry-Run berhenti sebelum klik Usulkan
+      if (dryRun) {
+        const screenshot = await saveScreenshot(page, `dryrun_usulan_bansos_${cleanNik}`);
+        await this.resetSearchPage(page);
+        return {
+          outcome: 'dry_run_ok',
+          code: 'DRY_RUN',
+          note: `Dry-run lolos (warga & program ${targetProgram} tercentang, tombol Usulkan aktif).`,
+          screenshot,
+        };
+      }
+
+      // 6. Auto-Submit: Usulkan -> Konfirmasi "Ya, lanjutkan" -> baca respons dialog
+      logInfo(`[Usulan Bansos] Mengirim pengusulan ${targetProgram} untuk ${item?.nama || maskedNik}...`);
+      await modalUsulkanBtn.click();
+
+      const confirmDialog = page
+        .locator('.MuiDialog-root')
+        .filter({ hasText: /Ya,\s*lanjutkan/i })
+        .last();
+      try {
+        await confirmDialog.waitFor({ state: 'visible', timeout: 8000 });
+      } catch {
+        await this.resetSearchPage(page);
+        throw new UsulanBansosHoldError('Dialog konfirmasi "Ya, lanjutkan" SIKS-NG tidak muncul.');
+      }
+
+      await confirmDialog.locator('button:has-text("Ya, lanjutkan")').last().click();
+
+      // Tunggu dialog hasil (Berhasil / SV-DTSENBE-APU-19 / SV-DTSENBE-APU-18 / Peringatan lain)
+      const respDeadline = Date.now() + Math.max(15000, this.config.stepTimeoutMs);
+      let respText = '';
+      while (Date.now() < respDeadline) {
+        const dialogs = page.locator('.MuiDialog-root');
+        const dCount = await dialogs.count().catch(() => 0);
+        for (let i = dCount - 1; i >= 0; i--) {
+          const dlg = dialogs.nth(i);
+          if (!(await dlg.isVisible().catch(() => false))) continue;
+          const txt = (await dlg.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+          if (!txt) continue;
+          if (/Saya bertanggung jawab atas pengusulan bansos ini/i.test(txt)) continue;
+          if (/PILIH PERWAKILAN BANSOS/i.test(txt) && !/Berhasil|Peringatan|SV-|Tutup/i.test(txt)) continue;
+          if (/Tutup|Berhasil|Data berhasil diusulkan|Peringatan|SV-DTSENBE-APU-|Gagal|Error/i.test(txt)) {
+            respText = txt;
+            break;
+          }
+        }
+        if (respText) break;
+        await page.waitForTimeout(300);
+      }
+
+      if (!respText) {
+        const errShot = await saveScreenshot(page, `usulan_bansos_timeout_${cleanNik}`);
+        await this.resetSearchPage(page);
+        throw new Error(`SIKS-NG tidak menampilkan dialog hasil setelah konfirmasi (screenshot: ${errShot || '-'}).`);
+      }
+
+      const classified = classifySiksUsulanResponse(respText);
+      const screenshot = await saveScreenshot(page, `usulan_bansos_${classified.outcome}_${cleanNik}`);
+
+      // Tutup seluruh alert hasil (termasuk jika "Berhasil" muncul 2x bertumpuk) + Reset halaman
+      await this.closeAllResponseDialogs(page);
+      await this.resetSearchPage(page);
+
+      if (classified.outcome === 'hold_manual') {
+        logWarn(`[Usulan Bansos] SIKS-NG menolak (${classified.code}): ${classified.message}`);
+        return {
+          outcome: 'hold_manual',
+          code: classified.code,
+          note: classified.message,
+          screenshot,
+        };
+      }
+
+      const notePrefix =
+        classified.code === 'SV-DTSENBE-APU-19'
+          ? 'Sudah diusulkan pada periode ini (SV-DTSENBE-APU-19)'
+          : classified.code === 'SV-DTSENBE-APU-18'
+            ? 'Masih penerima aktif bansos di SIKS-NG (SV-DTSENBE-APU-18)'
+            : `Berhasil diusulkan (${targetProgram}) di SIKS-NG`;
+
+      return {
+        outcome: 'synced',
+        code: classified.code,
+        note: `${notePrefix} — Otomatis diverifikasi & WA terkirim.`,
+        screenshot,
+      };
+    } catch (err) {
+      await this.resetSearchPage(page).catch(() => {});
+      throw err;
+    }
+  }
+}

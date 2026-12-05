@@ -130,6 +130,7 @@ async function main() {
     busy: false,
     child: null,
     pid: null,
+    jobType: '',
     mode: '',
     targetKk: '',
     usulanId: 0,
@@ -188,6 +189,7 @@ async function main() {
           busy: state.busy,
           browserReady,
           pid: state.pid,
+          jobType: state.jobType,
           mode: state.mode,
           exitCode: state.exitCode,
           progress: { ...state.progress },
@@ -214,6 +216,7 @@ async function main() {
           busy: state.busy,
           browserReady,
           pid: state.pid,
+          jobType: state.jobType,
           mode: state.mode,
           targetKk: state.targetKk,
           usulanId: state.usulanId,
@@ -269,12 +272,24 @@ async function main() {
         return;
       }
 
+      const jobType = body.job_type === 'usulan_bansos' ? 'usulan_bansos' : 'pembaruan';
+
       const rawKk = body.kk !== undefined && body.kk !== null ? String(body.kk).trim() : '';
       const kk = rawKk ? rawKk.replace(/\D+/g, '') : '';
       if (rawKk && !/^\d{16}$/.test(kk)) {
         sendJson(res, 400, { ok: false, message: 'Nomor KK harus 16 digit angka.' }, corsOrigin);
         return;
       }
+
+      const rawNik = body.nik !== undefined && body.nik !== null ? String(body.nik).trim() : '';
+      const nik = rawNik ? rawNik.replace(/\D+/g, '') : '';
+      if (rawNik && !/^\d{16}$/.test(nik)) {
+        sendJson(res, 400, { ok: false, message: 'NIK harus 16 digit angka.' }, corsOrigin);
+        return;
+      }
+
+      const bulan = body.bulan !== undefined && body.bulan !== null ? String(body.bulan).replace(/\D+/g, '') : '';
+      const tahun = body.tahun !== undefined && body.tahun !== null ? String(body.tahun).replace(/\D+/g, '') : '';
 
       const usulanId = body.usulan_id ? Number(body.usulan_id) : 0;
       if (body.usulan_id && (!Number.isInteger(usulanId) || usulanId <= 0)) {
@@ -337,31 +352,44 @@ async function main() {
         return;
       }
 
-      const runnerArgs = ['src/runner.js'];
+      const runnerScript = jobType === 'usulan_bansos' ? 'src/usulanBansosRunner.js' : 'src/runner.js';
+      const runnerArgs = [runnerScript];
       if (mode === 'dry-run') runnerArgs.push('--dry-run');
-      if (kk) runnerArgs.push(`--kk=${kk}`);
-      else if (usulanIds.length > 0) runnerArgs.push(`--usulan-ids=${usulanIds.join(',')}`);
-      else if (usulanId) runnerArgs.push(`--usulan-id=${usulanId}`);
-      else runnerArgs.push(`--limit=${limit}`);
+      if (jobType === 'usulan_bansos') {
+        if (nik) runnerArgs.push(`--nik=${nik}`);
+        else if (usulanIds.length > 0) runnerArgs.push(`--usulan-ids=${usulanIds.join(',')}`);
+        else if (usulanId) runnerArgs.push(`--usulan-id=${usulanId}`);
+        else runnerArgs.push(`--limit=${limit}`);
+        if (bulan) runnerArgs.push(`--bulan=${bulan}`);
+        if (tahun) runnerArgs.push(`--tahun=${tahun}`);
+      } else {
+        if (kk) runnerArgs.push(`--kk=${kk}`);
+        else if (usulanIds.length > 0) runnerArgs.push(`--usulan-ids=${usulanIds.join(',')}`);
+        else if (usulanId) runnerArgs.push(`--usulan-id=${usulanId}`);
+        else runnerArgs.push(`--limit=${limit}`);
+      }
       if (body.include_hold) runnerArgs.push('--include-hold');
       runnerArgs.push(`--sinden-url=${targetSindenUrl}`);
 
-      const requestedTotal = usulanIds.length > 0 ? usulanIds.length : (kk || usulanId ? 1 : limit);
-      const startTargetLabel = kk
-        ? ` KK ${kk.slice(0, 6)}******${kk.slice(-4)}`
-        : usulanIds.length > 0
-          ? ` ${usulanIds.length} KK terpilih`
-          : ` limit=${limit}`;
+      const requestedTotal = usulanIds.length > 0 ? usulanIds.length : (kk || nik || usulanId ? 1 : limit);
+      const startTargetLabel = nik
+        ? ` NIK ${nik.slice(0, 6)}******${nik.slice(-4)}`
+        : kk
+          ? ` KK ${kk.slice(0, 6)}******${kk.slice(-4)}`
+          : usulanIds.length > 0
+            ? ` ${usulanIds.length} ${jobType === 'usulan_bansos' ? 'Usulan' : 'KK'} terpilih`
+            : ` limit=${limit}`;
 
       state.busy = true;
+      state.jobType = jobType;
       state.mode = mode;
-      state.targetKk = kk;
+      state.targetKk = nik || kk;
       state.usulanId = usulanIds.length === 1 ? usulanIds[0] : usulanId;
       state.startedAt = new Date().toISOString();
       state.finishedAt = '';
       state.exitCode = null;
       state.progress = createBridgeProgress(requestedTotal);
-      state.logs = [`[AGENT] Memulai runner (${mode}${startTargetLabel})...`];
+      state.logs = [`[AGENT] Memulai ${jobType === 'usulan_bansos' ? 'usulanBansosRunner' : 'runner'} (${mode}${startTargetLabel})...`];
 
       const child = spawn(process.execPath, runnerArgs, {
         cwd: BRIDGE_ROOT,
@@ -433,7 +461,7 @@ async function main() {
         finishChildState(code);
       });
 
-      sendJson(res, 202, { ok: true, pid: child.pid, mode }, corsOrigin);
+      sendJson(res, 202, { ok: true, pid: child.pid, mode, jobType }, corsOrigin);
       return;
     }
 

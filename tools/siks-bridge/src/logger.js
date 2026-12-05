@@ -117,3 +117,32 @@ export function appendRunCsv(record) {
   fs.appendFileSync(csvPath, `${row}\n`, 'utf8');
   return csvPath;
 }
+
+export function appendUsulanBansosCsv(record) {
+  ensureRuntimeDirs();
+  const csvPath = path.join(LOGS_DIR, `usulan-bansos-${formatDateYmd()}.csv`);
+  const header = 'timestamp,usulan_id,nik,no_kk,nama,program,mode,status,result_code,note,screenshot\n';
+
+  if (!fs.existsSync(csvPath)) {
+    fs.writeFileSync(csvPath, header, 'utf8');
+  }
+
+  const row = [
+    new Date().toISOString(),
+    record.usulan_id ?? '',
+    record.nik ?? '',
+    record.no_kk ?? '',
+    record.nama ?? '',
+    record.program ?? '',
+    record.mode ?? '',
+    record.status ?? '',
+    record.result_code ?? '',
+    record.note ?? '',
+    record.screenshot ?? '',
+  ]
+    .map(csvEscape)
+    .join(',');
+
+  fs.appendFileSync(csvPath, `${row}\n`, 'utf8');
+  return csvPath;
+}

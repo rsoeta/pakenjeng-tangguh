@@ -240,6 +240,10 @@ $routes->group('usulan-bansos', ['filter' => ['authfilterdtks', 'globalview', 'm
 	$routes->post('proses-sanggah-pbi', 'Dtsen\UsulanBansos::prosesSanggahPbi');
 
 	$routes->post('cetak-ba', 'Dtsen\UsulanBansos::cetakBa');
+	$routes->get('siks-queue', 'Dtsen\UsulanBansos::siksQueue');
+	$routes->post('siks-status', 'Dtsen\UsulanBansos::siksStatus');
+	$routes->post('siks-status-bulk', 'Dtsen\UsulanBansos::siksStatusBulk');
+	$routes->post('siks-complete', 'Dtsen\UsulanBansos::siksComplete');
 });
 
 // MASTER KKS

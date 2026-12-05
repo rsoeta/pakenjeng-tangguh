@@ -8,8 +8,14 @@ $(document).ready(function () {
     const userRole = window.userRole || 99;
     console.log("User Role:", userRole);
 
-    let tableDraft;
-    let tableVerified;
+    let tableDraft = null;
+    let tableVerified = null;
+    const canBansosBridge = Number(userRole) > 0 && Number(userRole) <= 3;
+    const selectedDraftIds = new Set();
+    const draftRowById = new Map();
+    let lastCheckedDraftIdx = null;
+    let bridgeOnlineState = false;
+    let bridgeBusyState = false;
 
     // const now = new Date();
     // $('#filterBulan').val(String(now.getMonth() + 1).padStart(2, '0'));
@@ -232,52 +238,144 @@ $(document).ready(function () {
                     title="Tahan/Arahkan kursor untuk melihat utuh">${masked}</span>`;
     }
 
+    function isEligibleSiksBansosProgram(row) {
+        if (!row) return false;
+        const progId = Number(row.program_bansos || 0);
+        const upper = String(row.dbj_nama_bansos || '').toUpperCase().trim();
+        if (progId === 5 || upper.includes('PBI')) return false;
+        return upper.includes('PKH') || upper.includes('SEMBAKO') || upper.includes('BPNT') || progId === 1 || progId === 2;
+    }
+
+    function renderSiksSyncBadge(row) {
+        const st = String(row?.siks_sync_status || '').trim().toLowerCase();
+        const note = String(row?.siks_sync_note || '').trim();
+        if (!st) return '';
+        const shortNote = note.length > 75 ? `${note.slice(0, 72)}...` : note;
+        const titleAttr = escapeHtml(note || st);
+        if (st === 'hold_manual') {
+            return `
+                <div class="mt-1">
+                    <span class="badge bg-warning text-dark" title="${titleAttr}"><i class="fas fa-exclamation-triangle me-1"></i>Hold Manual</span>
+                    ${shortNote ? `<div class="small text-muted mt-1" style="max-width:220px;white-space:normal;line-height:1.2;" title="${titleAttr}">${escapeHtml(shortNote)}</div>` : ''}
+                </div>
+            `;
+        }
+        if (st === 'error') {
+            return `
+                <div class="mt-1">
+                    <span class="badge bg-danger" title="${titleAttr}"><i class="fas fa-times-circle me-1"></i>Error SIKS</span>
+                    ${shortNote ? `<div class="small text-danger mt-1" style="max-width:220px;white-space:normal;line-height:1.2;" title="${titleAttr}">${escapeHtml(shortNote)}</div>` : ''}
+                </div>
+            `;
+        }
+        if (st === 'pending') {
+            return `<div class="mt-1"><span class="badge bg-light text-secondary border">Antre SIKS</span></div>`;
+        }
+        return '';
+    }
+
+    function updateDraftBulkUi() {
+        if (!canBansosBridge) return;
+        const $bar = $('#draftBansosBulkBar');
+        const $checkAll = $('#checkAllDraftBansos');
+        const totalSelected = selectedDraftIds.size;
+
+        let issueCount = 0;
+        selectedDraftIds.forEach(id => {
+            const r = draftRowById.get(id);
+            const st = String(r?.siks_sync_status || '').toLowerCase();
+            if (st === 'hold_manual' || st === 'error') issueCount++;
+        });
+
+        $('#draftBansosSelectedCount').text(totalSelected);
+        $('.bansos-selected-badge').text(totalSelected);
+        if (issueCount > 0) {
+            $('#draftBansosSelectedIssueBadge').removeClass('d-none').text(`${issueCount} Error/Hold`);
+        } else {
+            $('#draftBansosSelectedIssueBadge').addClass('d-none');
+        }
+
+        if (totalSelected > 0) {
+            $bar.removeClass('d-none');
+        } else {
+            $bar.addClass('d-none');
+        }
+
+        const allowBridgeActions = bridgeOnlineState && !bridgeBusyState && totalSelected > 0;
+        $('#btnBulkDryRunBansos, #btnBulkAutoBansos').prop('disabled', !allowBridgeActions);
+
+        const $pageChks = $('#tableUsulanBansosDraft tbody input.bansos-chk:not(:disabled)');
+        const totalVisible = $pageChks.length;
+        const checkedVisible = $pageChks.filter(':checked').length;
+        if ($checkAll.length) {
+            $checkAll.prop('checked', totalVisible > 0 && checkedVisible === totalVisible);
+            $checkAll.prop('indeterminate', checkedVisible > 0 && checkedVisible < totalVisible);
+        }
+    }
+
+    function clearDraftSelection() {
+        selectedDraftIds.clear();
+        lastCheckedDraftIdx = null;
+        $('#tableUsulanBansosDraft tbody input.bansos-chk').prop('checked', false);
+        $('#tableUsulanBansosDraft tbody tr').removeClass('row-bansos-selected');
+        updateDraftBulkUi();
+    }
+
     function initDataTable() {
 
-        const labelsDraft = ['No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alamat Lengkap', 'Aksi'];
+        const labelsDraft = canBansosBridge
+            ? ['Pilih', 'No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alamat Lengkap', 'Aksi']
+            : ['No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alamat Lengkap', 'Aksi'];
         const labelsVerified = ['No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alamat Lengkap', 'Aksi'];
 
         /* ============================================================
         📊 DATATABLE — DRAFT
         ============================================================ */
 
-        tableDraft = $('#tableUsulanBansosDraft').DataTable({
-            ajax: {
-                url: '/usulan-bansos/data',
-                type: 'GET',
-                dataType: 'json',
-                data: function (d) {
-                    return Object.assign(d, getFilterParams('draft'));
-                },
-                dataSrc: json => json.data || []
+        const draftColumns = [];
+        if (canBansosBridge) {
+            draftColumns.push({
+                data: 'id',
+                title: '<span class="bansos-chk-wrap"><input type="checkbox" id="checkAllDraftBansos" class="form-check-input bansos-chk" title="Pilih semua baris PKH/Sembako di halaman ini" aria-label="Pilih semua baris di halaman ini"></span>',
+                width: '38px',
+                orderable: false,
+                searchable: false,
+                className: 'dt-col-checkbox text-center align-middle',
+                render: function (id, type, row) {
+                    if (type !== 'display') return '';
+                    const uid = Number(id || 0);
+                    const eligible = isEligibleSiksBansosProgram(row);
+                    if (!eligible) {
+                        return `<span class="bansos-chk-wrap" title="PBI-JK belum didukung otomasi SIKS-NG"><input type="checkbox" class="form-check-input bansos-chk" disabled aria-label="Tidak didukung SIKS-NG"></span>`;
+                    }
+                    const checkedAttr = selectedDraftIds.has(uid) ? 'checked' : '';
+                    return `<span class="bansos-chk-wrap"><input type="checkbox" class="form-check-input bansos-chk" value="${uid}" data-id="${uid}" ${checkedAttr} aria-label="Pilih usulan #${uid}"></span>`;
+                }
+            });
+        }
+
+        draftColumns.push(
+            {
+                data: null,
+                title: 'No',
+                width: '40px',
+                className: 'text-center align-middle',
+                render: (d, t, r, m) => `<span class="badge bg-light text-dark border">${m.row + 1}</span>`
             },
-            pageLength: 10,
-            responsive: false, // Matikan collapse agar CSS Card bekerja di HP
-            autoWidth: false,
-            columnDefs: [], // Kunci mencegah error targets parameter
+            {
+                data: null,
+                title: 'NIK / No. KK',
+                className: 'align-middle',
+                render: function (data, type, row) {
+                    let nik = row.nik ? row.nik : '-';
+                    let noKk = row.no_kk ? row.no_kk : '-';
 
-            columns: [
-                {
-                    data: null,
-                    title: 'No',
-                    width: '40px',
-                    className: 'text-center align-middle',
-                    render: (d, t, r, m) => `<span class="badge bg-light text-dark border">${m.row + 1}</span>`
-                },
-                {
-                    data: null,
-                    title: 'NIK / No. KK',
-                    className: 'align-middle',
-                    render: function (data, type, row) {
-                        let nik = row.nik ? row.nik : '-';
-                        let noKk = row.no_kk ? row.no_kk : '-';
+                    if (type === 'filter' || type === 'sort') return nik + ' ' + noKk;
 
-                        if (type === 'filter' || type === 'sort') return nik + ' ' + noKk;
+                    let maskedNik = maskNumberJS(nik);
+                    let maskedKk = maskNumberJS(noKk);
 
-                        let maskedNik = maskNumberJS(nik);
-                        let maskedKk = maskNumberJS(noKk);
-
-                        return `
+                    return `
                         <div class="d-flex flex-wrap align-items-center gap-3 w-100" style="font-size: 0.85rem;">
                             <div class="d-flex align-items-center">
                                 <small class="text-muted me-1">NIK:</small>
@@ -291,13 +389,13 @@ $(document).ready(function () {
                             </div>
                         </div>
                         `;
-                    }
-                },
-                {
-                    data: 'nama',
-                    title: 'Nama',
-                    className: 'text-md-nowrap align-middle',
-                    render: nama => `
+                }
+            },
+            {
+                data: 'nama',
+                title: 'Nama',
+                className: 'text-md-nowrap align-middle',
+                render: nama => `
                         <div class="d-flex align-items-center gap-2 w-100">
                             <span class="fw-bold text-dark nama-text text-start">${nama || '-'}</span>
                             <button type="button" class="btn btn-outline-primary btn-sm btnCopyNama py-0 px-1 flex-shrink-0" data-nama="${nama || ''}" title="Salin Nama">
@@ -305,59 +403,69 @@ $(document).ready(function () {
                             </button>
                         </div>
                     `
-                },
-                {
-                    data: 'tanggal_lahir',
-                    title: 'Tanggal Lahir',
-                    className: 'text-center align-middle',
-                    render: function (tanggalLahir, type) {
-                        return type === 'display' ? formatTanggalLahir(tanggalLahir) : (tanggalLahir || '');
+            },
+            {
+                data: 'tanggal_lahir',
+                title: 'Tanggal Lahir',
+                className: 'text-center align-middle',
+                render: function (tanggalLahir, type) {
+                    return type === 'display' ? formatTanggalLahir(tanggalLahir) : (tanggalLahir || '');
+                }
+            },
+            {
+                data: 'dbj_nama_bansos',
+                title: 'Program',
+                className: 'align-middle',
+                defaultContent: '-',
+                render: (prog, type, row) => {
+                    if (type !== 'display') return prog || '';
+                    return `<span class="fw-semibold text-primary">${escapeHtml(prog || '-')}</span>${canBansosBridge ? renderSiksSyncBadge(row) : ''}`;
+                }
+            },
+            {
+                data: null,
+                title: 'Alamat Lengkap',
+                className: 'align-middle',
+                render: function (data, type, row) {
+                    let alamat = row.alamat ? row.alamat : '-';
+                    let rt = row.rt ? String(row.rt).padStart(3, '0') : '000';
+                    let rw = row.rw ? String(row.rw).padStart(3, '0') : '000';
+
+                    if (type === 'filter' || type === 'sort') {
+                        return `${alamat} RT ${rt} RW ${rw}`;
                     }
-                },
-                {
-                    data: 'dbj_nama_bansos',
-                    title: 'Program',
-                    className: 'align-middle',
-                    defaultContent: '-',
-                    render: prog => `<span class="fw-semibold text-primary">${prog || '-'}</span>`
-                },
-                // 🚀 KOLOM BARU: ALAMAT LENGKAP
-                {
-                    data: null,
-                    title: 'Alamat Lengkap',
-                    className: 'align-middle',
-                    render: function (data, type, row) {
-                        let alamat = row.alamat ? row.alamat : '-';
-                        let rt = row.rt ? String(row.rt).padStart(3, '0') : '000';
-                        let rw = row.rw ? String(row.rw).padStart(3, '0') : '000';
 
-                        if (type === 'filter' || type === 'sort') {
-                            return `${alamat} RT ${rt} RW ${rw}`;
-                        }
-
-                        return `
+                    return `
                         <div class="d-flex flex-column" style="font-size: 0.85rem; line-height: 1.4;">
                             <span class="fw-semibold text-dark">${alamat}</span>
                             <span class="text-muted"><i class="fas fa-map-marker-alt me-1 text-danger"></i>RT ${rt} / RW ${rw}</span>
                         </div>
                         `;
-                    }
-                },
-                {
-                    data: 'id',
-                    title: 'Aksi',
-                    orderable: false,
-                    className: 'align-middle',
-                    render: function (id) {
-                        let btn = `
+                }
+            },
+            {
+                data: 'id',
+                title: 'Aksi',
+                orderable: false,
+                className: 'align-middle',
+                render: function (id, type, row) {
+                    let btn = `
                             <div class="d-flex flex-wrap gap-1 justify-content-md-center justify-content-end">
                                 <button type="button" class="btn btn-danger btn-sm btnHapusUsulan" data-id="${id}">
                                     <i class="fas fa-trash-alt"></i> <span class="d-none d-md-inline">Hapus</span>
                                 </button>
                         `;
 
-                        if (userRole <= 3) {
+                    if (userRole <= 3) {
+                        const st = String(row?.siks_sync_status || '').toLowerCase();
+                        if (st === 'hold_manual' || st === 'error') {
                             btn += `
+                                <button type="button" class="btn btn-outline-secondary btn-sm btnResetSiksBansos" data-id="${id}" title="Reset status SIKS-NG ke Antre">
+                                    <i class="fas fa-redo"></i> <span class="d-none d-md-inline">Reset Antre</span>
+                                </button>
+                            `;
+                        }
+                        btn += `
                                 <button type="button" class="btn btn-success btn-sm btnVerifikasiUsulan" data-id="${id}">
                                     <i class="fas fa-check-circle"></i> <span class="d-none d-md-inline">Verify</span>
                                 </button>
@@ -365,16 +473,56 @@ $(document).ready(function () {
                                     <i class="fas fa-times-circle"></i> <span class="d-none d-md-inline">Tolak</span>
                                 </button>
                             `;
-                        }
-                        btn += `</div>`;
-                        return btn;
                     }
+                    btn += `</div>`;
+                    return btn;
                 }
-            ],
-            createdRow: function (row) {
+            }
+        );
+
+        tableDraft = $('#tableUsulanBansosDraft').DataTable({
+            ajax: {
+                url: '/usulan-bansos/data',
+                type: 'GET',
+                dataType: 'json',
+                data: function (d) {
+                    return Object.assign(d, getFilterParams('draft'));
+                },
+                dataSrc: json => {
+                    const rows = json.data || [];
+                    draftRowById.clear();
+                    const activeIds = new Set();
+                    rows.forEach(r => {
+                        const uid = Number(r.id || 0);
+                        if (uid > 0) {
+                            draftRowById.set(uid, r);
+                            if (isEligibleSiksBansosProgram(r)) activeIds.add(uid);
+                        }
+                    });
+                    selectedDraftIds.forEach(uid => {
+                        if (!activeIds.has(uid)) selectedDraftIds.delete(uid);
+                    });
+                    return rows;
+                }
+            },
+            pageLength: 10,
+            responsive: false, // Matikan collapse agar CSS Card bekerja di HP
+            autoWidth: false,
+            order: [[canBansosBridge ? 1 : 0, 'asc']],
+            columnDefs: [], // Kunci mencegah error targets parameter
+
+            columns: draftColumns,
+            createdRow: function (row, data) {
                 $(row).find('td').each(function (idx) {
                     $(this).attr('data-label', labelsDraft[idx] || '');
                 });
+                const uid = Number(data?.id || 0);
+                if (canBansosBridge && uid > 0 && selectedDraftIds.has(uid)) {
+                    $(row).addClass('row-bansos-selected');
+                }
+            },
+            drawCallback: function () {
+                updateDraftBulkUi();
             },
             headerCallback: thead => $(thead).find('th').css('text-align', 'center')
         });
@@ -1015,5 +1163,467 @@ $(document).ready(function () {
         });
     });
 
+    /* ============================================================
+       🤖 CHECKBOX BULK & LOCAL BRIDGE AGENT (USULAN BANSOS SIKS-NG)
+       ============================================================ */
+    if (canBansosBridge) {
+        const BRIDGE_URL = 'http://127.0.0.1:47822';
+        const BRIDGE_TOKEN_KEY = 'sinden_siks_bridge_token';
+        const BANSOS_LIMIT_KEY = 'sinden_usulan_bansos_batch_limit';
+        let bansosPollTimer = null;
+        let bansosWasBusy = false;
+        let lastBansosLogLen = 0;
+        let bansosProgressDismissed = false;
+        let bansosActiveLimit = 0;
+
+        function clampBansosLimit(val) {
+            const parsed = parseInt(val, 10);
+            if (!Number.isFinite(parsed) || parsed < 1) return 10;
+            return Math.min(200, parsed);
+        }
+
+        function syncBansosLimitUi(persist = false) {
+            const $input = $('#bansosBridgeLimit');
+            const raw = ($input.val() || '').toString().trim();
+            const valid = clampBansosLimit(raw);
+            if (persist || raw !== '') {
+                $('.bansos-limit-label').text(valid);
+            }
+            if (persist) {
+                $input.val(valid);
+                localStorage.setItem(BANSOS_LIMIT_KEY, String(valid));
+            }
+            return valid;
+        }
+
+        (function initBansosLimit() {
+            const saved = clampBansosLimit(localStorage.getItem(BANSOS_LIMIT_KEY) || 10);
+            $('#bansosBridgeLimit').val(saved);
+            $('.bansos-limit-label').text(saved);
+        })();
+
+        function getBridgeToken() {
+            return (localStorage.getItem(BRIDGE_TOKEN_KEY) || '').trim();
+        }
+
+        async function askBridgeToken() {
+            const { value: token } = await Swal.fire({
+                title: 'Token Local Bridge Agent',
+                input: 'text',
+                inputLabel: 'Tempel TOKEN BRIDGE LOKAL dari terminal .\\start-agent.ps1',
+                inputValue: getBridgeToken(),
+                inputPlaceholder: '48 karakter hex token...',
+                showCancelButton: true,
+                confirmButtonText: 'Simpan Token',
+                cancelButtonText: 'Batal'
+            });
+            if (token && token.trim().length >= 16) {
+                localStorage.setItem(BRIDGE_TOKEN_KEY, token.trim());
+                Swal.fire({ icon: 'success', title: 'Token disimpan', timer: 1300, showConfirmButton: false });
+                return token.trim();
+            }
+            return '';
+        }
+
+        function reloadBansosTables() {
+            if (tableDraft) tableDraft.ajax.reload(null, false);
+            if (tableVerified) tableVerified.ajax.reload(null, false);
+        }
+
+        function renderBansosProgress(online, data = {}) {
+            const $card = $('#bansosBridgeProgressCard');
+            if (!$card.length) return;
+            const isBansosJob = !data.jobType || data.jobType === 'usulan_bansos';
+            const busy = Boolean(online && data.busy && isBansosJob);
+            const p = data?.progress && typeof data.progress === 'object' ? data.progress : {};
+            const total = Number(p.total) || 0;
+            const completed = Number(p.completed) || 0;
+            const remaining = p.remaining !== undefined ? Math.max(0, Number(p.remaining) || 0) : Math.max(0, total - completed);
+            const hasStats = isBansosJob && (total > 0 || completed > 0 || (busy && (Number(p.requestedLimit) || bansosActiveLimit > 0)));
+
+            if (!hasStats || bansosProgressDismissed) {
+                if (!busy && !hasStats) $card.addClass('d-none');
+                if (bansosProgressDismissed) $card.addClass('d-none');
+                return;
+            }
+
+            $card.removeClass('d-none');
+            const isDry = data.mode === 'dry-run';
+            $('#bansosBridgeProgressMode')
+                .attr('class', `badge ${isDry ? 'bg-primary' : 'bg-success'}`)
+                .text(isDry ? 'Dry-Run' : 'Kirim SIKS-NG');
+
+            const effRemaining = total > 0 ? remaining : (busy ? (Number(p.requestedLimit) || bansosActiveLimit || 0) : 0);
+            const pct = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : (busy ? 5 : 100);
+
+            $('#bansosBridgeProgressRemaining')
+                .attr('class', `badge ${effRemaining > 0 ? 'bg-warning text-dark' : 'bg-success'}`)
+                .text(effRemaining > 0 ? `Sisa: ${effRemaining}` : 'Selesai (0 tersisa)');
+
+            let curTxt = 'Memuat antrean Usulan Bansos...';
+            if (busy) {
+                if ((Number(p.currentIndex) || 0) > 0 && total > 0) {
+                    const who = [p.currentNama, p.currentKk ? `(${p.currentKk})` : ''].filter(Boolean).join(' ');
+                    const step = p.currentStep ? ` • ${p.currentStep}` : '';
+                    curTxt = `Memproses ${p.currentIndex}/${total}: ${who}${step}`;
+                } else if (total > 0) {
+                    curTxt = `Menyiapkan antrean (${total} usulan)...`;
+                }
+            } else if (total > 0) {
+                curTxt = `Batch selesai (${completed}/${total} usulan diproses)`;
+            }
+            $('#bansosBridgeProgressCurrent').text(curTxt);
+
+            const parts = [`Selesai: ${completed}/${total || completed}`, `Berhasil: ${Number(p.succeeded) || 0}`];
+            if ((Number(p.holdManual) || 0) > 0) parts.push(`Hold: ${p.holdManual}`);
+            if ((Number(p.errored) || 0) > 0) parts.push(`Error: ${p.errored}`);
+            $('#bansosBridgeProgressCounts').text(parts.join(' • '));
+
+            const $bar = $('#bansosBridgeProgressBar');
+            $bar.css('width', `${pct}%`).attr('aria-valuenow', pct);
+            $bar.attr('class', busy
+                ? `progress-bar progress-bar-striped progress-bar-animated ${isDry ? 'bg-primary' : 'bg-success'}`
+                : `progress-bar ${(Number(p.errored) || 0) > 0 ? 'bg-warning' : 'bg-success'}`
+            );
+        }
+
+        function setBansosBridgeUiState(online, data = {}) {
+            bridgeOnlineState = Boolean(online);
+            bridgeBusyState = Boolean(data.busy);
+            const $badge = $('#bansosBridgeBadge');
+            if (!online) {
+                $badge.attr('class', 'badge bg-secondary').text('⚪ Bridge Lokal: Offline');
+                $('#btnBansosDryRunBatch, #btnBansosAutoBatch').prop('disabled', true);
+                $('#bansosBridgeLimit').prop('disabled', false);
+                $('#btnBansosBridgeStop').addClass('d-none');
+                updateDraftBulkUi();
+                return;
+            }
+            if (data.busy) {
+                const isOtherJob = data.jobType && data.jobType !== 'usulan_bansos';
+                const p = data.progress || {};
+                const txt = isOtherJob
+                    ? '🟡 Bridge Lokal: Sibuk (Pembaruan Keluarga)'
+                    : ((Number(p.total) || 0) > 0
+                        ? `🟡 Berjalan (${Number(p.completed) || 0}/${p.total} • Sisa ${p.remaining ?? 0})`
+                        : '🟡 Bridge Lokal: Berjalan...');
+                $badge.attr('class', 'badge bg-warning text-dark').text(txt);
+                $('#btnBansosDryRunBatch, #btnBansosAutoBatch, #bansosBridgeLimit').prop('disabled', true);
+                $('#btnBansosBridgeStop').toggleClass('d-none', isOtherJob);
+            } else {
+                const cdpText = data.browserReady ? 'Siap (Browser OK)' : 'Siap (Browser Belum Dibuka)';
+                $badge.attr('class', data.browserReady ? 'badge bg-success' : 'badge bg-info text-dark').text(`🟢 Bridge Lokal: ${cdpText}`);
+                $('#btnBansosDryRunBatch, #btnBansosAutoBatch, #bansosBridgeLimit').prop('disabled', false);
+                $('#btnBansosBridgeStop').addClass('d-none');
+            }
+            renderBansosProgress(online, data);
+            updateDraftBulkUi();
+        }
+
+        async function refreshBansosBridgeHealth() {
+            try {
+                const resp = await fetch(`${BRIDGE_URL}/health`, { method: 'GET' });
+                if (!resp.ok) throw new Error('offline');
+                const data = await resp.json();
+                setBansosBridgeUiState(true, data);
+                if (data.busy && (!data.jobType || data.jobType === 'usulan_bansos') && !bansosPollTimer) {
+                    startBansosPolling();
+                }
+                return data;
+            } catch {
+                setBansosBridgeUiState(false);
+                return null;
+            }
+        }
+
+        async function fetchBansosBridgeStatus() {
+            const token = getBridgeToken();
+            if (!token) return null;
+            try {
+                const resp = await fetch(`${BRIDGE_URL}/status`, {
+                    headers: { 'X-Bridge-Token': token }
+                });
+                if (!resp.ok) return null;
+                const data = await resp.json();
+                setBansosBridgeUiState(true, data);
+                const isBansosJob = !data.jobType || data.jobType === 'usulan_bansos';
+                if (isBansosJob && Array.isArray(data.logs) && data.logs.length > 0) {
+                    $('#bansosBridgeLogPanel').removeClass('d-none');
+                    const el = document.getElementById('bansosBridgeLogBox');
+                    if (el) {
+                        el.textContent = data.logs.join('\n');
+                        el.scrollTop = el.scrollHeight;
+                    }
+                    if (data.logs.length < lastBansosLogLen) lastBansosLogLen = 0;
+                    if (data.logs.length > lastBansosLogLen) {
+                        const fresh = data.logs.slice(lastBansosLogLen);
+                        lastBansosLogLen = data.logs.length;
+                        if (fresh.some(ln => /status=synced|ditandai hold_manual|ditandai error/i.test(ln))) {
+                            reloadBansosTables();
+                        }
+                    }
+                } else if (!Array.isArray(data.logs) || data.logs.length === 0) {
+                    lastBansosLogLen = 0;
+                }
+                if (data.busy && isBansosJob) {
+                    bansosWasBusy = true;
+                } else if (bansosWasBusy) {
+                    bansosWasBusy = false;
+                    stopBansosPolling();
+                    reloadBansosTables();
+                }
+                return data;
+            } catch {
+                stopBansosPolling();
+                setBansosBridgeUiState(false);
+                return null;
+            }
+        }
+
+        function startBansosPolling() {
+            if (bansosPollTimer) return;
+            bansosWasBusy = true;
+            fetchBansosBridgeStatus();
+            bansosPollTimer = setInterval(fetchBansosBridgeStatus, 1800);
+        }
+
+        function stopBansosPolling() {
+            if (bansosPollTimer) {
+                clearInterval(bansosPollTimer);
+                bansosPollTimer = null;
+            }
+        }
+
+        async function triggerUsulanBansosRunner(payload) {
+            let token = getBridgeToken();
+            if (!token) {
+                token = await askBridgeToken();
+                if (!token) return false;
+            }
+
+            const bulkIds = Array.isArray(payload.usulan_ids) ? payload.usulan_ids : [];
+            if (payload.mode === 'auto') {
+                const text = bulkIds.length > 0
+                    ? `${bulkIds.length} usulan terpilih (PKH/Sembako) akan diajukan otomatis ke SIKS-NG dan otomatis diverifikasi jika berhasil.`
+                    : `Antrean Draft PKH/Sembako (maks ${payload.limit || 10} usulan) akan diajukan otomatis ke SIKS-NG dan diverifikasi jika berhasil.`;
+                const res = await Swal.fire({
+                    title: 'Kirim Otomatis ke SIKS-NG?',
+                    text,
+                    icon: 'question',
+                    showCancelButton: true,
+                    confirmButtonText: 'Ya, Jalankan',
+                    cancelButtonText: 'Batal'
+                });
+                if (!res.isConfirmed) return false;
+            }
+
+            let includeHold = Boolean(payload.include_hold);
+            if (!includeHold && bulkIds.length > 0) {
+                includeHold = bulkIds.some(uid => {
+                    const st = String(draftRowById.get(uid)?.siks_sync_status || '').toLowerCase();
+                    return st === 'hold_manual' || st === 'error';
+                });
+            }
+
+            try {
+                const resp = await fetch(`${BRIDGE_URL}/run`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Bridge-Token': token
+                    },
+                    body: JSON.stringify({
+                        job_type: 'usulan_bansos',
+                        mode: payload.mode,
+                        limit: payload.limit || syncBansosLimitUi(true),
+                        bulan: $('#filterBulan').val() || '',
+                        tahun: $('#filterTahun').val() || '',
+                        ...(bulkIds.length > 0 ? { usulan_ids: bulkIds } : {}),
+                        ...(includeHold ? { include_hold: true } : {}),
+                        sinden_url: window.location.origin
+                    })
+                });
+                const res = await resp.json().catch(() => ({}));
+                if (resp.status === 401) {
+                    await askBridgeToken();
+                    return false;
+                }
+                if (!resp.ok || !res.ok) {
+                    Swal.fire('Gagal Memicu Bridge', res.message || `HTTP ${resp.status}`, 'warning');
+                    return false;
+                }
+                bansosProgressDismissed = false;
+                bansosActiveLimit = bulkIds.length > 0 ? Math.min(200, bulkIds.length) : clampBansosLimit(payload.limit || 10);
+                renderBansosProgress(true, {
+                    busy: true,
+                    jobType: 'usulan_bansos',
+                    mode: payload.mode,
+                    progress: {
+                        requestedLimit: bansosActiveLimit,
+                        total: 0,
+                        currentIndex: 0,
+                        completed: 0,
+                        remaining: bansosActiveLimit,
+                        succeeded: 0,
+                        holdManual: 0,
+                        errored: 0
+                    }
+                });
+                $('#bansosBridgeLogPanel').removeClass('d-none');
+                startBansosPolling();
+                return true;
+            } catch {
+                Swal.fire('Bridge Lokal Offline', 'Jalankan ".\\start-agent.ps1" di folder tools/siks-bridge pada PC Anda terlebih dahulu.', 'warning');
+                return false;
+            }
+        }
+
+        // Checkbox handlers
+        $(document).on('click', '#tableUsulanBansosDraft tbody input.bansos-chk:not(:disabled)', function (e) {
+            const $chks = $('#tableUsulanBansosDraft tbody input.bansos-chk:not(:disabled)');
+            const curIdx = $chks.index(this);
+            const checked = $(this).is(':checked');
+
+            if (e.shiftKey && lastCheckedDraftIdx !== null && curIdx !== -1) {
+                const start = Math.min(lastCheckedDraftIdx, curIdx);
+                const end = Math.max(lastCheckedDraftIdx, curIdx);
+                for (let i = start; i <= end; i++) {
+                    const $el = $chks.eq(i);
+                    const uid = Number($el.val() || 0);
+                    $el.prop('checked', checked);
+                    if (uid > 0) {
+                        if (checked) selectedDraftIds.add(uid);
+                        else selectedDraftIds.delete(uid);
+                        $el.closest('tr').toggleClass('row-bansos-selected', checked);
+                    }
+                }
+            } else {
+                const uid = Number($(this).val() || 0);
+                if (uid > 0) {
+                    if (checked) selectedDraftIds.add(uid);
+                    else selectedDraftIds.delete(uid);
+                    $(this).closest('tr').toggleClass('row-bansos-selected', checked);
+                }
+            }
+            if (curIdx !== -1) lastCheckedDraftIdx = curIdx;
+            updateDraftBulkUi();
+        });
+
+        $(document).on('change', '#checkAllDraftBansos', function () {
+            const checked = $(this).is(':checked');
+            $('#tableUsulanBansosDraft tbody input.bansos-chk:not(:disabled)').each(function () {
+                const uid = Number($(this).val() || 0);
+                $(this).prop('checked', checked);
+                if (uid > 0) {
+                    if (checked) selectedDraftIds.add(uid);
+                    else selectedDraftIds.delete(uid);
+                    $(this).closest('tr').toggleClass('row-bansos-selected', checked);
+                }
+            });
+            updateDraftBulkUi();
+        });
+
+        $('#btnClearDraftBansosSelection').on('click', clearDraftSelection);
+        $('#btnBansosBridgeToken').on('click', askBridgeToken);
+        $('#btnCloseBansosProgress').on('click', () => {
+            bansosProgressDismissed = true;
+            $('#bansosBridgeProgressCard').addClass('d-none');
+        });
+        $('#btnCloseBansosLog').on('click', () => $('#bansosBridgeLogPanel').addClass('d-none'));
+
+        $('#btnBansosBridgeOpenBrowser').on('click', async function () {
+            let token = getBridgeToken();
+            if (!token) token = await askBridgeToken();
+            if (!token) return;
+            try {
+                const resp = await fetch(`${BRIDGE_URL}/open-browser`, {
+                    method: 'POST',
+                    headers: { 'X-Bridge-Token': token }
+                });
+                if (resp.status === 401) {
+                    await askBridgeToken();
+                    return;
+                }
+                Swal.fire({ icon: 'info', title: 'Browser Debug Diluncurkan', text: 'Silakan login ke SINDEN & SIKS-NG bila belum login.', timer: 2500, showConfirmButton: false });
+                setTimeout(refreshBansosBridgeHealth, 2500);
+            } catch {
+                Swal.fire('Bridge Lokal Offline', 'Jalankan ".\\start-agent.ps1" di PC Anda terlebih dahulu.', 'warning');
+            }
+        });
+
+        $('#bansosBridgeLimit').on('input', () => syncBansosLimitUi(false));
+        $('#bansosBridgeLimit').on('change blur', () => syncBansosLimitUi(true));
+        $('#btnBansosDryRunBatch').on('click', () => triggerUsulanBansosRunner({ mode: 'dry-run', limit: syncBansosLimitUi(true) }));
+        $('#btnBansosAutoBatch').on('click', () => triggerUsulanBansosRunner({ mode: 'auto', limit: syncBansosLimitUi(true) }));
+        $('#btnBulkDryRunBansos').on('click', () => {
+            const ids = Array.from(selectedDraftIds).slice(0, 200);
+            if (!ids.length) return;
+            triggerUsulanBansosRunner({ mode: 'dry-run', usulan_ids: ids });
+        });
+        $('#btnBulkAutoBansos').on('click', () => {
+            const ids = Array.from(selectedDraftIds).slice(0, 200);
+            if (!ids.length) return;
+            triggerUsulanBansosRunner({ mode: 'auto', usulan_ids: ids });
+        });
+
+        $('#btnBansosBridgeStop').on('click', async function () {
+            const token = getBridgeToken();
+            if (!token) return;
+            await fetch(`${BRIDGE_URL}/stop`, {
+                method: 'POST',
+                headers: { 'X-Bridge-Token': token }
+            }).catch(() => {});
+        });
+
+        $(document).on('click', '.btnResetSiksBansos', function () {
+            const uid = Number($(this).data('id') || 0);
+            if (!uid) return;
+            $.ajax({
+                url: '/usulan-bansos/siks-status',
+                type: 'POST',
+                contentType: 'application/json',
+                dataType: 'json',
+                data: JSON.stringify({ usulan_id: uid, status: 'pending', note: '' }),
+                success: res => {
+                    if (res && res.success) {
+                        Swal.fire({ icon: 'success', title: 'Direset ke Antre', timer: 1200, showConfirmButton: false });
+                        if (tableDraft) tableDraft.ajax.reload(null, false);
+                    } else {
+                        Swal.fire('Gagal', (res && res.message) || 'Gagal mereset status.', 'error');
+                    }
+                },
+                error: xhr => {
+                    Swal.fire('Error', xhr?.responseJSON?.message || 'Gagal mereset status SIKS-NG.', 'error');
+                }
+            });
+        });
+
+        $('#btnBulkResetBansos').on('click', function () {
+            const ids = Array.from(selectedDraftIds).slice(0, 200);
+            if (!ids.length) return;
+            $.ajax({
+                url: '/usulan-bansos/siks-status-bulk',
+                type: 'POST',
+                contentType: 'application/json',
+                dataType: 'json',
+                data: JSON.stringify({ usulan_ids: ids, status: 'pending', note: '' }),
+                success: res => {
+                    if (res && res.success) {
+                        Swal.fire({ icon: 'success', title: 'Berhasil', text: res.message || `${ids.length} usulan direset ke Antre.`, timer: 1500, showConfirmButton: false });
+                        clearDraftSelection();
+                        if (tableDraft) tableDraft.ajax.reload(null, false);
+                    } else {
+                        Swal.fire('Gagal', (res && res.message) || 'Gagal mereset antrean.', 'error');
+                    }
+                },
+                error: xhr => {
+                    Swal.fire('Error', xhr?.responseJSON?.message || 'Gagal mereset antrean SIKS-NG.', 'error');
+                }
+            });
+        });
+
+        refreshBansosBridgeHealth();
+        setInterval(refreshBansosBridgeHealth, 10000);
+    }
 
 });
