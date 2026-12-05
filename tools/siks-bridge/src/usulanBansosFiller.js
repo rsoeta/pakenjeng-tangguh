@@ -269,6 +269,20 @@ export class UsulanBansosFiller {
     throw new UsulanBansosHoldError(message, shot);
   }
 
+  async selectSearchResultRow(page) {
+    try {
+      const cellLoc = page.locator('.MuiDataGrid-row .MuiDataGrid-cell, [role="row"][data-rowindex="0"] [role="cell"]');
+      const cell = typeof cellLoc?.first === 'function' ? cellLoc.first() : cellLoc;
+      if (cell && typeof cell.isVisible === 'function' && (await cell.isVisible().catch(() => false))) {
+        await cell.click().catch(() => {});
+        await page.waitForTimeout(250);
+      }
+    } catch {
+      // Abaikan jika halaman/mock tidak menggunakan DataGrid standar
+    }
+    await this.scrollSearchResultRight(page);
+  }
+
   async scrollSearchResultRight(page) {
     if (typeof page?.evaluate !== 'function') return;
     await page
@@ -528,24 +542,66 @@ export class UsulanBansosFiller {
       );
     }
 
-    // 2. Klik tombol Usulkan -> buka modal Pengusulan Bansos
-    logInfo(`[Usulan Bansos] Membuka modal Pengusulan Bansos (${targetProgram}) untuk ${item?.nama || maskedNik}...`);
-    await usulkanMainBtn.click();
-
-    const modalDialog = page
-      .locator('.MuiDialog-root')
-      .filter({ hasText: /Pengusulan Bansos/i })
-      .first();
-    try {
-      await modalDialog.waitFor({ state: 'visible', timeout: 8000 });
-    } catch {
-      await this.captureHoldAndReset(page, cleanNik, 'Modal Pengusulan Bansos di SIKS-NG tidak terbuka.');
-    }
+    // 2. Pilih baris DataGrid & klik tombol Usulkan -> buka modal Pengusulan Bansos (retry 1x bila modal stale off-by-one)
+    let matched = null;
+    let reason = 'empty_table';
+    let modalDialog = null;
 
     try {
-      // 3. Cari & centang perwakilan warga pada tabel Daftar Anggota Keluarga
-      const modalTimeoutMs = Math.min(10000, Math.max(4000, this.config.stepTimeoutMs || 8000));
-      const { matched, reason } = await this.waitForModalMemberMatch(modalDialog, page, item, modalTimeoutMs);
+      for (let modalAttempt = 1; modalAttempt <= 2; modalAttempt++) {
+        await this.selectSearchResultRow(page);
+        const activeUsulkanBtn = page.locator('button:has-text("Usulkan")').first();
+        if (typeof activeUsulkanBtn?.waitFor === 'function') {
+          await activeUsulkanBtn.waitFor({ state: 'visible', timeout: 5000 });
+        }
+
+        if (modalAttempt === 1) {
+          logInfo(`[Usulan Bansos] Membuka modal Pengusulan Bansos (${targetProgram}) untuk ${item?.nama || maskedNik}...`);
+        } else {
+          logWarn(
+            `[Usulan Bansos] Modal SIKS-NG menampilkan KK sebelumnya (stale) untuk ${item?.nama || maskedNik}; membuka ulang modal...`
+          );
+        }
+        await activeUsulkanBtn.click();
+
+        modalDialog = page
+          .locator('.MuiDialog-root')
+          .filter({ hasText: /Pengusulan Bansos/i })
+          .first();
+        try {
+          await modalDialog.waitFor({ state: 'visible', timeout: 8000 });
+        } catch {
+          await this.captureHoldAndReset(page, cleanNik, 'Modal Pengusulan Bansos di SIKS-NG tidak terbuka.');
+        }
+
+        // 3. Cari & centang perwakilan warga pada tabel Daftar Anggota Keluarga
+        const attemptTimeoutMs =
+          modalAttempt === 1
+            ? Math.min(2500, Math.max(1200, this.config.stepTimeoutMs || 2500))
+            : Math.min(6000, Math.max(3000, this.config.stepTimeoutMs || 6000));
+        const matchRes = await this.waitForModalMemberMatch(modalDialog, page, item, attemptTimeoutMs);
+        matched = matchRes.matched;
+        reason = matchRes.reason;
+
+        if (matched) {
+          break;
+        }
+
+        if (modalAttempt === 1) {
+          // Tutup modal stale via Batal sebelum mencoba klik Usulkan ulang
+          const batalBtn = modalDialog.locator('button:has-text("Batal")').last();
+          if (await batalBtn.isVisible().catch(() => false)) {
+            await batalBtn.click().catch(() => {});
+            if (typeof modalDialog?.waitFor === 'function') {
+              await modalDialog.waitFor({ state: 'hidden', timeout: 3000 }).catch(() => {});
+            }
+            await page.waitForTimeout(350);
+          } else {
+            break;
+          }
+        }
+      }
+
       if (!matched) {
         await this.captureHoldAndReset(
           page,

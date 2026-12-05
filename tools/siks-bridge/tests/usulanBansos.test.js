@@ -868,3 +868,192 @@ test('waitForModalMemberMatch menunggu data KK lama (stale) terganti menjadi war
   assert.equal(result.matched.nama, 'mita lusiani');
   assert.equal(result.reason, 'nik12+nama');
 });
+
+test('processItem menutup modal stale (Batal) lalu membuka ulang Usulkan saat SIKS-NG off-by-one', async () => {
+  const filler = new UsulanBansosFiller({ stepTimeoutMs: 500 });
+  let searched = false;
+  let usulkanAvail = false;
+  let mainModalOpen = false;
+  let mainUsulkanClicks = 0;
+  let batalClicks = 0;
+  let checkedMita = false;
+  let checkedPkh = false;
+  let datagridRowSelected = false;
+
+  const makeTr = (nama, nikText, hubungan, tglLahir, onCheck) => ({
+    innerText: async () => `${nama} ${nikText} content_copy ${hubungan} ${tglLahir} GARUT`,
+    locator: (sel) => {
+      if (sel === 'td') {
+        const cells = ['', '', nama, `${nikText} content_copy`, hubungan, tglLahir];
+        return { count: async () => cells.length, nth: (idx) => ({ innerText: async () => cells[idx] || '' }) };
+      }
+      if (sel === 'input[type="checkbox"]') {
+        const chk = {
+          count: async () => 1,
+          isDisabled: async () => false,
+          isChecked: async () => (onCheck ? onCheck.checked : false),
+          scrollIntoViewIfNeeded: async () => {},
+          check: async () => {
+            if (onCheck) onCheck.checked = true;
+          },
+          click: async () => {
+            if (onCheck) onCheck.checked = true;
+          },
+          first: () => chk,
+        };
+        return chk;
+      }
+      return { count: async () => 0 };
+    },
+  });
+
+  const mitaCheckState = {
+    get checked() {
+      return checkedMita;
+    },
+    set checked(v) {
+      checkedMita = v;
+    },
+  };
+
+  const staleTr = makeTr('AI DARLIAH', '320533710303******', 'Istri/suami', '31-03-2003');
+  const freshTr = makeTr('MITA LUSIANI', '320533490304******', 'Istri/suami', '28-06-2000', mitaCheckState);
+
+  const page = {
+    waitForTimeout: async () => {},
+    screenshot: async () => {},
+    evaluate: async () => {},
+    isClosed: () => false,
+    locator: (sel) => {
+      if (sel === '.MuiFormControl-root') {
+        const inp = { isVisible: async () => true, click: async () => {}, fill: async () => {}, first: () => inp };
+        return { filter: () => ({ first: () => ({ locator: () => inp }) }) };
+      }
+      if (sel.includes('.MuiDataGrid-cell')) {
+        const cell = {
+          isVisible: async () => searched,
+          click: async () => {
+            datagridRowSelected = true;
+          },
+          first: () => cell,
+        };
+        return cell;
+      }
+      if (sel === '.MuiDialog-root') {
+        const node = {
+          isVisible: async () => mainModalOpen,
+          waitFor: async ({ state } = {}) => {
+            if (state === 'visible' && !mainModalOpen) throw new Error('modal not visible');
+          },
+          innerText: async () => (mainModalOpen ? 'Pengusulan Bansos Daftar Anggota Keluarga' : ''),
+          locator: (innerSel) => {
+            if (innerSel === 'table thead th') return { count: async () => 0 };
+            if (innerSel === 'table tbody tr') {
+              const activeTr = mainUsulkanClicks >= 2 ? freshTr : staleTr;
+              return { count: async () => (mainModalOpen ? 1 : 0), nth: () => activeTr };
+            }
+            if (innerSel === '.MuiFormControlLabel-root') {
+              const chk = {
+                count: async () => 1,
+                isDisabled: async () => false,
+                isChecked: async () => checkedPkh,
+                scrollIntoViewIfNeeded: async () => {},
+                check: async () => {
+                  checkedPkh = true;
+                },
+                first: () => chk,
+              };
+              return { filter: () => ({ first: () => ({ locator: () => chk }) }) };
+            }
+            if (/button:has-text\("Batal"\)/.test(innerSel)) {
+              const b = {
+                isVisible: async () => mainModalOpen,
+                click: async () => {
+                  batalClicks++;
+                  mainModalOpen = false;
+                },
+                first: () => b,
+                last: () => b,
+              };
+              return b;
+            }
+            if (/button:has-text\("Usulkan"\)/.test(innerSel)) {
+              const b = {
+                isVisible: async () => mainModalOpen,
+                isDisabled: async () => !(checkedMita && checkedPkh),
+                click: async () => {},
+                first: () => b,
+                last: () => b,
+              };
+              return b;
+            }
+            return {
+              count: async () => 0,
+              isVisible: async () => false,
+              first: () => ({ count: async () => 0, isVisible: async () => false }),
+              last: () => ({ count: async () => 0, isVisible: async () => false }),
+            };
+          },
+        };
+        return {
+          count: async () => (mainModalOpen ? 1 : 0),
+          nth: () => node,
+          first: () => node,
+          last: () => node,
+          filter: () => ({ count: async () => (mainModalOpen ? 1 : 0), first: () => node, last: () => node }),
+        };
+      }
+      if (/button:has-text\("Cari"\)/.test(sel)) {
+        const b = { isVisible: async () => true, isDisabled: async () => false, waitFor: async () => {}, click: async () => { searched = true; usulkanAvail = true; }, first: () => b };
+        return b;
+      }
+      if (/button:has-text\("Usulkan"\)/.test(sel)) {
+        const b = {
+          isVisible: async () => usulkanAvail && !mainModalOpen,
+          waitFor: async () => {},
+          click: async () => {
+            mainUsulkanClicks++;
+            mainModalOpen = true;
+          },
+          first: () => b,
+        };
+        return b;
+      }
+      if (/button:has-text\("Batal"\)/.test(sel)) {
+        const b = {
+          isVisible: async () => mainModalOpen,
+          click: async () => {
+            batalClicks++;
+            mainModalOpen = false;
+          },
+          first: () => b,
+          last: () => b,
+        };
+        return b;
+      }
+      if (/button:has-text\("Reset"\)/.test(sel)) {
+        const b = { isVisible: async () => searched, click: async () => { searched = false; usulkanAvail = false; }, first: () => b };
+        return b;
+      }
+      return {
+        count: async () => 0,
+        isVisible: async () => false,
+        first: () => ({ count: async () => 0, isVisible: async () => false }),
+        last: () => ({ count: async () => 0, isVisible: async () => false }),
+      };
+    },
+  };
+
+  const res = await filler.processItem(
+    page,
+    { usulan_id: 2145, nik: '3205334903040001', nama: 'MITA LUSIANI', tanggal_lahir: '2000-06-28', siks_program_target: 'PKH' },
+    { dryRun: true }
+  );
+
+  assert.equal(datagridRowSelected, true);
+  assert.equal(mainUsulkanClicks, 2, 'Harus membuka ulang tombol Usulkan ke-2 setelah modal ke-1 stale');
+  assert.equal(batalClicks, 2, 'Batal ke-1 untuk tutup modal stale, Batal ke-2 untuk akhiri dry-run');
+  assert.equal(checkedMita, true);
+  assert.equal(checkedPkh, true);
+  assert.equal(res.outcome, 'dry_run_ok');
+});
