@@ -10,6 +10,7 @@ $(document).ready(function () {
 
     let tableDraft = null;
     let tableVerified = null;
+    let tableRejected = null;
     const canBansosBridge = Number(userRole) > 0 && Number(userRole) <= 3;
     const selectedDraftIds = new Set();
     const draftRowById = new Map();
@@ -260,6 +261,13 @@ $(document).ready(function () {
                 </div>
             `;
         }
+        if (st === 'rejected') {
+            return `
+                <div class="mt-1">
+                    <span class="badge bg-danger" title="${titleAttr}"><i class="fas fa-ban me-1"></i>Ditolak SIKS</span>
+                </div>
+            `;
+        }
         if (st === 'error') {
             return `
                 <div class="mt-1">
@@ -326,7 +334,12 @@ $(document).ready(function () {
         const labelsDraft = canBansosBridge
             ? ['Pilih', 'No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alamat Lengkap', 'Aksi']
             : ['No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alamat Lengkap', 'Aksi'];
-        const labelsVerified = ['No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alamat Lengkap', 'Aksi'];
+        const labelsVerified = canBansosBridge
+            ? ['No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alamat Lengkap', 'Aksi']
+            : ['No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alamat Lengkap'];
+        const labelsRejected = canBansosBridge
+            ? ['No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alasan Penolakan', 'Alamat Lengkap', 'Aksi']
+            : ['No', 'NIK / No. KK', 'Nama', 'Tanggal Lahir', 'Program', 'Alasan Penolakan', 'Alamat Lengkap'];
 
         /* ============================================================
         📊 DATATABLE — DRAFT
@@ -532,6 +545,114 @@ $(document).ready(function () {
         📊 DATATABLE — VERIFIED
         ============================================================ */
 
+        const verifiedColumns = [
+            {
+                data: null,
+                title: 'No',
+                width: '40px',
+                className: 'text-center align-middle',
+                render: (d, t, r, m) => `<span class="badge bg-light text-dark border">${m.row + 1}</span>`
+            },
+            {
+                data: null,
+                title: 'NIK / No. KK',
+                className: 'align-middle',
+                render: function (data, type, row) {
+                    let nik = row.nik ? row.nik : '-';
+                    let noKk = row.no_kk ? row.no_kk : '-';
+
+                    if (type === 'filter' || type === 'sort') return nik + ' ' + noKk;
+
+                    let maskedNik = maskNumberJS(nik);
+                    let maskedKk = maskNumberJS(noKk);
+
+                    return `
+                    <div class="d-flex flex-wrap align-items-center gap-3 w-100" style="font-size: 0.85rem;">
+                        <div class="d-flex align-items-center">
+                            <small class="text-muted me-1">NIK:</small>
+                            <span class="fw-bold nik-text me-1">${maskedNik}</span>
+                            <button type="button" class="btn btn-outline-primary btn-sm btnCopyNIK py-0 px-1" data-nik="${nik}" title="Salin NIK"><i class="fas fa-copy" style="font-size: 0.7rem;"></i></button>
+                        </div>
+                        <div class="d-flex align-items-center">
+                            <small class="text-muted me-1">KK:</small>
+                            <span class="fw-bold text-info nik-text me-1">${maskedKk}</span>
+                            <button type="button" class="btn btn-outline-info btn-sm btnCopyNIK py-0 px-1" data-nik="${noKk}" title="Salin No. KK"><i class="fas fa-copy" style="font-size: 0.7rem;"></i></button>
+                        </div>
+                    </div>
+                    `;
+                }
+            },
+            {
+                data: 'nama',
+                title: 'Nama',
+                className: 'text-md-nowrap align-middle',
+                render: nama => `
+                    <div class="d-flex align-items-center gap-2 w-100">
+                        <span class="fw-bold text-dark nama-text text-start">${nama || '-'}</span>
+                        <button type="button" class="btn btn-outline-primary btn-sm btnCopyNama py-0 px-1 flex-shrink-0" data-nama="${nama || ''}" title="Salin Nama">
+                            <i class="fas fa-copy" style="font-size: 0.7rem;"></i>
+                        </button>
+                    </div>
+                `
+            },
+            {
+                data: 'tanggal_lahir',
+                title: 'Tanggal Lahir',
+                className: 'text-center align-middle',
+                render: function (tanggalLahir, type) {
+                    return type === 'display' ? formatTanggalLahir(tanggalLahir) : (tanggalLahir || '');
+                }
+            },
+            {
+                data: 'dbj_nama_bansos',
+                title: 'Program',
+                className: 'align-middle',
+                defaultContent: '-',
+                render: prog => `<span class="fw-semibold text-success">${escapeHtml(prog || '-')}</span>`
+            },
+            // 🚀 KOLOM BARU: ALAMAT LENGKAP
+            {
+                data: null,
+                title: 'Alamat Lengkap',
+                className: 'align-middle',
+                render: function (data, type, row) {
+                    let alamat = row.alamat ? row.alamat : '-';
+                    let rt = row.rt ? String(row.rt).padStart(3, '0') : '000';
+                    let rw = row.rw ? String(row.rw).padStart(3, '0') : '000';
+
+                    if (type === 'filter' || type === 'sort') {
+                        return `${alamat} RT ${rt} RW ${rw}`;
+                    }
+
+                    return `
+                    <div class="d-flex flex-column" style="font-size: 0.85rem; line-height: 1.4;">
+                        <span class="fw-semibold text-dark">${alamat}</span>
+                        <span class="text-muted"><i class="fas fa-map-marker-alt me-1 text-danger"></i>RT ${rt} / RW ${rw}</span>
+                    </div>
+                    `;
+                }
+            }
+        ];
+
+        if (canBansosBridge) {
+            verifiedColumns.push({
+                data: 'id',
+                title: 'Aksi',
+                orderable: false,
+                className: 'text-center align-middle',
+                render: function (id, type, row) {
+                    if (type !== 'display') return '';
+                    return `
+                        <div class="d-flex flex-wrap gap-1 justify-content-md-center justify-content-end">
+                            <button type="button" class="btn btn-outline-warning btn-sm btnRollbackUsulan" data-id="${id}" data-nama="${escapeHtml(row.nama || '')}" data-from="diverifikasi" title="Kembalikan ke Tab Draft">
+                                <i class="fas fa-undo-alt"></i> <span class="d-none d-md-inline">Rollback</span>
+                            </button>
+                        </div>
+                    `;
+                }
+            });
+        }
+
         tableVerified = $('#tableUsulanBansosVerified').DataTable({
             ajax: {
                 url: '/usulan-bansos/data',
@@ -549,98 +670,159 @@ $(document).ready(function () {
             responsive: false,
             autoWidth: false,
             columnDefs: [],
-
-            columns: [
-                {
-                    data: null,
-                    title: 'No',
-                    width: '40px',
-                    className: 'text-center align-middle',
-                    render: (d, t, r, m) => `<span class="badge bg-light text-dark border">${m.row + 1}</span>`
-                },
-                {
-                    data: null,
-                    title: 'NIK / No. KK',
-                    className: 'align-middle',
-                    render: function (data, type, row) {
-                        let nik = row.nik ? row.nik : '-';
-                        let noKk = row.no_kk ? row.no_kk : '-';
-
-                        if (type === 'filter' || type === 'sort') return nik + ' ' + noKk;
-
-                        let maskedNik = maskNumberJS(nik);
-                        let maskedKk = maskNumberJS(noKk);
-
-                        return `
-                        <div class="d-flex flex-wrap align-items-center gap-3 w-100" style="font-size: 0.85rem;">
-                            <div class="d-flex align-items-center">
-                                <small class="text-muted me-1">NIK:</small>
-                                <span class="fw-bold nik-text me-1">${maskedNik}</span>
-                                <button type="button" class="btn btn-outline-primary btn-sm btnCopyNIK py-0 px-1" data-nik="${nik}" title="Salin NIK"><i class="fas fa-copy" style="font-size: 0.7rem;"></i></button>
-                            </div>
-                            <div class="d-flex align-items-center">
-                                <small class="text-muted me-1">KK:</small>
-                                <span class="fw-bold text-info nik-text me-1">${maskedKk}</span>
-                                <button type="button" class="btn btn-outline-info btn-sm btnCopyNIK py-0 px-1" data-nik="${noKk}" title="Salin No. KK"><i class="fas fa-copy" style="font-size: 0.7rem;"></i></button>
-                            </div>
-                        </div>
-                        `;
-                    }
-                },
-                {
-                    data: 'nama',
-                    title: 'Nama',
-                    className: 'text-md-nowrap align-middle',
-                    render: nama => `
-                        <div class="d-flex align-items-center gap-2 w-100">
-                            <span class="fw-bold text-dark nama-text text-start">${nama || '-'}</span>
-                            <button type="button" class="btn btn-outline-primary btn-sm btnCopyNama py-0 px-1 flex-shrink-0" data-nama="${nama || ''}" title="Salin Nama">
-                                <i class="fas fa-copy" style="font-size: 0.7rem;"></i>
-                            </button>
-                        </div>
-                    `
-                },
-                {
-                    data: 'tanggal_lahir',
-                    title: 'Tanggal Lahir',
-                    className: 'text-center align-middle',
-                    render: function (tanggalLahir, type) {
-                        return type === 'display' ? formatTanggalLahir(tanggalLahir) : (tanggalLahir || '');
-                    }
-                },
-                {
-                    data: 'dbj_nama_bansos',
-                    title: 'Program',
-                    className: 'align-middle',
-                    defaultContent: '-',
-                    render: prog => `<span class="fw-semibold text-success">${prog || '-'}</span>`
-                },
-                // 🚀 KOLOM BARU: ALAMAT LENGKAP
-                {
-                    data: null,
-                    title: 'Alamat Lengkap',
-                    className: 'align-middle',
-                    render: function (data, type, row) {
-                        let alamat = row.alamat ? row.alamat : '-';
-                        let rt = row.rt ? String(row.rt).padStart(3, '0') : '000';
-                        let rw = row.rw ? String(row.rw).padStart(3, '0') : '000';
-
-                        if (type === 'filter' || type === 'sort') {
-                            return `${alamat} RT ${rt} RW ${rw}`;
-                        }
-
-                        return `
-                        <div class="d-flex flex-column" style="font-size: 0.85rem; line-height: 1.4;">
-                            <span class="fw-semibold text-dark">${alamat}</span>
-                            <span class="text-muted"><i class="fas fa-map-marker-alt me-1 text-danger"></i>RT ${rt} / RW ${rw}</span>
-                        </div>
-                        `;
-                    }
-                }
-            ],
+            columns: verifiedColumns,
             createdRow: function (row) {
                 $(row).find('td').each(function (idx) {
                     $(this).attr('data-label', labelsVerified[idx] || '');
+                });
+            },
+            headerCallback: thead => $(thead).find('th').css('text-align', 'center')
+        });
+
+        /* ============================================================
+        📊 DATATABLE — DITOLAK
+        ============================================================ */
+
+        const rejectedColumns = [
+            {
+                data: null,
+                title: 'No',
+                width: '40px',
+                className: 'text-center align-middle',
+                render: (d, t, r, m) => `<span class="badge bg-light text-dark border">${m.row + 1}</span>`
+            },
+            {
+                data: null,
+                title: 'NIK / No. KK',
+                className: 'align-middle',
+                render: function (data, type, row) {
+                    let nik = row.nik ? row.nik : '-';
+                    let noKk = row.no_kk ? row.no_kk : '-';
+
+                    if (type === 'filter' || type === 'sort') return nik + ' ' + noKk;
+
+                    let maskedNik = maskNumberJS(nik);
+                    let maskedKk = maskNumberJS(noKk);
+
+                    return `
+                    <div class="d-flex flex-wrap align-items-center gap-3 w-100" style="font-size: 0.85rem;">
+                        <div class="d-flex align-items-center">
+                            <small class="text-muted me-1">NIK:</small>
+                            <span class="fw-bold nik-text me-1">${maskedNik}</span>
+                            <button type="button" class="btn btn-outline-primary btn-sm btnCopyNIK py-0 px-1" data-nik="${nik}" title="Salin NIK"><i class="fas fa-copy" style="font-size: 0.7rem;"></i></button>
+                        </div>
+                        <div class="d-flex align-items-center">
+                            <small class="text-muted me-1">KK:</small>
+                            <span class="fw-bold text-info nik-text me-1">${maskedKk}</span>
+                            <button type="button" class="btn btn-outline-info btn-sm btnCopyNIK py-0 px-1" data-nik="${noKk}" title="Salin No. KK"><i class="fas fa-copy" style="font-size: 0.7rem;"></i></button>
+                        </div>
+                    </div>
+                    `;
+                }
+            },
+            {
+                data: 'nama',
+                title: 'Nama',
+                className: 'text-md-nowrap align-middle',
+                render: nama => `
+                    <div class="d-flex align-items-center gap-2 w-100">
+                        <span class="fw-bold text-dark nama-text text-start">${nama || '-'}</span>
+                        <button type="button" class="btn btn-outline-primary btn-sm btnCopyNama py-0 px-1 flex-shrink-0" data-nama="${nama || ''}" title="Salin Nama">
+                            <i class="fas fa-copy" style="font-size: 0.7rem;"></i>
+                        </button>
+                    </div>
+                `
+            },
+            {
+                data: 'tanggal_lahir',
+                title: 'Tanggal Lahir',
+                className: 'text-center align-middle',
+                render: function (tanggalLahir, type) {
+                    return type === 'display' ? formatTanggalLahir(tanggalLahir) : (tanggalLahir || '');
+                }
+            },
+            {
+                data: 'dbj_nama_bansos',
+                title: 'Program',
+                className: 'align-middle',
+                defaultContent: '-',
+                render: (prog, type, row) => {
+                    if (type !== 'display') return prog || '';
+                    return `<span class="fw-semibold text-danger">${escapeHtml(prog || '-')}</span>${canBansosBridge ? renderSiksSyncBadge(row) : ''}`;
+                }
+            },
+            {
+                data: null,
+                title: 'Alasan Penolakan',
+                className: 'align-middle',
+                render: function (data, type, row) {
+                    const reasonText = String(row.catatan || row.siks_sync_note || '-').trim();
+                    if (type !== 'display') return reasonText;
+                    return `<div class="small text-danger" style="white-space: normal; max-width: 280px; line-height: 1.35;">${escapeHtml(reasonText)}</div>`;
+                }
+            },
+            {
+                data: null,
+                title: 'Alamat Lengkap',
+                className: 'align-middle',
+                render: function (data, type, row) {
+                    let alamat = row.alamat ? row.alamat : '-';
+                    let rt = row.rt ? String(row.rt).padStart(3, '0') : '000';
+                    let rw = row.rw ? String(row.rw).padStart(3, '0') : '000';
+
+                    if (type === 'filter' || type === 'sort') {
+                        return `${alamat} RT ${rt} RW ${rw}`;
+                    }
+
+                    return `
+                    <div class="d-flex flex-column" style="font-size: 0.85rem; line-height: 1.4;">
+                        <span class="fw-semibold text-dark">${alamat}</span>
+                        <span class="text-muted"><i class="fas fa-map-marker-alt me-1 text-danger"></i>RT ${rt} / RW ${rw}</span>
+                    </div>
+                    `;
+                }
+            }
+        ];
+
+        if (canBansosBridge) {
+            rejectedColumns.push({
+                data: 'id',
+                title: 'Aksi',
+                orderable: false,
+                className: 'text-center align-middle',
+                render: function (id, type, row) {
+                    if (type !== 'display') return '';
+                    return `
+                        <div class="d-flex flex-wrap gap-1 justify-content-md-center justify-content-end">
+                            <button type="button" class="btn btn-outline-warning btn-sm btnRollbackUsulan" data-id="${id}" data-nama="${escapeHtml(row.nama || '')}" data-from="ditolak" title="Kembalikan ke Tab Draft">
+                                <i class="fas fa-undo-alt"></i> <span class="d-none d-md-inline">Rollback</span>
+                            </button>
+                        </div>
+                    `;
+                }
+            });
+        }
+
+        tableRejected = $('#tableUsulanBansosRejected').DataTable({
+            ajax: {
+                url: '/usulan-bansos/data',
+                type: 'GET',
+                dataType: 'json',
+                data: function (d) {
+                    return Object.assign(d, getFilterParams('ditolak'));
+                },
+                dataSrc: function (json) {
+                    return json.data || [];
+                }
+            },
+            pageLength: 10,
+            responsive: false,
+            autoWidth: false,
+            columnDefs: [],
+            columns: rejectedColumns,
+            createdRow: function (row) {
+                $(row).find('td').each(function (idx) {
+                    $(this).attr('data-label', labelsRejected[idx] || '');
                 });
             },
             headerCallback: thead => $(thead).find('th').css('text-align', 'center')
@@ -938,6 +1120,7 @@ $(document).ready(function () {
                 const alasan = result.value.alasan || '';
 
                 tableDraft.ajax.reload(null, false);
+                if (tableRejected) tableRejected.ajax.reload(null, false);
 
                 if (res.wa_sent === true) {
                     Swal.fire({
@@ -1092,6 +1275,68 @@ $(document).ready(function () {
     });
 
     /* ============================================================
+       ↩️ ROLLBACK KE DRAFT HANDLER (VERIFIED / DITOLAK -> DRAFT)
+       ============================================================ */
+
+    $(document).on('click', '.btnRollbackUsulan', function () {
+        const id = $(this).data('id');
+        const nama = $(this).data('nama') || 'warga ini';
+        const fromLabel = $(this).data('from') === 'ditolak' ? 'Ditolak' : 'Diverifikasi';
+
+        Swal.fire({
+            title: 'Rollback ke Draft?',
+            text: `Usulan atas nama ${nama} akan dikembalikan dari ${fromLabel} ke Tab Draft (tanpa mengirim WA).`,
+            icon: 'question',
+            showCancelButton: true,
+            confirmButtonText: 'Ya, Kembalikan ke Draft',
+            cancelButtonText: 'Batal',
+            confirmButtonColor: '#f0ad4e'
+        }).then(result => {
+            if (!result.isConfirmed) return;
+
+            const csrfName = $('#csrfToken').attr('name');
+            const csrfHash = $('#csrfToken').val();
+            const payload = {};
+            if (csrfName && csrfHash) {
+                payload[csrfName] = csrfHash;
+            }
+
+            $.ajax({
+                url: '/usulan-bansos/rollback/' + id,
+                type: 'POST',
+                dataType: 'json',
+                data: payload,
+                success: res => {
+                    if (res && res.csrfToken) {
+                        $('#csrfToken').val(res.csrfToken);
+                    }
+                    if (res && res.success) {
+                        Swal.fire({
+                            icon: 'success',
+                            title: 'Berhasil Rollback',
+                            text: res.message || 'Usulan dikembalikan ke Tab Draft.',
+                            timer: 1400,
+                            showConfirmButton: false
+                        });
+                        if (tableDraft) tableDraft.ajax.reload(null, false);
+                        if (tableVerified) tableVerified.ajax.reload(null, false);
+                        if (tableRejected) tableRejected.ajax.reload(null, false);
+                    } else {
+                        Swal.fire('Gagal', (res && res.message) || 'Gagal melakukan rollback usulan.', 'error');
+                    }
+                },
+                error: xhr => {
+                    const errJson = xhr && xhr.responseJSON ? xhr.responseJSON : null;
+                    if (errJson && errJson.csrfToken) {
+                        $('#csrfToken').val(errJson.csrfToken);
+                    }
+                    Swal.fire('Error', (errJson && errJson.message) || 'Tidak dapat memproses rollback usulan.', 'error');
+                }
+            });
+        });
+    });
+
+    /* ============================================================
     🔄 RELOAD BUTTON HANDLER
     ============================================================ */
 
@@ -1119,6 +1364,25 @@ $(document).ready(function () {
         }
     });
 
+    $('#btnReloadRejected').on('click', function () {
+        if ($.fn.DataTable.isDataTable('#tableUsulanBansosRejected')) {
+            $('#tableUsulanBansosRejected').DataTable().ajax.reload(null, false);
+            Swal.fire({
+                icon: 'success',
+                title: 'Data Ditolak Diperbarui',
+                timer: 900,
+                showConfirmButton: false
+            });
+        }
+    });
+
+    $('button[data-bs-toggle="tab"]').on('shown.bs.tab', function (e) {
+        const target = $(e.target).attr('data-bs-target');
+        if (target === '#tabDraft' && tableDraft) tableDraft.columns.adjust();
+        if (target === '#tabVerified' && tableVerified) tableVerified.columns.adjust();
+        if (target === '#tabRejected' && tableRejected) tableRejected.columns.adjust();
+    });
+
     /* ============================================================
     🔍 FILTER HANDLER (AUTO-RELOAD)
     ============================================================ */
@@ -1126,12 +1390,14 @@ $(document).ready(function () {
     $('#filterProgram, #filterCreatedBy, #filterRW, #filterRT, #filterBulan, #filterTahun').on('change', function () {
         if (tableDraft) tableDraft.ajax.reload(null, false);
         if (tableVerified) tableVerified.ajax.reload(null, false);
+        if (tableRejected) tableRejected.ajax.reload(null, false);
     });
 
     // Tombol Apply (Opsional, dibiarkan jika masih ingin digunakan)
     $('#btnApplyFilter').on('click', function () {
         if (tableDraft) tableDraft.ajax.reload(null, false);
         if (tableVerified) tableVerified.ajax.reload(null, false);
+        if (tableRejected) tableRejected.ajax.reload(null, false);
     });
 
     $('#btnResetFilter').on('click', function () {
@@ -1142,6 +1408,7 @@ $(document).ready(function () {
 
         if (tableDraft) tableDraft.ajax.reload(null, false);
         if (tableVerified) tableVerified.ajax.reload(null, false);
+        if (tableRejected) tableRejected.ajax.reload(null, false);
     });
 
     $('#filterRW').on('change', function () {
@@ -1228,6 +1495,7 @@ $(document).ready(function () {
         function reloadBansosTables() {
             if (tableDraft) tableDraft.ajax.reload(null, false);
             if (tableVerified) tableVerified.ajax.reload(null, false);
+            if (tableRejected) tableRejected.ajax.reload(null, false);
         }
 
         function renderBansosProgress(online, data = {}) {
@@ -1358,7 +1626,7 @@ $(document).ready(function () {
                     if (data.logs.length > lastBansosLogLen) {
                         const fresh = data.logs.slice(lastBansosLogLen);
                         lastBansosLogLen = data.logs.length;
-                        if (fresh.some(ln => /status=synced|ditandai hold_manual|ditandai error/i.test(ln))) {
+                        if (fresh.some(ln => /status=(?:synced|rejected)|ditandai hold_manual|ditandai error/i.test(ln))) {
                             reloadBansosTables();
                         }
                     }

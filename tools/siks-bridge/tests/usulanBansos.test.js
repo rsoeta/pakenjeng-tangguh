@@ -8,6 +8,7 @@ import {
 } from '../src/mapper.js';
 import {
   classifySiksUsulanResponse,
+  formatSiksApu18Reason,
   selectUsulanBansosPage,
   UsulanBansosFiller,
   UsulanBansosHoldError,
@@ -307,7 +308,7 @@ test('matchUsulanBansosModalRow mencocokkan NIK masking 12 digit + Nama serta me
   assert.equal(m3.matched, null);
 });
 
-test('classifySiksUsulanResponse memetakan Berhasil, SV-DTSENBE-APU-19 & SV-DTSENBE-APU-18 ke synced, lainnya hold_manual', () => {
+test('classifySiksUsulanResponse memetakan Berhasil & SV-DTSENBE-APU-19 ke synced, SV-DTSENBE-APU-18 ke rejected, lainnya hold_manual', () => {
   assert.deepEqual(
     classifySiksUsulanResponse('check_circle Berhasil Data berhasil diusulkan 5/12/2026, 14.50 WIB Tutup').outcome,
     'synced'
@@ -317,7 +318,7 @@ test('classifySiksUsulanResponse memetakan Berhasil, SV-DTSENBE-APU-19 & SV-DTSE
   assert.equal(r19.code, 'SV-DTSENBE-APU-19');
 
   const r18 = classifySiksUsulanResponse('report_problem Peringatan NOKK 3205331612071667 masih penerima aktif PKH Kode: SV-DTSENBE-APU-18 Tutup');
-  assert.equal(r18.outcome, 'synced');
+  assert.equal(r18.outcome, 'rejected');
   assert.equal(r18.code, 'SV-DTSENBE-APU-18');
 
   const warn = classifySiksUsulanResponse('report_problem Peringatan NIK tidak padan Dukcapil Kode: SV-DTSENBE-APU-99 Tutup');
@@ -325,17 +326,37 @@ test('classifySiksUsulanResponse memetakan Berhasil, SV-DTSENBE-APU-19 & SV-DTSE
   assert.equal(warn.code, 'SV-DTSENBE-APU-99');
 });
 
+test('formatSiksApu18Reason membentuk alasan penolakan dengan detail No. KK dan program aktif dari SIKS-NG', () => {
+  assert.equal(
+    formatSiksApu18Reason('Peringatan NOKK 3205331812070587 masih penerima aktif PKH Kode: SV-DTSENBE-APU-18 5/12/2026, 16.24 WIB Tutup'),
+    '(No. KK 3205331812070587) Masih penerima aktif PKH di SIKS-NG'
+  );
+  assert.equal(
+    formatSiksApu18Reason('Peringatan masih penerima aktif SEMBAKO Kode: SV-DTSENBE-APU-18', '3205332004090001', 'PKH'),
+    '(No. KK 3205332004090001) Masih penerima aktif SEMBAKO di SIKS-NG'
+  );
+  assert.equal(
+    formatSiksApu18Reason('Peringatan masih penerima aktif Kode: SV-DTSENBE-APU-18', '', 'PKH'),
+    'Masih penerima aktif PKH di SIKS-NG'
+  );
+});
+
 test('applyLogLineToProgress melacak baris log Usulan Bansos dengan benar', () => {
   const prog = createBridgeProgress(3);
-  applyLogLineToProgress(prog, '[2026-12-05T08:00:00Z] INFO  Antrean SINDEN ditemukan: 2 Usulan Bansos (periode: 12/2026)');
-  assert.equal(prog.total, 2);
-  applyLogLineToProgress(prog, '[2026-12-05T08:00:01Z] INFO  --- [1/2] Usulan #77 | NIK 320533******0012 | KAESIH (PKH) ---');
+  applyLogLineToProgress(prog, '[2026-12-05T08:00:00Z] INFO  Antrean SINDEN ditemukan: 3 Usulan Bansos (periode: 12/2026)');
+  assert.equal(prog.total, 3);
+  applyLogLineToProgress(prog, '[2026-12-05T08:00:01Z] INFO  --- [1/3] Usulan #77 | NIK 320533******0012 | KAESIH (PKH) ---');
   assert.equal(prog.currentIndex, 1);
   assert.equal(prog.currentNama, 'KAESIH (PKH)');
   applyLogLineToProgress(prog, '[2026-12-05T08:00:05Z] INFO  Selesai Usulan Bansos #77 (320533******0012) status=synced | code=OK');
   assert.equal(prog.succeeded, 1);
   assert.equal(prog.completed, 1);
+  assert.equal(prog.remaining, 2);
+  applyLogLineToProgress(prog, '[2026-12-05T08:00:09Z] WARN  Selesai Usulan Bansos #78 (320533******0001) status=rejected | code=SV-DTSENBE-APU-18 | ditolak=true | wa=sent');
+  assert.equal(prog.holdManual, 1);
+  assert.equal(prog.completed, 2);
   assert.equal(prog.remaining, 1);
+  assert.equal(prog.currentStep, 'Ditolak SIKS-NG');
 });
 
 test('UsulanBansosFiller Dry-Run mencentang warga & program lalu Batal + Reset tanpa konfirmasi', async () => {
@@ -378,7 +399,7 @@ test('UsulanBansosFiller Auto-Submit menutup 2x stacked alert Berhasil + Reset b
   assert.equal(page._state().searched, false, 'Halaman wajib di-Reset');
 });
 
-test('UsulanBansosFiller SV-DTSENBE-APU-19 & SV-DTSENBE-APU-18 mengembalikan outcome synced', async () => {
+test('UsulanBansosFiller SV-DTSENBE-APU-19 mengembalikan outcome synced & SV-DTSENBE-APU-18 mengembalikan outcome rejected', async () => {
   const filler = new UsulanBansosFiller({ stepTimeoutMs: 5000 });
 
   const page19 = createMockSiksUsulanPage({
@@ -396,10 +417,11 @@ test('UsulanBansosFiller SV-DTSENBE-APU-19 & SV-DTSENBE-APU-18 mengembalikan out
   });
   const res18 = await filler.processItem(
     page18,
-    { usulan_id: 4, nik: '3205334107580012', nama: 'KAESIH', siks_program_target: 'SEMBAKO' }
+    { usulan_id: 4, nik: '3205334107580012', no_kk: '3205331612071667', nama: 'KAESIH', siks_program_target: 'SEMBAKO' }
   );
-  assert.equal(res18.outcome, 'synced');
+  assert.equal(res18.outcome, 'rejected');
   assert.equal(res18.code, 'SV-DTSENBE-APU-18');
+  assert.equal(res18.alasan, '(No. KK 3205331612071667) Masih penerima aktif PKH di SIKS-NG');
 });
 
 test('UsulanBansosFiller melempar UsulanBansosHoldError saat NIK invalid atau checkbox anggota disabled', async () => {

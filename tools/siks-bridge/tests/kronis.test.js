@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FailSafeError, resolveKepalaKeluargaMember, selectKronisInCard } from '../src/bpsFormFiller.js';
+import {
+  collectBpsValidationAlerts,
+  FailSafeError,
+  resolveKepalaKeluargaMember,
+  selectKronisInCard,
+} from '../src/bpsFormFiller.js';
 
 function createLiveBpsKronisMock({
   initialOuterChecked = ['Tidak Ada'],
@@ -374,4 +379,77 @@ test('resolveKepalaKeluargaMember memprioritaskan Tab Keluarga SINDEN & fallback
   });
   assert.equal(fallbackAnggota.nama, 'IDIM');
   assert.equal(fallbackAnggota.nik, '3205330101700001');
+});
+
+test('collectBpsValidationAlerts({ scopeCard }) mengabaikan .invalid-feedback kartu lain namun tetap menangkap error kartu aktif & modal/toast Capil global', async () => {
+  const makeListLoc = (items) => ({
+    count: async () => items.length,
+    nth: (i) => ({
+      isVisible: async () => items[i].visible !== false,
+      innerText: async () => items[i].text,
+      locator: (subSel) => {
+        if (subSel === '.modal-body') {
+          return { first: () => ({ innerText: async () => items[i].modalBody || '' }) };
+        }
+        if (subSel === '.modal-content') {
+          return { first: () => ({ innerText: async () => items[i].modalContent || '' }) };
+        }
+        return makeListLoc([]);
+      },
+    }),
+  });
+
+  const makeMockPage = ({ scopeCardFeedbacks = [], globalAlerts = [], modals = [] } = {}) => {
+    const pageFeedbacks = [
+      ...scopeCardFeedbacks,
+      { text: 'mohon pilih ulang provinsi untuk konfirmasi' },
+      { text: 'mohon pilih ulang kabupaten/kota untuk konfirmasi' },
+      { text: 'mohon pilih ulang kecamatan untuk konfirmasi' },
+    ];
+    return {
+      locator: (sel) => {
+        if (sel === '.invalid-feedback') return makeListLoc(pageFeedbacks);
+        if (sel.includes('.toast.show')) return makeListLoc(globalAlerts);
+        if (sel === '.modal.fade.show') return makeListLoc(modals);
+        return makeListLoc([]);
+      },
+    };
+  };
+
+  const makeScopeCard = ({ feedbacks = [], inlineAlerts = [] } = {}) => ({
+    locator: (sel) => {
+      if (sel === '.invalid-feedback') return makeListLoc(feedbacks);
+      if (sel.includes('.text-danger')) return makeListLoc(inlineAlerts);
+      return makeListLoc([]);
+    },
+  });
+
+  // 1. Kartu aktif bersih + tidak ada toast global -> abaikan error konfirmasi wilayah di kartu lain
+  const cleanScope = makeScopeCard();
+  const pageWithOtherErrors = makeMockPage();
+  const scopedEmpty = await collectBpsValidationAlerts(pageWithOtherErrors, { scopeCard: cleanScope });
+  assert.deepEqual(scopedEmpty, []);
+
+  // 2. Tanpa scopeCard -> seluruh .invalid-feedback halaman tertangkap (cek akhir Step 1)
+  const fullPageErrs = await collectBpsValidationAlerts(pageWithOtherErrors);
+  assert.equal(fullPageErrs.length, 3);
+  assert.ok(fullPageErrs.includes('mohon pilih ulang provinsi untuk konfirmasi'));
+
+  // 3. Error di dalam scopeCard sendiri tetap tertangkap
+  const dirtyScope = makeScopeCard({
+    feedbacks: [{ text: 'Nama Kepala Keluarga wajib diisi' }],
+  });
+  const scopedDirty = await collectBpsValidationAlerts(pageWithOtherErrors, { scopeCard: dirtyScope });
+  assert.deepEqual(scopedDirty, ['Nama Kepala Keluarga wajib diisi']);
+
+  // 4. Toast/Modal Capil global di level page tetap tertangkap meski memakai scopeCard bersih
+  const pageWithCapil = makeMockPage({
+    globalAlerts: [{ text: 'Nomor Induk Kependudukan tidak ditemukan di Capil' }],
+    modals: [{ modalBody: 'Data Dukcapil tidak sesuai dengan Nomor KK' }],
+  });
+  const scopedGlobal = await collectBpsValidationAlerts(pageWithCapil, { scopeCard: cleanScope });
+  assert.deepEqual(scopedGlobal, [
+    'Nomor Induk Kependudukan tidak ditemukan di Capil',
+    'Data Dukcapil tidak sesuai dengan Nomor KK',
+  ]);
 });

@@ -180,6 +180,15 @@ export class SindenClient {
     });
   }
 
+  async rejectUsulanBansos(usulanId, alasan = '', note = '', resultCode = '') {
+    return this.apiPost('/usulan-bansos/siks-reject', {
+      usulan_id: usulanId,
+      alasan,
+      note: note || alasan,
+      result_code: resultCode,
+    });
+  }
+
   /**
    * Turunkan antrean ke urutan paling bawah di /pembaruan-keluarga/submitted
    * dengan menekan #btnSimpanDataLokasi -> konfirmasi "Ya, Simpan Data!".

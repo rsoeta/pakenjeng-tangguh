@@ -16,11 +16,32 @@ function maskNikShort(nik) {
 }
 
 /**
+ * Membentuk alasan penolakan yang informatif dari dialog SV-DTSENBE-APU-18 SIKS-NG.
+ * Contoh hasil: "(No. KK 3205331812070587) Masih penerima aktif PKH di SIKS-NG"
+ */
+export function formatSiksApu18Reason(dialogText, fallbackNoKk = '', fallbackProgram = '') {
+  const clean = String(dialogText || '').replace(/\s+/g, ' ').trim();
+  const kkMatch = clean.match(/\bNO\.?\s*KK\s*[:\-]?\s*(\d{16})\b/i);
+  const fallbackCleanKk = String(fallbackNoKk || '').replace(/\D+/g, '');
+  const noKk = kkMatch ? kkMatch[1] : fallbackCleanKk.length === 16 ? fallbackCleanKk : '';
+
+  const progMatch = clean.match(
+    /masih\s+penerima\s+aktif\s+([A-Za-z0-9/\-\s]+?)(?=\s+(?:Kode\s*:|SV-|\d{1,2}\/\d{1,2}\/\d{4}|Tutup|$))/i
+  );
+  const rawProgram = (progMatch ? progMatch[1] : fallbackProgram || 'bansos').replace(/\s+/g, ' ').trim();
+  const programText = rawProgram || 'bansos';
+
+  return noKk
+    ? `(No. KK ${noKk}) Masih penerima aktif ${programText} di SIKS-NG`
+    : `Masih penerima aktif ${programText} di SIKS-NG`;
+}
+
+/**
  * Mengklasifikasikan teks dialog respons SIKS-NG setelah klik "Ya, lanjutkan".
  * Sesuai ketentuan operator:
  * - Berhasil / Data berhasil diusulkan -> synced (code: OK)
  * - SV-DTSENBE-APU-19 (sudah diusulkan pada periode ini) -> synced (code: SV-DTSENBE-APU-19)
- * - SV-DTSENBE-APU-18 (masih penerima aktif PKH/Sembako) -> synced (code: SV-DTSENBE-APU-18)
+ * - SV-DTSENBE-APU-18 (masih penerima aktif PKH/Sembako) -> rejected (code: SV-DTSENBE-APU-18)
  * - Peringatan/error lain -> hold_manual
  */
 export function classifySiksUsulanResponse(dialogText) {
@@ -38,9 +59,9 @@ export function classifySiksUsulanResponse(dialogText) {
 
   if (/SV-DTSENBE-APU-18|masih penerima aktif/i.test(clean)) {
     return {
-      outcome: 'synced',
+      outcome: 'rejected',
       code: 'SV-DTSENBE-APU-18',
-      message: clean || 'Masih penerima aktif PKH/Sembako di SIKS-NG (SV-DTSENBE-APU-18).',
+      message: clean || 'Masih penerima aktif bansos di SIKS-NG (SV-DTSENBE-APU-18).',
     };
   }
 
@@ -762,12 +783,22 @@ export class UsulanBansosFiller {
         };
       }
 
+      if (classified.outcome === 'rejected') {
+        const alasan = formatSiksApu18Reason(classified.message, item?.no_kk, targetProgram);
+        logWarn(`[Usulan Bansos] SIKS-NG menolak penerima aktif (${classified.code}): ${alasan}`);
+        return {
+          outcome: 'rejected',
+          code: classified.code,
+          alasan,
+          note: `${alasan} (${classified.code}) — Otomatis ditolak & WA penolakan dikirim.`,
+          screenshot,
+        };
+      }
+
       const notePrefix =
         classified.code === 'SV-DTSENBE-APU-19'
           ? 'Sudah diusulkan pada periode ini (SV-DTSENBE-APU-19)'
-          : classified.code === 'SV-DTSENBE-APU-18'
-            ? 'Masih penerima aktif bansos di SIKS-NG (SV-DTSENBE-APU-18)'
-            : `Berhasil diusulkan (${targetProgram}) di SIKS-NG`;
+          : `Berhasil diusulkan (${targetProgram}) di SIKS-NG`;
 
       return {
         outcome: 'synced',

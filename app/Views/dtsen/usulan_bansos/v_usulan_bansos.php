@@ -195,7 +195,8 @@
        ================================================================= */
     /* Pastikan di desktop text sejajar tengah (vertikal) */
     #tableUsulanBansosDraft td,
-    #tableUsulanBansosVerified td {
+    #tableUsulanBansosVerified td,
+    #tableUsulanBansosRejected td {
         vertical-align: middle !important;
     }
 
@@ -254,13 +255,15 @@
 
         /* Sembunyikan header tabel */
         #tableUsulanBansosDraft thead,
-        #tableUsulanBansosVerified thead {
+        #tableUsulanBansosVerified thead,
+        #tableUsulanBansosRejected thead {
             display: none !important;
         }
 
         /* Ubah baris (TR) menjadi Card padat */
         #tableUsulanBansosDraft tbody tr,
-        #tableUsulanBansosVerified tbody tr {
+        #tableUsulanBansosVerified tbody tr,
+        #tableUsulanBansosRejected tbody tr {
             display: block;
             background: #ffffff;
             border: 1px solid #e9ecef;
@@ -276,9 +279,14 @@
             border-left-color: #198754;
         }
 
+        #tableUsulanBansosRejected tbody tr {
+            border-left-color: #dc3545;
+        }
+
         /* Matikan display flex default pada sel agar bisa dikustomisasi */
         #tableUsulanBansosDraft tbody td,
-        #tableUsulanBansosVerified tbody td {
+        #tableUsulanBansosVerified tbody td,
+        #tableUsulanBansosRejected tbody td {
             display: block;
             border: none !important;
             padding: 0 !important;
@@ -288,13 +296,15 @@
 
         /* Sembunyikan label (data-label) palsu yang bikin tinggi */
         #tableUsulanBansosDraft tbody td::before,
-        #tableUsulanBansosVerified tbody td::before {
+        #tableUsulanBansosVerified tbody td::before,
+        #tableUsulanBansosRejected tbody td::before {
             display: none !important;
         }
 
         /* 1. Baris Pertama (Atas): Nama & Badge Program */
         #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(3),
         #tableUsulanBansosVerified tbody td:nth-child(3),
+        #tableUsulanBansosRejected tbody td:nth-child(3),
         #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(4) {
             margin-bottom: 0.4rem;
         }
@@ -307,6 +317,7 @@
         /* 2. Baris Kedua (Tengah): Kotak NIK & KK */
         #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(2),
         #tableUsulanBansosVerified tbody td:nth-child(2),
+        #tableUsulanBansosRejected tbody td:nth-child(2),
         #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(3) {
             background: #f8f9fa;
             border: 1px solid #e9ecef !important;
@@ -320,12 +331,16 @@
         /* 3. Baris Ketiga (Bawah): Status & Info Tambahan */
         #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(4),
         #tableUsulanBansosVerified tbody td:nth-child(4),
+        #tableUsulanBansosRejected tbody td:nth-child(4),
         #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(5),
         #tableUsulanBansosVerified tbody td:nth-child(5),
+        #tableUsulanBansosRejected tbody td:nth-child(5),
         #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(6),
         #tableUsulanBansosVerified tbody td:nth-child(6),
+        #tableUsulanBansosRejected tbody td:nth-child(6),
         #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:nth-child(7),
         #tableUsulanBansosVerified tbody td:nth-child(7),
+        #tableUsulanBansosRejected tbody td:nth-child(7),
         #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(5),
         #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(6),
         #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(7) {
@@ -338,7 +353,8 @@
 
         /* 4. Baris Keempat (Paling Bawah): Tombol Aksi */
         #tableUsulanBansosDraft tbody td:last-child,
-        #tableUsulanBansosVerified tbody td:last-child {
+        #tableUsulanBansosVerified tbody td:last-child,
+        #tableUsulanBansosRejected tbody td:last-child {
             display: block;
             border-top: 1px dashed #dee2e6 !important;
             padding-top: 0.5rem !important;
@@ -358,6 +374,7 @@
         /* Posisikan Nomor Urut di pojok kanan atas mutlak */
         #tableUsulanBansosDraft:not(.has-bulk-select) tbody td:first-child,
         #tableUsulanBansosVerified tbody td:first-child,
+        #tableUsulanBansosRejected tbody td:first-child,
         #tableUsulanBansosDraft.has-bulk-select tbody td:nth-child(2) {
             position: absolute;
             top: 0.6rem;
@@ -536,6 +553,11 @@
                             ✅ Diverifikasi
                         </button>
                     </li>
+                    <li class="nav-item">
+                        <button class="nav-link" id="tabRejected-tab" data-bs-toggle="tab" data-bs-target="#tabRejected" type="button" role="tab">
+                            ❌ Ditolak
+                        </button>
+                    </li>
                 </ul>
 
                 <?php $isBansosBridgeOperator = ((int) ($user_login['role_id'] ?? session()->get('role_id') ?? 99) <= 3); ?>
@@ -666,6 +688,20 @@
                             </button>
                         </div>
                         <table id="tableUsulanBansosVerified" class="table table-striped table-bordered w-100"></table>
+                    </div>
+
+                    <!-- ❌ Ditolak -->
+                    <div class="tab-pane fade" id="tabRejected" role="tabpanel">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <div>
+                                <h6 class="mb-0 fw-bold text-danger">Daftar Usulan Ditolak</h6>
+                                <small class="text-muted">Menampilkan usulan yang ditolak manual maupun otomatis dari SIKS-NG.</small>
+                            </div>
+                            <button id="btnReloadRejected" class="btn btn-outline-danger btn-sm">
+                                <i class="fas fa-sync-alt"></i> Reload
+                            </button>
+                        </div>
+                        <table id="tableUsulanBansosRejected" class="table table-striped table-bordered w-100"></table>
                     </div>
                 </div>
             </div>

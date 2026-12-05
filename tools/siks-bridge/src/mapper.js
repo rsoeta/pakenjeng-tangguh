@@ -760,6 +760,14 @@ export function applyLogLineToProgress(progress, line) {
     return progress;
   }
 
+  if (/Selesai Usulan Bansos\s+.*status=rejected/i.test(text)) {
+    progress.holdManual += 1;
+    progress.completed += 1;
+    progress.currentStep = 'Ditolak SIKS-NG';
+    progress.remaining = Math.max(0, progress.total - progress.completed);
+    return progress;
+  }
+
   if (/ditandai\s+hold_manual\s*:/i.test(text)) {
     progress.holdManual += 1;
     progress.completed += 1;

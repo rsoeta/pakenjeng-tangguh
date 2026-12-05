@@ -105,6 +105,23 @@ async function main() {
         logInfo(
           `Selesai Usulan Bansos #${item.usulan_id} (${maskedNik}) status=synced | code=${res.code} | verified=true | wa=${compRes?.wa_notified ? 'sent' : 'skip'}`
         );
+      } else if (res.outcome === 'rejected') {
+        const rejRes = await sinden.rejectUsulanBansos(item.usulan_id, res.alasan || res.note, res.note, res.code);
+        appendUsulanBansosCsv({
+          usulan_id: item.usulan_id,
+          nik: item.nik,
+          no_kk: item.no_kk,
+          nama: item.nama,
+          program: item.siks_program_target,
+          mode: modeLabel,
+          status: 'rejected',
+          result_code: res.code,
+          note: res.note,
+          screenshot: res.screenshot || '',
+        });
+        logWarn(
+          `Selesai Usulan Bansos #${item.usulan_id} (${maskedNik}) status=rejected | code=${res.code} | ditolak=true | wa=${rejRes?.wa_notified ? 'sent' : 'skip'}`
+        );
       } else {
         await sinden.updateUsulanBansosStatus(item.usulan_id, 'hold_manual', res.note).catch(() => {});
         appendUsulanBansosCsv({

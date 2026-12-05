@@ -244,6 +244,8 @@ $routes->group('usulan-bansos', ['filter' => ['authfilterdtks', 'globalview', 'm
 	$routes->post('siks-status', 'Dtsen\UsulanBansos::siksStatus');
 	$routes->post('siks-status-bulk', 'Dtsen\UsulanBansos::siksStatusBulk');
 	$routes->post('siks-complete', 'Dtsen\UsulanBansos::siksComplete');
+	$routes->post('siks-reject', 'Dtsen\UsulanBansos::siksReject');
+	$routes->post('rollback/(:num)', 'Dtsen\UsulanBansos::rollback/$1');
 });
 
 // MASTER KKS

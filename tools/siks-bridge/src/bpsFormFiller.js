@@ -721,7 +721,9 @@ const BPS_VALIDATION_ALERT_RE =
   /wajib diisi|harus diisi|tidak boleh kosong|belum lengkap|tidak valid|tidak sesuai|tidak padan|tidak ditemukan|telah terdaftar|sudah terdaftar|nomor induk kependudukan|kartu keluarga|nomor\s*kk|adminduk|capil|dukcapil|minimal\s+rp|maksimal\s+rp|pengeluaran.*wajib|gagal menyimpan|kesalahan validasi/i;
 const BPS_SUCCESS_MODAL_RE = /(?<!tidak\s)(?<!belum\s)(?<!gagal\s)\b(berhasil|sukses|tersimpan)\b/i;
 
-export async function collectBpsValidationAlerts(page) {
+export async function collectBpsValidationAlerts(page, opts = {}) {
+  const { scopeCard = null } = opts || {};
+  const inlineRoot = scopeCard || page;
   const errs = [];
   const seen = new Set();
   const pushUnique = (rawText) => {
@@ -734,8 +736,8 @@ export async function collectBpsValidationAlerts(page) {
     }
   };
 
-  // 1. Pesan inline .invalid-feedback yang terlihat
-  const feedbacks = page.locator('.invalid-feedback');
+  // 1. Pesan inline .invalid-feedback yang terlihat (dibatasi ke scopeCard bila diberikan)
+  const feedbacks = inlineRoot.locator('.invalid-feedback');
   const fbCount = await feedbacks.count().catch(() => 0);
   for (let i = 0; i < fbCount; i++) {
     const fb = feedbacks.nth(i);
@@ -744,10 +746,22 @@ export async function collectBpsValidationAlerts(page) {
     }
   }
 
-  // 2. Alert/Toast/SweetAlert/text-danger BPS yang berisi pesan validasi wajib diisi / Capil / error
-  const alertSelectors =
-    '.alert-danger, .alert-warning, [role="alert"], .toast.show, .Toastify__toast, .swal2-popup .swal2-html-container, .swal2-popup .swal2-title, .v-toast, .noty_body, .text-danger, .error-message, .invalid-tooltip';
-  const alerts = page.locator(alertSelectors);
+  // 1b. Pesan inline tambahan pada kartu/scope (.text-danger, .error-message, .invalid-tooltip)
+  const inlineAlerts = inlineRoot.locator('.text-danger, .error-message, .invalid-tooltip');
+  const inlineCount = await inlineAlerts.count().catch(() => 0);
+  for (let i = 0; i < inlineCount; i++) {
+    const el = inlineAlerts.nth(i);
+    if (!(await el.isVisible().catch(() => false))) continue;
+    const txt = (await el.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    if (txt && BPS_VALIDATION_ALERT_RE.test(txt) && !BPS_SUCCESS_MODAL_RE.test(txt)) {
+      pushUnique(txt);
+    }
+  }
+
+  // 2. Alert/Toast/SweetAlert global BPS yang berisi pesan validasi wajib diisi / Capil / error
+  const globalAlertSelectors =
+    '.alert-danger, .alert-warning, [role="alert"], .toast.show, .Toastify__toast, .swal2-popup .swal2-html-container, .swal2-popup .swal2-title, .v-toast, .noty_body';
+  const alerts = page.locator(globalAlertSelectors);
   const alertCount = await alerts.count().catch(() => 0);
   for (let i = 0; i < alertCount; i++) {
     const el = alerts.nth(i);
@@ -775,8 +789,8 @@ export async function collectBpsValidationAlerts(page) {
   return errs;
 }
 
-async function assertZeroInvalidFeedback(page, stepName) {
-  const errs = await collectBpsValidationAlerts(page);
+async function assertZeroInvalidFeedback(page, stepName, opts = {}) {
+  const errs = await collectBpsValidationAlerts(page, opts);
 
   if (errs.length > 0) {
     throw new FailSafeError(`${stepName} masih memiliki error validasi BPS: ${errs.join(' | ')}`);
@@ -994,13 +1008,13 @@ async function submitNikCardAndCheckCapil(page, nikCard, nikVal, stepLabel, acti
   await clickCardSave(page, nikCard, actionDelay);
   await nikRespPromise;
   await pauseAction(page, 600);
-  await assertZeroInvalidFeedback(page, stepLabel);
+  await assertZeroInvalidFeedback(page, stepLabel, { scopeCard: nikCard });
 
   const nikHasInvalid =
     (await nikCard.locator('.is-invalid, [aria-invalid="true"]').count().catch(() => 0)) > 0;
   if (nikHasInvalid) {
     await pauseAction(page, 600);
-    await assertZeroInvalidFeedback(page, stepLabel);
+    await assertZeroInvalidFeedback(page, stepLabel, { scopeCard: nikCard });
     throw new FailSafeError(
       `${stepLabel} masih memiliki error validasi BPS: Nomor Induk Kependudukan tidak valid atau tidak sesuai dengan Nomor KK di Dukcapil.`
     );
@@ -1038,7 +1052,7 @@ export class BpsFormFiller {
           }
           await fillTextAndSave(page, namaKepalaCard, kepalaInfo.nama, 0, d);
           await pauseAction(page, 450);
-          await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
+          await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)', { scopeCard: namaKepalaCard });
         }
       }
     }
@@ -1096,13 +1110,13 @@ export class BpsFormFiller {
           await clickCardSave(page, kkCardCheck, d);
           await kkRespPromise;
           await pauseAction(page, 600);
-          await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
+          await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)', { scopeCard: kkCardCheck });
 
           const kkHasInvalid =
             (await kkCardCheck.locator('.is-invalid, [aria-invalid="true"]').count().catch(() => 0)) > 0;
           if (kkHasInvalid) {
             await pauseAction(page, 600);
-            await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
+            await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)', { scopeCard: kkCardCheck });
             throw new FailSafeError(
               'Step 1 (Usulan Keluarga Baru): Nomor KK tidak lolos validasi Dukcapil/Adminduk di Form BPS. Periksa kembali kebenaran 16 digit Nomor KK di SINDEN.'
             );
@@ -1111,7 +1125,7 @@ export class BpsFormFiller {
         if (isNewFamily) {
           const unlockedNext = await findVisibleCard(page, /berapa jumlah anggota keluarga|^Provinsi/i, 3500);
           if (!unlockedNext) {
-            await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
+            await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)', { scopeCard: kkCardCheck });
             throw new FailSafeError(
               'Step 1 (Usulan Keluarga Baru): Nomor KK tidak lolos validasi Dukcapil/Adminduk di Form BPS (pertanyaan lanjutan tidak terbuka). Periksa kembali kebenaran 16 digit Nomor KK di SINDEN.'
             );
@@ -1133,7 +1147,7 @@ export class BpsFormFiller {
       if (!curJml || Number(curJml) !== targetJml || !(await isCardFilled(jmlAnggotaCard))) {
         await fillTextAndSave(page, jmlAnggotaCard, targetJml, 0, d);
         await pauseAction(page, 450);
-        await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)');
+        await assertZeroInvalidFeedback(page, 'Step 1 (Identitas Keluarga)', { scopeCard: jmlAnggotaCard });
       }
     }
 
@@ -1287,24 +1301,12 @@ export class BpsFormFiller {
 
     const kecCard = await findVisibleCard(page, /^Kecamatan/i, 8000);
     if (kecCard && wil.kecamatan) {
-      await selectRadioInCard(page, kecCard, wil.kecamatan, {
-        allowLainnya: true,
-        searchHint: wil.kecamatan,
-        actionDelay: d,
-        labelForError: 'Kecamatan',
-        waitGetResponse: true,
-      });
+      await ensureReconfirmed(kecCard, wil.kecamatan, 'Kecamatan', { waitGetResponse: true });
     }
 
     const desaCard = await findVisibleCard(page, /^Desa\/Kelurahan/i, 8000);
     if (desaCard && wil.desa) {
-      await selectRadioInCard(page, desaCard, wil.desa, {
-        allowLainnya: true,
-        searchHint: wil.desa,
-        actionDelay: d,
-        labelForError: 'Desa/Kelurahan',
-        waitGetResponse: true,
-      });
+      await ensureReconfirmed(desaCard, wil.desa, 'Desa/Kelurahan', { waitGetResponse: true });
     }
 
     if (perum.kode_pos) {

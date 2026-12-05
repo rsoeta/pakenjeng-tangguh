@@ -2537,4 +2537,283 @@ class UsulanBansos extends Controller
             ]);
         }
     }
+
+    /**
+     * POST /usulan-bansos/siks-reject
+     * Menandai usulan ditolak otomatis akibat penolakan SIKS-NG (mis. SV-DTSENBE-APU-18: masih penerima aktif)
+     * + sync dtsen_art + kirim WA penolakan resmi ke pengusul.
+     */
+    public function siksReject()
+    {
+        $session = session();
+        $roleId  = (int) ($session->get('role_id') ?? 99);
+        $userNik = (string) ($session->get('nik') ?? $session->get('user_nik') ?? 'system');
+
+        if ($roleId <= 0 || $roleId > 3) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'    => 'forbidden',
+                'success'   => false,
+                'message'   => 'Akses jembatan SIKS-NG hanya untuk Superadmin/Admin/Operator (role <= 3).',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        if (!$this->ensureSiksSyncColumnsSafe()) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'Kolom siks_sync_status belum tersedia. Jalankan php spark migrate terlebih dahulu.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        try {
+            $input      = $this->getRequestDataAssoc();
+            $usulanId   = (int) ($input['usulan_id'] ?? 0);
+            $resultCode = trim((string) ($input['result_code'] ?? 'SV-DTSENBE-APU-18'));
+            $alasanRaw  = trim(strip_tags((string) ($input['alasan'] ?? $input['note'] ?? '')));
+            $noteRaw    = trim((string) ($input['note'] ?? $alasanRaw));
+
+            if ($usulanId <= 0) {
+                return $this->response->setStatusCode(400)->setJSON([
+                    'status'    => 'error',
+                    'success'   => false,
+                    'message'   => 'Parameter usulan_id tidak valid.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $usulan = $this->findUsulanWithWilayah($usulanId);
+            if (!$usulan) {
+                return $this->response->setStatusCode(404)->setJSON([
+                    'status'    => 'error',
+                    'success'   => false,
+                    'message'   => 'Data usulan bansos tidak ditemukan.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $userInfo = $this->AuthModel->getUserId();
+            $userInfo = is_array($userInfo) ? $userInfo : [];
+            $wilayahFilter = $this->getUsulanWilayahFilter($userInfo, $roleId);
+            if (!DtsenUsulanBansosModel::isRecordAllowed(
+                $wilayahFilter,
+                $roleId,
+                $usulan['kode_desa'] ?? null,
+                $usulan['rw'] ?? null,
+                $usulan['rt'] ?? null
+            )) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'status'    => 'forbidden',
+                    'success'   => false,
+                    'message'   => 'Anda tidak memiliki akses wilayah untuk usulan ini.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $alasan    = $alasanRaw !== '' ? mb_substr($alasanRaw, 0, 1000) : 'Masih penerima aktif bansos di SIKS-NG';
+            $finalNote = $noteRaw !== '' ? mb_substr($noteRaw, 0, 2000) : $alasan;
+
+            $alreadyRejected = (($usulan['status'] ?? '') === 'ditolak');
+            $existingCatatan = trim((string) ($usulan['catatan'] ?? ''));
+            if ($existingCatatan !== '' && stripos($existingCatatan, $alasan) === false) {
+                $catatanBaru = mb_substr("Alasan penolakan: {$alasan} | Catatan awal: {$existingCatatan}", 0, 2000);
+            } else {
+                $catatanBaru = mb_substr($alasan, 0, 2000);
+            }
+
+            $this->db->transBegin();
+
+            $this->DtsenUsulanBansosModel->update($usulanId, [
+                'status'           => 'ditolak',
+                'catatan'          => $catatanBaru,
+                'siks_sync_status' => 'rejected',
+                'siks_synced_at'   => date('Y-m-d H:i:s'),
+                'siks_sync_note'   => $finalNote,
+                'updated_at'       => date('Y-m-d H:i:s'),
+                'updated_by'       => $userNik,
+            ]);
+
+            $this->syncArtUsulanStatus(
+                (string) ($usulan['nik'] ?? ''),
+                !empty($usulan['id_kk']) ? (int) $usulan['id_kk'] : null,
+                'ditolak'
+            );
+
+            if (!$this->db->transStatus()) {
+                $this->db->transRollback();
+                return $this->response->setStatusCode(500)->setJSON([
+                    'status'    => 'error',
+                    'success'   => false,
+                    'message'   => 'Gagal menyimpan penolakan otomatis SIKS-NG ke database.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $this->db->transCommit();
+
+            $waResult = ['sent' => false, 'reason' => $alreadyRejected ? 'Sudah berstatus ditolak.' : ''];
+            if (!$alreadyRejected) {
+                $usulanLengkap = $this->findUsulanWithWilayah($usulanId);
+                try {
+                    if ($usulanLengkap) {
+                        $waResult = $this->sendWaRejected($usulanLengkap, $alasan);
+                    }
+                } catch (\Throwable $waError) {
+                    log_message('error', '[UsulanBansos::siksReject] Gagal kirim WA penolakan: ' . $waError->getMessage());
+                    $waResult = ['sent' => false, 'reason' => $waError->getMessage()];
+                }
+            }
+
+            return $this->response->setJSON([
+                'status'      => 'success',
+                'success'     => true,
+                'usulan_id'   => $usulanId,
+                'rejected'    => true,
+                'result_code' => $resultCode,
+                'wa_notified' => !empty($waResult['sent']),
+                'wa_reason'   => (string) ($waResult['reason'] ?? ''),
+                'message'     => 'Usulan ditolak otomatis sesuai respons SIKS-NG.',
+                'csrfToken'   => csrf_hash(),
+            ]);
+        } catch (\Throwable $e) {
+            if ($this->db->transStatus() !== false) {
+                $this->db->transRollback();
+            }
+            log_message('error', '❌ [UsulanBansos::siksReject] ' . $e->getMessage());
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => $e->getMessage(),
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+    }
+
+    /**
+     * POST /usulan-bansos/rollback/(:num)
+     * Mengembalikan usulan berstatus 'diverifikasi' atau 'ditolak' ke 'draft' (tanpa mengirim WA).
+     */
+    public function rollback($id = null)
+    {
+        try {
+            $session = session();
+            $roleId  = (int) ($session->get('role_id') ?? 99);
+            $userNik = (string) ($session->get('nik') ?? $session->get('user_nik') ?? 'system');
+
+            if ($roleId <= 0 || $roleId > 3) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'success'   => false,
+                    'message'   => 'Anda tidak memiliki hak untuk rollback usulan.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $usulanId = filter_var($id, FILTER_VALIDATE_INT);
+            if ($usulanId === false || $usulanId <= 0) {
+                return $this->response->setStatusCode(400)->setJSON([
+                    'success'   => false,
+                    'message'   => 'ID usulan tidak valid.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $usulan = $this->findUsulanWithWilayah($usulanId);
+            if (!$usulan) {
+                return $this->response->setStatusCode(404)->setJSON([
+                    'success'   => false,
+                    'message'   => 'Data usulan tidak ditemukan.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $userInfo = $this->AuthModel->getUserId();
+            $userInfo = is_array($userInfo) ? $userInfo : [];
+            $wilayahFilter = $this->getUsulanWilayahFilter($userInfo, $roleId);
+
+            if (!DtsenUsulanBansosModel::isRecordAllowed(
+                $wilayahFilter,
+                $roleId,
+                $usulan['kode_desa'] ?? null,
+                $usulan['rw'] ?? null,
+                $usulan['rt'] ?? null
+            )) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'success'   => false,
+                    'message'   => 'Anda tidak memiliki akses wilayah untuk usulan ini.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $prevStatus = (string) ($usulan['status'] ?? '');
+            if (!in_array($prevStatus, ['diverifikasi', 'ditolak'], true)) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'success'   => false,
+                    'message'   => 'Hanya usulan berstatus Diverifikasi atau Ditolak yang dapat dikembalikan ke Draft.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $updateData = [
+                'status'     => 'draft',
+                'updated_at' => date('Y-m-d H:i:s'),
+                'updated_by' => $userNik,
+            ];
+            if ($this->ensureSiksSyncColumnsSafe()) {
+                $updateData['siks_sync_status'] = 'pending';
+                $updateData['siks_synced_at']   = null;
+                $updateData['siks_sync_note']   = null;
+            }
+
+            $this->db->transBegin();
+
+            $updated = $this->DtsenUsulanBansosModel->update($usulanId, $updateData);
+            if (!$updated) {
+                $this->db->transRollback();
+                return $this->response->setStatusCode(500)->setJSON([
+                    'success'   => false,
+                    'message'   => 'Gagal mengembalikan status usulan ke Draft.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $this->syncArtUsulanStatus(
+                (string) ($usulan['nik'] ?? ''),
+                !empty($usulan['id_kk']) ? (int) $usulan['id_kk'] : null,
+                'draft'
+            );
+
+            if (!$this->db->transStatus()) {
+                $this->db->transRollback();
+                return $this->response->setStatusCode(500)->setJSON([
+                    'success'   => false,
+                    'message'   => 'Gagal menyimpan rollback usulan ke database.',
+                    'csrfToken' => csrf_hash(),
+                ]);
+            }
+
+            $this->db->transCommit();
+
+            log_message('info', "[rollback] Usulan ID {$usulanId} dikembalikan dari {$prevStatus} ke draft oleh " . ($session->get('fullname') ?? $userNik));
+
+            return $this->response->setJSON([
+                'success'         => true,
+                'status'          => 'success',
+                'usulan_id'       => $usulanId,
+                'previous_status' => $prevStatus,
+                'message'         => 'Usulan berhasil dikembalikan ke Draft.',
+                'csrfToken'       => csrf_hash(),
+            ]);
+        } catch (\Throwable $e) {
+            if ($this->db->transStatus() !== false) {
+                $this->db->transRollback();
+            }
+            log_message('error', '❌ [UsulanBansos::rollback] ' . $e->getMessage());
+            return $this->response->setStatusCode(500)->setJSON([
+                'success'   => false,
+                'message'   => 'Terjadi kesalahan server saat rollback usulan.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+    }
 }
