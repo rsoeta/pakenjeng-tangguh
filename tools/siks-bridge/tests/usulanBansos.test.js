@@ -812,3 +812,59 @@ test('processItem memanggil scroll horizontal DataGrid agar tombol Usulkan terli
   assert.equal(scrolledRight, true);
   assert.equal(res.outcome, 'dry_run_ok');
 });
+
+test('waitForModalMemberMatch menunggu data KK lama (stale) terganti menjadi warga target (AI DARLIAH -> MITA LUSIANI)', async () => {
+  const filler = new UsulanBansosFiller({ stepTimeoutMs: 5000 });
+  let pollCalls = 0;
+
+  const makeTr = (nama, nikText, hubungan, tglLahir) => ({
+    innerText: async () => `${nama} ${nikText} content_copy ${hubungan} ${tglLahir} GARUT`,
+    locator: (sel) => {
+      if (sel === 'td') {
+        const cells = ['', '', nama, `${nikText} content_copy`, hubungan, tglLahir];
+        return { count: async () => cells.length, nth: (idx) => ({ innerText: async () => cells[idx] || '' }) };
+      }
+      if (sel === 'input[type="checkbox"]') {
+        const chk = { count: async () => 1, isDisabled: async () => false, first: () => chk };
+        return chk;
+      }
+      return { count: async () => 0 };
+    },
+  });
+
+  const staleRows = [
+    makeTr('AI DARLIAH', '320533710303******', 'Istri/suami', '31-03-2003'),
+    makeTr('ALDI ROY', '320533240400******', 'Kepala Keluarga', '24-04-2000'),
+  ];
+  const freshRows = [
+    makeTr('MITA LUSIANI', '320533490304******', 'Istri/suami', '28-06-2000'),
+    makeTr('ROSADI', '320533010799******', 'Kepala Keluarga', '01-07-1999'),
+  ];
+
+  const modalDialog = {
+    locator: (sel) => {
+      if (sel === 'table thead th') return { count: async () => 0 };
+      if (sel === 'table tbody tr') {
+        pollCalls++;
+        const activeRows = pollCalls >= 3 ? freshRows : staleRows;
+        return {
+          count: async () => activeRows.length,
+          nth: (i) => activeRows[i],
+        };
+      }
+      return { count: async () => 0 };
+    },
+  };
+
+  const result = await filler.waitForModalMemberMatch(
+    modalDialog,
+    { waitForTimeout: async () => {} },
+    { usulan_id: 2145, nik: '3205334903040001', nama: 'MITA LUSIANI', tanggal_lahir: '2000-06-28' },
+    3000
+  );
+
+  assert.equal(pollCalls, 3);
+  assert.ok(result.matched, 'Harus menemukan MITA LUSIANI setelah modal mengganti data stale');
+  assert.equal(result.matched.nama, 'mita lusiani');
+  assert.equal(result.reason, 'nik12+nama');
+});

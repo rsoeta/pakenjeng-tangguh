@@ -113,6 +113,7 @@ function isLoginRedirectUrl(page) {
 export class UsulanBansosFiller {
   constructor(config) {
     this.config = config;
+    this.lastModalSignature = '';
   }
 
   getTargetUrl() {
@@ -384,6 +385,43 @@ export class UsulanBansosFiller {
     }
   }
 
+  async waitForModalMemberMatch(modalDialog, page, item, timeoutMs = 8000) {
+    const rowSig = (rows) => rows.map((r) => `${r.nikPrefix12}|${r.nama}`).join('||');
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    let settledOnceForSameSig = false;
+
+    while (true) {
+      const rows = await this.extractModalMemberRows(modalDialog);
+      const matchResult = matchUsulanBansosModalRow(rows, item);
+
+      if (matchResult.matched) {
+        const sig = rowSig(rows);
+        if (this.lastModalSignature && sig === this.lastModalSignature && !settledOnceForSameSig) {
+          settledOnceForSameSig = true;
+          await page.waitForTimeout(500);
+          const finalRows = await this.extractModalMemberRows(modalDialog);
+          const finalMatch = matchUsulanBansosModalRow(finalRows, item);
+          if (finalMatch.matched) {
+            this.lastModalSignature = rowSig(finalRows);
+            return { rows: finalRows, matched: finalMatch.matched, reason: finalMatch.reason };
+          }
+        } else {
+          this.lastModalSignature = sig;
+          return { rows, matched: matchResult.matched, reason: matchResult.reason };
+        }
+      }
+
+      if (Date.now() >= deadline) {
+        if (rows.length > 0) {
+          this.lastModalSignature = rowSig(rows);
+        }
+        return { rows, matched: null, reason: matchResult.reason };
+      }
+
+      await page.waitForTimeout(250);
+    }
+  }
+
   async findProgramCheckbox(dialog, targetProgram) {
     const expectedValue = targetProgram === 'SEMBAKO' ? '2' : targetProgram === 'PKH' ? '3' : '';
     const byLabel = dialog
@@ -506,8 +544,8 @@ export class UsulanBansosFiller {
 
     try {
       // 3. Cari & centang perwakilan warga pada tabel Daftar Anggota Keluarga
-      const rows = await this.waitForModalMemberRows(modalDialog, page, 8000);
-      const { matched, reason } = matchUsulanBansosModalRow(rows, item);
+      const modalTimeoutMs = Math.min(10000, Math.max(4000, this.config.stepTimeoutMs || 8000));
+      const { matched, reason } = await this.waitForModalMemberMatch(modalDialog, page, item, modalTimeoutMs);
       if (!matched) {
         await this.captureHoldAndReset(
           page,
