@@ -169,9 +169,9 @@ class SecurityHeaders implements FilterInterface
         }
 
         // Profile 4: Legacy internal authenticated dashboards (full CDN + inline compatibility + clickjacking/base protection)
-        $isSubmittedBridgePage = ($path === 'pembaruan-keluarga/submitted');
-        $bridgeConnectSrc = $isSubmittedBridgePage ? ' http://127.0.0.1:47822 http://localhost:47822' : '';
-        $profile4Upgrade  = $isSubmittedBridgePage ? '' : $upgrade;
+        $isBridgePage = in_array($path, ['pembaruan-keluarga/submitted', 'usulan-bansos'], true);
+        $bridgeConnectSrc = $isBridgePage ? ' http://127.0.0.1:47822 http://localhost:47822' : '';
+        $profile4Upgrade  = $isBridgePage ? '' : $upgrade;
 
         return implode('; ', [
             "default-src 'self'",
