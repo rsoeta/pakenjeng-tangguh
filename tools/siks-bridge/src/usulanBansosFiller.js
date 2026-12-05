@@ -58,6 +58,57 @@ export function classifySiksUsulanResponse(dialogText) {
   };
 }
 
+export function selectUsulanBansosPage(pages, targetUrl = 'https://siks.kemensos.go.id/usulan-bansos') {
+  let targetHost = 'siks.kemensos.go.id';
+  try {
+    targetHost = new URL(targetUrl).host.toLowerCase();
+  } catch {
+    // Gunakan default host
+  }
+
+  const openPages = (pages || []).filter((p) => p && (typeof p.isClosed !== 'function' || !p.isClosed()));
+
+  const parsePageUrl = (p) => {
+    try {
+      const raw = typeof p.url === 'function' ? p.url() : '';
+      return new URL(raw);
+    } catch {
+      return null;
+    }
+  };
+
+  const exactUsulanPage = openPages.find((p) => {
+    const u = parsePageUrl(p);
+    return Boolean(u && u.host.toLowerCase() === targetHost && u.pathname.toLowerCase().includes('/usulan-bansos'));
+  });
+  if (exactUsulanPage) {
+    return { page: exactUsulanPage, needsGoto: false };
+  }
+
+  const sameHostPage = openPages.find((p) => {
+    const u = parsePageUrl(p);
+    return Boolean(u && u.host.toLowerCase() === targetHost);
+  });
+  if (sameHostPage) {
+    return { page: sameHostPage, needsGoto: true };
+  }
+
+  return { page: null, needsGoto: true };
+}
+
+function getSafePageUrl(page) {
+  try {
+    return typeof page?.url === 'function' ? String(page.url() || '') : '';
+  } catch {
+    return '';
+  }
+}
+
+function isLoginRedirectUrl(page) {
+  const curUrl = getSafePageUrl(page).toLowerCase();
+  return curUrl.includes('/login') || curUrl.includes('sso') || curUrl.includes('auth');
+}
+
 export class UsulanBansosFiller {
   constructor(config) {
     this.config = config;
@@ -67,44 +118,58 @@ export class UsulanBansosFiller {
     return this.config.siksUsulanBansosUrl || 'https://siks.kemensos.go.id/usulan-bansos';
   }
 
+  async ensurePengusulanTabActive(page) {
+    try {
+      const tabLoc = page.locator('[role="tab"]:has-text("Pengusulan"), button:has-text("Pengusulan")');
+      const pengusulanTab = typeof tabLoc?.first === 'function' ? tabLoc.first() : tabLoc;
+      if (pengusulanTab && (await pengusulanTab.isVisible().catch(() => false))) {
+        const selected = await pengusulanTab.getAttribute('aria-selected').catch(() => 'true');
+        if (selected !== 'true') {
+          await pengusulanTab.click().catch(() => {});
+          await page.waitForTimeout(400);
+        }
+      }
+    } catch {
+      // Abaikan jika mock/halaman belum menyediakan selector tab Pengusulan
+    }
+  }
+
   async ensureUsulanBansosPage(context) {
     const pages = context.pages().filter((p) => !p.isClosed());
     const targetUrl = this.getTargetUrl();
-    let targetHost = 'siks.kemensos.go.id';
-    try {
-      targetHost = new URL(targetUrl).host.toLowerCase();
-    } catch {
-      // Gunakan default host
-    }
-
-    let page =
-      pages.find((p) => p.url().toLowerCase().includes('/usulan-bansos')) ||
-      pages.find((p) => p.url().toLowerCase().includes(targetHost)) ||
-      null;
+    const { page: existingPage, needsGoto } = selectUsulanBansosPage(pages, targetUrl);
+    let page = existingPage;
 
     if (!page) {
+      logInfo(`[Usulan Bansos] Membuka tab SIKS-NG: ${targetUrl}`);
       page = await context.newPage();
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: this.config.stepTimeoutMs });
-    } else if (!page.url().toLowerCase().includes('/usulan-bansos')) {
+    } else if (needsGoto) {
+      logInfo(`[Usulan Bansos] Mengarahkan tab SIKS-NG ke: ${targetUrl}`);
       await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: this.config.stepTimeoutMs });
     }
 
-    await page.bringToFront().catch(() => {});
-    await page.waitForTimeout(800);
-
-    const curUrl = page.url().toLowerCase();
-    if (curUrl.includes('/login') || curUrl.includes('sso') || curUrl.includes('auth')) {
-      throw new Error('SIKS-NG belum login atau sesi telah habis. Silakan login terlebih dahulu di browser operator.');
+    if (typeof page.bringToFront === 'function') {
+      await page.bringToFront().catch(() => {});
     }
 
-    // Pastikan tab "Pengusulan" yang aktif
-    const pengusulanTab = page.locator('[role="tab"]:has-text("Pengusulan"), button:has-text("Pengusulan")').first();
-    if (await pengusulanTab.isVisible().catch(() => false)) {
-      const selected = await pengusulanTab.getAttribute('aria-selected').catch(() => 'true');
-      if (selected !== 'true') {
-        await pengusulanTab.click().catch(() => {});
-        await page.waitForTimeout(500);
+    const readyDeadline = Date.now() + Math.min(15000, this.config.stepTimeoutMs || 15000);
+    while (Date.now() < readyDeadline) {
+      if (isLoginRedirectUrl(page)) {
+        throw new Error('SIKS-NG belum login atau sesi telah habis. Silakan login terlebih dahulu di browser operator.');
       }
+
+      await this.ensurePengusulanTabActive(page);
+      const nikReady = await this.tryFindNikInput(page);
+      if (nikReady) {
+        break;
+      }
+
+      await page.waitForTimeout(300);
+    }
+
+    if (isLoginRedirectUrl(page)) {
+      throw new Error('SIKS-NG belum login atau sesi telah habis. Silakan login terlebih dahulu di browser operator.');
     }
 
     await this.resetSearchPage(page);
@@ -142,7 +207,7 @@ export class UsulanBansosFiller {
     }
   }
 
-  async findNikInput(page) {
+  async tryFindNikInput(page) {
     const labeled = page
       .locator('.MuiFormControl-root')
       .filter({ has: page.locator('label', { hasText: /^NIK\s*\*?$/i }) })
@@ -155,7 +220,7 @@ export class UsulanBansosFiller {
     }
 
     const controls = page.locator('.MuiFormControl-root');
-    const count = await controls.count().catch(() => 0);
+    const count = typeof controls?.count === 'function' ? await controls.count().catch(() => 0) : 0;
     for (let i = 0; i < count; i++) {
       const fc = controls.nth(i);
       if (!(await fc.isVisible().catch(() => false))) continue;
@@ -166,7 +231,34 @@ export class UsulanBansosFiller {
       }
     }
 
-    throw new Error('Kolom input NIK pada halaman Pengusulan SIKS-NG tidak ditemukan.');
+    return null;
+  }
+
+  async findNikInput(page, timeoutMs = 10000) {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+
+    while (true) {
+      if (isLoginRedirectUrl(page)) {
+        throw new Error('SIKS-NG belum login atau sesi telah habis. Silakan login terlebih dahulu di browser operator.');
+      }
+
+      const found = await this.tryFindNikInput(page);
+      if (found) {
+        return found;
+      }
+
+      await this.ensurePengusulanTabActive(page);
+
+      if (Date.now() >= deadline) {
+        break;
+      }
+      await page.waitForTimeout(300);
+    }
+
+    const curUrl = getSafePageUrl(page);
+    throw new Error(
+      `Kolom input NIK pada halaman Pengusulan SIKS-NG tidak ditemukan${curUrl ? ` (URL saat ini: ${curUrl})` : ''}.`
+    );
   }
 
   async extractModalMemberRows(dialog) {

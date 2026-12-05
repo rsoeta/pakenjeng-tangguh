@@ -8,6 +8,7 @@ import {
 } from '../src/mapper.js';
 import {
   classifySiksUsulanResponse,
+  selectUsulanBansosPage,
   UsulanBansosFiller,
   UsulanBansosHoldError,
 } from '../src/usulanBansosFiller.js';
@@ -437,4 +438,66 @@ test('UsulanBansosFiller melempar UsulanBansosHoldError saat NIK invalid atau ch
       }),
     (err) => err instanceof UsulanBansosHoldError && /nonaktif/i.test(err.message)
   );
+});
+
+test('selectUsulanBansosPage tidak pernah memilih tab SINDEN /usulan-bansos', () => {
+  const sindenTab = { url: () => 'https://sinden.pasirlangu.desa.id/usulan-bansos', isClosed: () => false };
+  const siksOtherTab = { url: () => 'https://siks.kemensos.go.id/dtsen-list-pemutakhiran-bps-form', isClosed: () => false };
+  const siksUsulanTab = { url: () => 'https://siks.kemensos.go.id/usulan-bansos', isClosed: () => false };
+
+  const onlySinden = selectUsulanBansosPage([sindenTab]);
+  assert.equal(onlySinden.page, null);
+  assert.equal(onlySinden.needsGoto, true);
+
+  const withSiksOther = selectUsulanBansosPage([sindenTab, siksOtherTab]);
+  assert.equal(withSiksOther.page, siksOtherTab);
+  assert.equal(withSiksOther.needsGoto, true);
+
+  const withSiksUsulan = selectUsulanBansosPage([sindenTab, siksOtherTab, siksUsulanTab]);
+  assert.equal(withSiksUsulan.page, siksUsulanTab);
+  assert.equal(withSiksUsulan.needsGoto, false);
+});
+
+test('UsulanBansosFiller.ensureUsulanBansosPage membuka tab baru ke siks.kemensos.go.id saat hanya tab SINDEN yang terbuka', async () => {
+  let sindenTouched = false;
+  const sindenTab = {
+    url: () => 'https://sinden.pasirlangu.desa.id/usulan-bansos',
+    isClosed: () => false,
+    goto: async () => {
+      sindenTouched = true;
+    },
+    bringToFront: async () => {
+      sindenTouched = true;
+    },
+  };
+
+  let createdUrl = '';
+  const gotoCalls = [];
+  const newSiksPage = createMockSiksUsulanPage();
+  newSiksPage.url = () => createdUrl || 'about:blank';
+  newSiksPage.goto = async (url) => {
+    gotoCalls.push(url);
+    createdUrl = url;
+  };
+  newSiksPage.bringToFront = async () => {};
+
+  let newPageCalls = 0;
+  const mockContext = {
+    pages: () => [sindenTab],
+    newPage: async () => {
+      newPageCalls++;
+      return newSiksPage;
+    },
+  };
+
+  const filler = new UsulanBansosFiller({
+    stepTimeoutMs: 5000,
+    siksUsulanBansosUrl: 'https://siks.kemensos.go.id/usulan-bansos',
+  });
+
+  const page = await filler.ensureUsulanBansosPage(mockContext);
+  assert.equal(newPageCalls, 1);
+  assert.deepEqual(gotoCalls, ['https://siks.kemensos.go.id/usulan-bansos']);
+  assert.equal(page, newSiksPage);
+  assert.equal(sindenTouched, false, 'Tab SINDEN tidak boleh dinavigasi atau diambil alih');
 });
