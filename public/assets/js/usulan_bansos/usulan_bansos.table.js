@@ -630,115 +630,209 @@ $(document).ready(function () {
     // === Tombol Tolak Usulan (Audit Trail + WA Service / Fallback) ===
     // ============================================================
 
+    let cachedAlasanTolak = null;
+
+    function fetchAlasanTolakSuggestions() {
+        if (Array.isArray(cachedAlasanTolak)) {
+            return Promise.resolve(cachedAlasanTolak);
+        }
+
+        return new Promise(resolve => {
+            $.ajax({
+                url: '/usulan-bansos/list-alasan-tolak',
+                type: 'GET',
+                dataType: 'json',
+                success: function (res) {
+                    if (res && res.success && Array.isArray(res.data)) {
+                        cachedAlasanTolak = res.data;
+                        resolve(cachedAlasanTolak);
+                    } else {
+                        resolve([]);
+                    }
+                },
+                error: function () {
+                    resolve([]);
+                }
+            });
+        });
+    }
+
     $(document).on('click', '.btnTolakUsulan', function () {
         const id = $(this).data('id');
         const row = tableDraft.row($(this).closest('tr')).data();
 
-        Swal.fire({
-            title: 'Masukkan Alasan Penolakan',
-            input: 'textarea',
-            inputPlaceholder: 'Tuliskan alasan tidak dapat diverifikasi...',
-            showCancelButton: true,
-            confirmButtonText: 'Tolak Usulan',
-            cancelButtonText: 'Batal',
-            confirmButtonColor: '#d33',
-            showLoaderOnConfirm: true,
-            allowOutsideClick: () => !Swal.isLoading(),
-            inputValidator: value => {
-                if (!value || !value.trim()) return 'Alasan wajib diisi.';
-            },
-            preConfirm: value => {
-                const alasan = String(value || '').trim();
-                const csrfName = $('#csrfToken').attr('name');
-                const csrfHash = $('#csrfToken').val();
-                const payload = { alasan: alasan };
+        fetchAlasanTolakSuggestions().then(suggestions => {
+            const chipsHtml = (suggestions || []).map(item => {
+                const countBadge = item.count > 1
+                    ? ` <span class="badge bg-secondary ms-1">${item.count}</span>`
+                    : '';
+                return `<button type="button" class="btn btn-outline-secondary btn-sm btnPilihAlasanTolak text-start" style="font-size: 0.78rem; white-space: normal;" data-alasan="${escapeHtml(item.alasan)}">${escapeHtml(item.alasan)}${countBadge}</button>`;
+            }).join('');
 
-                if (csrfName && csrfHash) {
-                    payload[csrfName] = csrfHash;
+            const suggestionsSection = suggestions && suggestions.length > 0
+                ? `<div id="alasanSuggestionsWrap" class="mt-2">
+                       <div class="small text-muted mb-1">Saran dari riwayat penolakan:</div>
+                       <div id="alasanSuggestionsBox" class="d-flex flex-wrap gap-1" style="max-height: 150px; overflow-y: auto;">${chipsHtml}</div>
+                   </div>`
+                : '';
+
+            Swal.fire({
+                title: 'Masukkan Alasan Penolakan',
+                html: `<div class="text-start">
+                           <textarea id="inputAlasanPenolakan" class="form-control" rows="3" placeholder="Tuliskan atau pilih alasan tidak dapat diverifikasi..."></textarea>
+                           ${suggestionsSection}
+                       </div>`,
+                showCancelButton: true,
+                confirmButtonText: 'Tolak Usulan',
+                cancelButtonText: 'Batal',
+                confirmButtonColor: '#d33',
+                showLoaderOnConfirm: true,
+                allowOutsideClick: () => !Swal.isLoading(),
+                didOpen: () => {
+                    const $textarea = $('#inputAlasanPenolakan');
+                    const $wrap = $('#alasanSuggestionsWrap');
+                    const $chips = $('#alasanSuggestionsBox .btnPilihAlasanTolak');
+
+                    $textarea.trigger('focus');
+
+                    function syncActiveChip(currentVal) {
+                        const normalized = String(currentVal || '').trim().toLowerCase();
+                        $chips.each(function () {
+                            const chipVal = String($(this).attr('data-alasan') || '').trim().toLowerCase();
+                            const isMatch = normalized !== '' && chipVal === normalized;
+                            $(this)
+                                .toggleClass('btn-primary text-white', isMatch)
+                                .toggleClass('btn-outline-secondary', !isMatch);
+                        });
+                    }
+
+                    $chips.on('click', function () {
+                        const picked = String($(this).attr('data-alasan') || '');
+                        $textarea.val(picked).trigger('focus');
+                        syncActiveChip(picked);
+                        Swal.resetValidationMessage();
+                    });
+
+                    $textarea.on('input', function () {
+                        const val = String($(this).val() || '');
+                        const keyword = val.trim().toLowerCase();
+
+                        if (!keyword) {
+                            $chips.show();
+                            $wrap.show();
+                        } else {
+                            let visibleCount = 0;
+                            $chips.each(function () {
+                                const text = String($(this).attr('data-alasan') || '').toLowerCase();
+                                const match = text.includes(keyword);
+                                $(this).toggle(match);
+                                if (match) visibleCount++;
+                            });
+                            $wrap.toggle(visibleCount > 0);
+                        }
+
+                        syncActiveChip(val);
+                    });
+                },
+                preConfirm: () => {
+                    const alasan = String($('#inputAlasanPenolakan').val() || '').trim();
+                    if (!alasan) {
+                        Swal.showValidationMessage('Alasan wajib diisi.');
+                        return false;
+                    }
+
+                    const csrfName = $('#csrfToken').attr('name');
+                    const csrfHash = $('#csrfToken').val();
+                    const payload = { alasan: alasan };
+
+                    if (csrfName && csrfHash) {
+                        payload[csrfName] = csrfHash;
+                    }
+
+                    return new Promise(resolve => {
+                        $.ajax({
+                            url: `/usulan-bansos/tolak/${id}`,
+                            type: 'POST',
+                            dataType: 'json',
+                            data: payload,
+                            success: function (res) {
+                                if (res && res.csrfToken) {
+                                    $('#csrfToken').val(res.csrfToken);
+                                }
+
+                                if (!res || res.success !== true) {
+                                    Swal.showValidationMessage((res && res.message) || 'Gagal menolak usulan.');
+                                    resolve(false);
+                                    return;
+                                }
+
+                                cachedAlasanTolak = null;
+                                resolve({ res: res, alasan: alasan });
+                            },
+                            error: function (xhr) {
+                                const errJson = xhr && xhr.responseJSON ? xhr.responseJSON : null;
+                                if (errJson && errJson.csrfToken) {
+                                    $('#csrfToken').val(errJson.csrfToken);
+                                }
+                                const errMsg = (errJson && errJson.message)
+                                    ? errJson.message
+                                    : `Status ${xhr.status || 500}: ${xhr.statusText || 'Terjadi kesalahan server'}`;
+                                Swal.showValidationMessage(errMsg);
+                                resolve(false);
+                            }
+                        });
+                    });
+                }
+            }).then(result => {
+                if (!result.isConfirmed || !result.value) return;
+
+                const res = result.value.res || {};
+                const alasan = result.value.alasan || '';
+
+                tableDraft.ajax.reload(null, false);
+
+                if (res.wa_sent === true) {
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'Usulan ditolak',
+                        text: 'Status penolakan tersimpan dan notifikasi WA telah dikirim ke pengusul.',
+                        timer: 2000,
+                        showConfirmButton: false
+                    });
+                    return;
                 }
 
-                return new Promise(resolve => {
-                    $.ajax({
-                        url: `/usulan-bansos/tolak/${id}`,
-                        type: 'POST',
-                        dataType: 'json',
-                        data: payload,
-                        success: function (res) {
-                            if (res && res.csrfToken) {
-                                $('#csrfToken').val(res.csrfToken);
-                            }
+                let fallbackUrl = res.wa_url || '';
+                if (!fallbackUrl && row) {
+                    const waNum = formatWaNumber(row.nope || row.created_by_nope || '');
+                    if (waNum) {
+                        fallbackUrl = `https://wa.me/${waNum}?text=${buildWaResponseMessage(row, alasan)}`;
+                    }
+                }
 
-                            if (!res || res.success !== true) {
-                                Swal.showValidationMessage((res && res.message) || 'Gagal menolak usulan.');
-                                resolve(false);
-                                return;
-                            }
-
-                            resolve({ res: res, alasan: alasan });
-                        },
-                        error: function (xhr) {
-                            const errJson = xhr && xhr.responseJSON ? xhr.responseJSON : null;
-                            if (errJson && errJson.csrfToken) {
-                                $('#csrfToken').val(errJson.csrfToken);
-                            }
-                            const errMsg = (errJson && errJson.message)
-                                ? errJson.message
-                                : `Status ${xhr.status || 500}: ${xhr.statusText || 'Terjadi kesalahan server'}`;
-                            Swal.showValidationMessage(errMsg);
-                            resolve(false);
+                if (fallbackUrl) {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Usulan ditolak (WA Otomatis Gagal)',
+                        text: res.wa_reason
+                            ? `Status penolakan tersimpan, namun WA otomatis gagal (${res.wa_reason}). Klik "Kirim WA Manual" untuk mengirim lewat WhatsApp.`
+                            : 'Status penolakan tersimpan, namun WA otomatis gagal. Klik "Kirim WA Manual" untuk mengirim lewat WhatsApp.',
+                        showCancelButton: true,
+                        confirmButtonText: 'Kirim WA Manual',
+                        cancelButtonText: 'Tutup'
+                    }).then(waPrompt => {
+                        if (waPrompt.isConfirmed) {
+                            window.open(fallbackUrl, '_blank');
                         }
                     });
-                });
-            }
-        }).then(result => {
-            if (!result.isConfirmed || !result.value) return;
-
-            const res = result.value.res || {};
-            const alasan = result.value.alasan || '';
-
-            tableDraft.ajax.reload(null, false);
-
-            if (res.wa_sent === true) {
-                Swal.fire({
-                    icon: 'success',
-                    title: 'Usulan ditolak',
-                    text: 'Status penolakan tersimpan dan notifikasi WA telah dikirim ke pengusul.',
-                    timer: 2000,
-                    showConfirmButton: false
-                });
-                return;
-            }
-
-            let fallbackUrl = res.wa_url || '';
-            if (!fallbackUrl && row) {
-                const waNum = formatWaNumber(row.nope || row.created_by_nope || '');
-                if (waNum) {
-                    fallbackUrl = `https://wa.me/${waNum}?text=${buildWaResponseMessage(row, alasan)}`;
+                } else {
+                    Swal.fire({
+                        icon: 'warning',
+                        title: 'Usulan ditolak',
+                        text: 'Status penolakan tersimpan, namun nomor WhatsApp pengusul tidak tersedia.'
+                    });
                 }
-            }
-
-            if (fallbackUrl) {
-                Swal.fire({
-                    icon: 'warning',
-                    title: 'Usulan ditolak (WA Otomatis Gagal)',
-                    text: res.wa_reason
-                        ? `Status penolakan tersimpan, namun WA otomatis gagal (${res.wa_reason}). Klik "Kirim WA Manual" untuk mengirim lewat WhatsApp.`
-                        : 'Status penolakan tersimpan, namun WA otomatis gagal. Klik "Kirim WA Manual" untuk mengirim lewat WhatsApp.',
-                    showCancelButton: true,
-                    confirmButtonText: 'Kirim WA Manual',
-                    cancelButtonText: 'Tutup'
-                }).then(waPrompt => {
-                    if (waPrompt.isConfirmed) {
-                        window.open(fallbackUrl, '_blank');
-                    }
-                });
-            } else {
-                Swal.fire({
-                    icon: 'warning',
-                    title: 'Usulan ditolak',
-                    text: 'Status penolakan tersimpan, namun nomor WhatsApp pengusul tidak tersedia.'
-                });
-            }
+            });
         });
     });
 

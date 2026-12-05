@@ -221,6 +221,7 @@ $routes->group('usulan-bansos', ['filter' => ['authfilterdtks', 'globalview', 'm
 	$routes->get('data', 'Dtsen\UsulanBansos::getDataBulanIni');
 	$routes->post('verifikasi/(:num)', 'Dtsen\UsulanBansos::verifikasi/$1');
 	$routes->post('tolak/(:num)', 'Dtsen\UsulanBansos::tolak/$1');
+	$routes->get('list-alasan-tolak', 'Dtsen\UsulanBansos::getListAlasanTolak');
 	$routes->post('delete/(:num)', 'Dtsen\UsulanBansos::delete/$1');
 	$routes->delete('delete/(:num)', 'Dtsen\UsulanBansos::delete/$1');
 	$routes->get('check-desil', 'Dtsen\UsulanBansos::checkDesil');

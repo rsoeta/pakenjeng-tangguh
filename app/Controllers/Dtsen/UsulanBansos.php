@@ -1376,6 +1376,104 @@ class UsulanBansos extends Controller
     }
 
     /**
+     * 📋 API: Ambil daftar saran alasan penolakan dari riwayat dtsen_usulan_bansos
+     */
+    public function getListAlasanTolak()
+    {
+        try {
+            $roleId = (int) session()->get('role_id');
+            if ($roleId <= 0 || $roleId > 3) {
+                return $this->response->setStatusCode(403)->setJSON([
+                    'success' => false,
+                    'data'    => [],
+                ]);
+            }
+
+            $userInfo = $this->AuthModel->getUserId();
+            $userInfo = is_array($userInfo) ? $userInfo : [];
+            $wilayahFilter = $this->getUsulanWilayahFilter($userInfo, $roleId);
+
+            $builder = $this->db->table('dtsen_usulan_bansos')
+                ->select('dtsen_usulan_bansos.catatan, dtsen_usulan_bansos.updated_at, dtsen_usulan_bansos.created_at')
+                ->join('dtsen_kk', 'dtsen_kk.id_kk = dtsen_usulan_bansos.id_kk', 'left')
+                ->join('dtsen_rt rt', 'rt.id_rt = dtsen_kk.id_rt', 'left')
+                ->where('dtsen_usulan_bansos.status', 'ditolak')
+                ->where('dtsen_usulan_bansos.catatan IS NOT NULL', null, false)
+                ->where("TRIM(dtsen_usulan_bansos.catatan) !=", '');
+
+            $this->DtsenUsulanBansosModel->filterUsulanByWilayah($builder, $wilayahFilter, $roleId);
+
+            $rows = $builder
+                ->orderBy('COALESCE(dtsen_usulan_bansos.updated_at, dtsen_usulan_bansos.created_at)', 'DESC', false)
+                ->limit(500)
+                ->get()
+                ->getResultArray();
+
+            $aggregated = [];
+            foreach ($rows as $row) {
+                $raw = trim((string) ($row['catatan'] ?? ''));
+                if ($raw === '') {
+                    continue;
+                }
+
+                if (preg_match('/^Alasan penolakan:\s*(.*?)\s*\|\s*Catatan awal:/su', $raw, $m)) {
+                    $clean = trim($m[1]);
+                } else {
+                    $clean = $raw;
+                }
+
+                if ($clean === '') {
+                    continue;
+                }
+
+                $key = mb_strtolower($clean, 'UTF-8');
+                $ts  = strtotime((string) ($row['updated_at'] ?? $row['created_at'] ?? '')) ?: 0;
+
+                if (!isset($aggregated[$key])) {
+                    $aggregated[$key] = [
+                        'alasan'    => $clean,
+                        'count'     => 1,
+                        'last_used' => $ts,
+                    ];
+                } else {
+                    $aggregated[$key]['count']++;
+                    if ($ts > $aggregated[$key]['last_used']) {
+                        $aggregated[$key]['last_used'] = $ts;
+                        $aggregated[$key]['alasan']    = $clean;
+                    }
+                }
+            }
+
+            $list = array_values($aggregated);
+            usort($list, static function ($a, $b) {
+                if ($b['count'] !== $a['count']) {
+                    return $b['count'] <=> $a['count'];
+                }
+                return $b['last_used'] <=> $a['last_used'];
+            });
+
+            $data = array_map(
+                static fn($item) => [
+                    'alasan' => $item['alasan'],
+                    'count'  => $item['count'],
+                ],
+                array_slice($list, 0, 20)
+            );
+
+            return $this->response->setJSON([
+                'success' => true,
+                'data'    => $data,
+            ]);
+        } catch (\Throwable $e) {
+            log_message('error', '[getListAlasanTolak] ' . $e->getMessage());
+            return $this->response->setJSON([
+                'success' => false,
+                'data'    => [],
+            ]);
+        }
+    }
+
+    /**
      * 📋 API: Ambil daftar unik alasan non-aktif dari pbi_master_data untuk dropdown sanggah
      */
     public function getListAlasanPbi()
