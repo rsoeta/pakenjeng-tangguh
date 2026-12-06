@@ -130,5 +130,6 @@
 
 # GOOGLE_CLIENT_ID = ''
 # GOOGLE_CLIENT_SECRET = ''
+# Biarkan dikomentari/kosong agar otomatis mengikuti domain aktif, atau isi eksplisit untuk mengunci callback URI tertentu
 # GOOGLE_REDIRECT_URI = 'http://localhost:8080/auth/google/callback'
 # GOOGLE_HOSTED_DOMAIN = ''

@@ -44,15 +44,19 @@ class GoogleOAuthService
         ];
     }
 
-    public function buildAuthorizationUrl(string $state, string $codeChallenge): string
+    public function buildAuthorizationUrl(string $state, string $codeChallenge, ?string $redirectUri = null): string
     {
         if (!$this->isConfigured()) {
             throw new \RuntimeException('Google OAuth credentials are not configured.');
         }
 
+        $resolvedRedirectUri = ($redirectUri !== null && trim($redirectUri) !== '')
+            ? trim($redirectUri)
+            : $this->getRedirectUri();
+
         $params = [
             'client_id'             => $this->config->clientId,
-            'redirect_uri'          => $this->getRedirectUri(),
+            'redirect_uri'          => $resolvedRedirectUri,
             'response_type'         => 'code',
             'scope'                 => $this->config->scopes,
             'state'                 => $state,
@@ -77,17 +81,21 @@ class GoogleOAuthService
      *
      * @return array<string, mixed>
      */
-    public function exchangeCodeForToken(string $code, string $codeVerifier): array
+    public function exchangeCodeForToken(string $code, string $codeVerifier, ?string $redirectUri = null): array
     {
         if (!$this->isConfigured()) {
             throw new \RuntimeException('Google OAuth credentials are not configured.');
         }
 
+        $resolvedRedirectUri = ($redirectUri !== null && trim($redirectUri) !== '')
+            ? trim($redirectUri)
+            : $this->getRedirectUri();
+
         $payload = http_build_query([
             'code'          => $code,
             'client_id'     => $this->config->clientId,
             'client_secret' => $this->config->clientSecret,
-            'redirect_uri'  => $this->getRedirectUri(),
+            'redirect_uri'  => $resolvedRedirectUri,
             'grant_type'    => 'authorization_code',
             'code_verifier' => $codeVerifier,
         ], '', '&', PHP_QUERY_RFC3986);
@@ -161,9 +169,9 @@ class GoogleOAuthService
      *
      * @return array{sub: string, email: string, email_verified: bool, name: string, picture: string}
      */
-    public function authenticateCallback(string $code, string $codeVerifier): array
+    public function authenticateCallback(string $code, string $codeVerifier, ?string $redirectUri = null): array
     {
-        $tokenData = $this->exchangeCodeForToken($code, $codeVerifier);
+        $tokenData = $this->exchangeCodeForToken($code, $codeVerifier, $redirectUri);
         $userInfo  = $this->fetchUserInfo($tokenData['access_token']);
 
         if (isset($tokenData['id_token_claims']) && is_array($tokenData['id_token_claims'])) {

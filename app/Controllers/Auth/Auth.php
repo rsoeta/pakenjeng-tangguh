@@ -100,16 +100,20 @@ class Auth extends BaseController
             return redirect()->to('/login');
         }
 
-        $state = $this->googleOAuth->generateState();
-        $pkce  = $this->googleOAuth->generatePkcePair();
+        $state       = $this->googleOAuth->generateState();
+        $pkce        = $this->googleOAuth->generatePkcePair();
+        $redirectUri = $this->googleOAuth->getRedirectUri();
 
         session()->set([
             'google_oauth_state'         => $state,
             'google_oauth_code_verifier' => $pkce['verifier'],
+            'google_oauth_redirect_uri'  => $redirectUri,
             'google_oauth_created_at'    => time(),
         ]);
 
-        return redirect()->to($this->googleOAuth->buildAuthorizationUrl($state, $pkce['challenge']));
+        log_message('info', 'Google OAuth redirect initiated | redirect_uri=' . $redirectUri . ' | host=' . ($_SERVER['HTTP_HOST'] ?? 'cli'));
+
+        return redirect()->to($this->googleOAuth->buildAuthorizationUrl($state, $pkce['challenge'], $redirectUri));
     }
 
     public function googleCallback()
@@ -145,6 +149,7 @@ class Auth extends BaseController
 
         $expectedState = (string) (session()->get('google_oauth_state') ?? '');
         $codeVerifier  = (string) (session()->get('google_oauth_code_verifier') ?? '');
+        $redirectUri   = trim((string) (session()->get('google_oauth_redirect_uri') ?? ''));
         $createdAt     = (int) (session()->get('google_oauth_created_at') ?? 0);
 
         $this->clearGoogleOAuthSession();
@@ -168,7 +173,11 @@ class Auth extends BaseController
         }
 
         try {
-            $googleUser = $this->googleOAuth->authenticateCallback($code, $codeVerifier);
+            $googleUser = $this->googleOAuth->authenticateCallback(
+                $code,
+                $codeVerifier,
+                $redirectUri !== '' ? $redirectUri : null
+            );
         } catch (\Throwable $e) {
             log_message('error', 'Google OAuth callback verification error: ' . $e->getMessage());
             session()->setFlashdata('message', [
@@ -209,6 +218,7 @@ class Auth extends BaseController
         session()->remove([
             'google_oauth_state',
             'google_oauth_code_verifier',
+            'google_oauth_redirect_uri',
             'google_oauth_created_at',
         ]);
     }

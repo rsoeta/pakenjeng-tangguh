@@ -11,9 +11,12 @@ class App extends BaseConfig
 	{
 		parent::__construct();
 
+		$forwardedProto = strtolower(trim((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')));
 		$isHttps = (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
 			|| ((int) ($_SERVER['SERVER_PORT'] ?? 0) === 443)
-			|| strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https'
+			|| strtolower((string) ($_SERVER['REQUEST_SCHEME'] ?? '')) === 'https'
+			|| strtolower((string) ($_SERVER['HTTP_X_FORWARDED_SSL'] ?? '')) === 'on'
+			|| str_starts_with($forwardedProto, 'https')
 			|| str_contains(strtolower((string) ($_SERVER['HTTP_CF_VISITOR'] ?? '')), '"scheme":"https"');
 
 		$this->cookieSecure = $isHttps;
@@ -21,7 +24,12 @@ class App extends BaseConfig
 		// Deteksi baseURL otomatis berdasarkan host, dan pastikan skema HTTPS saat request via TLS/proxy HTTPS
 		if (empty($this->baseURL) || rtrim($this->baseURL, '/') === 'http://localhost:8080') {
 			$scheme = $isHttps ? 'https' : 'http';
-			$host   = $_SERVER['HTTP_HOST'] ?? 'localhost';
+			$host   = strtolower(trim((string) ($_SERVER['HTTP_HOST'] ?? 'localhost')));
+			if ($host === '' || preg_match('/^[a-z0-9.-]+(?::\d{1,5})?$/i', $host) !== 1) {
+				$host = 'localhost';
+			} else {
+				$host = preg_replace($isHttps ? '/:443$/' : '/:80$/', '', $host) ?? $host;
+			}
 			$this->baseURL = "{$scheme}://{$host}/";
 		} elseif (
 			$isHttps
