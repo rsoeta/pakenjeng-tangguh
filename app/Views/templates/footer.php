@@ -445,6 +445,77 @@
 <!-- 🚀 CONFIG & SHORTCUT DATATABLES GLOBAL -->
 <script src="<?= base_url('assets/js/datatables.config.js'); ?>?v=<?= @filemtime(FCPATH . 'assets/js/datatables.config.js') ?: '1'; ?>"></script>
 
+<!-- 🔔 GLOBAL REAL-TIME NAV BADGE REFRESH -->
+<script>
+    (function() {
+        const NAV_BADGES_URL = '<?= base_url('nav-badges'); ?>';
+        const BADGE_REFRESH_PATTERN = /\/(pembaruan-keluarga\/(apply|siks-|delete-keluarga|save-|tambah)|usulan-bansos\/(save|verifikasi|tolak|delete|rollback|siks-)|bansos-kks\/(simpan|hapus|toggle-lock|importTugasExcel)|perlinsos\/(save|verify-data|delete))/i;
+        let badgeRefreshTimer = null;
+
+        window.updateNavBadgesDom = function(badges) {
+            if (!badges || typeof badges !== 'object') return;
+            document.querySelectorAll('[data-badge-keys]').forEach(function(el) {
+                const rawKeys = el.getAttribute('data-badge-keys') || '';
+                const keys = rawKeys.split(',').map(function(k) { return k.trim(); }).filter(Boolean);
+                if (!keys.length) return;
+
+                let total = 0;
+                keys.forEach(function(k) {
+                    const val = parseInt(badges[k], 10);
+                    if (!isNaN(val) && val > 0) total += val;
+                });
+
+                const cap = parseInt(el.getAttribute('data-badge-cap'), 10) || 999;
+                if (total > 0) {
+                    el.textContent = total > cap ? (cap + '+') : String(total);
+                    el.classList.remove('d-none');
+                } else {
+                    el.textContent = '0';
+                    el.classList.add('d-none');
+                }
+
+                const title = el.getAttribute('title') || 'Notifikasi';
+                el.setAttribute('aria-label', title + ': ' + total);
+            });
+        };
+
+        window.refreshNavBadges = function(force) {
+            const shouldForce = force !== false;
+            if (badgeRefreshTimer) clearTimeout(badgeRefreshTimer);
+
+            badgeRefreshTimer = setTimeout(function() {
+                const url = NAV_BADGES_URL + (shouldForce ? '?refresh=1' : '');
+                fetch(url, {
+                    credentials: 'same-origin',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                })
+                    .then(function(res) {
+                        if (!res.ok) return null;
+                        return res.json();
+                    })
+                    .then(function(data) {
+                        if (data && data.success && data.badges) {
+                            window.updateNavBadgesDom(data.badges);
+                        }
+                    })
+                    .catch(function() {
+                        // Diamkan error jaringan sementara agar tidak mengganggu UX
+                    });
+            }, 350);
+        };
+
+        if (typeof $ !== 'undefined') {
+            $(document).ajaxSuccess(function(event, xhr, settings) {
+                const reqUrl = (settings && settings.url) ? String(settings.url) : '';
+                if (!reqUrl || reqUrl.indexOf('/nav-badges') !== -1) return;
+                if (BADGE_REFRESH_PATTERN.test(reqUrl)) {
+                    window.refreshNavBadges(true);
+                }
+            });
+        }
+    })();
+</script>
+
 
 <!-- 🚀 PWA SERVICE WORKER REGISTRATION -->
 <script>

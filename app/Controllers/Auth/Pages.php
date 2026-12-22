@@ -501,4 +501,15 @@ class Pages extends BaseController
             echo json_encode($msg);
         }
     }
+
+    public function navBadges()
+    {
+        $force = ((string) $this->request->getGet('refresh')) === '1';
+        $service = new \App\Libraries\NavBadgeService();
+
+        return $this->response->setJSON([
+            'success' => true,
+            'badges'  => $service->getCounts(null, $force),
+        ]);
+    }
 }

@@ -4,6 +4,14 @@
 <?php
 // 🚀 Tangkap Role ID User
 $roleId = session()->get('role_id') ?? ($user['role_id'] ?? 99);
+$navBadges = ((int) $roleId !== 6)
+    ? nav_badge_counts()
+    : [
+        'submitted'          => 0,
+        'usulan_bansos'      => 0,
+        'dokumentasi_bansos' => 0,
+        'perlinsos'          => 0,
+    ];
 ?>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -79,6 +87,8 @@ $roleId = session()->get('role_id') ?? ($user['role_id'] ?? 99);
     }
 
     .stat-card {
+        position: relative;
+        overflow: visible;
         background: white;
         border-radius: 15px;
         padding: 1.2rem;
@@ -275,8 +285,10 @@ $roleId = session()->get('role_id') ?? ($user['role_id'] ?? 99);
                         : $mp['tm_nama'];
                     ?>
                     <!-- 🚀 MENGGUNAKAN FLEX ITEM -->
+                    <?php $mpBadge = nav_badge_for_url($mp['tm_url'] ?? ''); ?>
                     <div class="priority-item">
                         <div class="stat-card priority-card shadow-sm h-100" onclick="window.location='<?= base_url($mp['tm_url']) ?>'">
+                            <?= !empty($mpBadge['key']) ? render_nav_badge($mpBadge['key'], $mpBadge['count'], 'sinden-notif-badge--card', $mpBadge['label']) : '' ?>
                             <div class="stat-icon text-info"><i class="<?= esc($mp['tm_icon']) ?>"></i></div>
                             <h6 class="fw-bold mt-2 text-dark"><?= esc(strtoupper($judulMenu)) ?></h6>
                             <small class="text-muted d-block mt-1">Buka Modul</small>
@@ -294,6 +306,7 @@ $roleId = session()->get('role_id') ?? ($user['role_id'] ?? 99);
             </div>
 
             <div class="stat-card" onclick="window.location='/usulan-bansos'">
+                <?= render_nav_badge('usulan_bansos', (int) ($navBadges['usulan_bansos'] ?? 0), 'sinden-notif-badge--card', nav_badge_label('usulan_bansos')) ?>
                 <div class="stat-icon text-success"><i class="fas fa-hand-holding-heart"></i></div>
                 <h6>Usulan Bansos Bulan Ini</h6>
                 <h3><?= number_format($totalUsulan ?? 0, 0, ',', '.'); ?></h3>
@@ -306,6 +319,7 @@ $roleId = session()->get('role_id') ?? ($user['role_id'] ?? 99);
             </div>
 
             <div class="stat-card" onclick="window.location='/pembaruan-keluarga/submitted'">
+                <?= render_nav_badge('submitted', (int) ($navBadges['submitted'] ?? 0), 'sinden-notif-badge--card', nav_badge_label('submitted')) ?>
                 <div class="stat-icon text-success"><i class="fas fa-file-upload"></i></div>
                 <h6>Submitted Pembaruan</h6>
                 <h3><?= number_format($totalSubmitted ?? 0, 0, ',', '.'); ?></h3>

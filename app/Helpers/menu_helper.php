@@ -174,3 +174,135 @@ function mobile_active_tab(): string
     return '';
 }
 
+function nav_badge_counts(bool $forceRefresh = false): array
+{
+    static $fallback = [
+        'submitted'          => 0,
+        'usulan_bansos'      => 0,
+        'dokumentasi_bansos' => 0,
+        'perlinsos'          => 0,
+    ];
+
+    try {
+        return (new \App\Libraries\NavBadgeService())->getCounts(null, $forceRefresh);
+    } catch (\Throwable $e) {
+        log_message('error', '[nav_badge_counts] ' . $e->getMessage());
+        return $fallback;
+    }
+}
+
+function nav_badge_key_for_url(?string $url): ?string
+{
+    $u = strtolower(trim((string) $url, " \t\n\r\0\x0B/"));
+
+    switch ($u) {
+        case 'pembaruan-keluarga/submitted':
+        case 'dtsen-se':
+            return 'submitted';
+        case 'usulan-bansos':
+            return 'usulan_bansos';
+        case 'bansos-kks':
+            return 'dokumentasi_bansos';
+        case 'perlinsos':
+            return 'perlinsos';
+        default:
+            return null;
+    }
+}
+
+function nav_badge_label(string $key): string
+{
+    switch ($key) {
+        case 'submitted':
+            return 'Submitted: data antre';
+        case 'usulan_bansos':
+            return 'Usulan Bansos: data draft';
+        case 'dokumentasi_bansos':
+            return 'Dokumentasi Bansos: menunggu validasi';
+        case 'perlinsos':
+            return 'Perlinsos: belum verifikasi';
+        default:
+            return 'Menunggu tindakan';
+    }
+}
+
+function nav_badge_for_url(?string $url): array
+{
+    $key = nav_badge_key_for_url($url);
+    if ($key === null) {
+        return [
+            'key'   => null,
+            'count' => 0,
+            'label' => '',
+        ];
+    }
+
+    $counts = nav_badge_counts();
+
+    return [
+        'key'   => $key,
+        'count' => (int) ($counts[$key] ?? 0),
+        'label' => nav_badge_label($key),
+    ];
+}
+
+function nav_badge_sum_for_items(array $items, int $userRole = 99, bool $recursive = true): array
+{
+    $uniqueKeys = [];
+
+    $collect = function (array $list) use (&$collect, &$uniqueKeys, $userRole, $recursive): void {
+        foreach ($list as $item) {
+            if ((int) ($item['tm_status'] ?? 1) !== 1) {
+                continue;
+            }
+            if ((int) ($item['tm_grup_akses'] ?? 99) < $userRole) {
+                continue;
+            }
+            if (($item['tm_url'] ?? '') === 'pembaruan-keluarga/pemulihan') {
+                continue;
+            }
+
+            $key = nav_badge_key_for_url($item['tm_url'] ?? '');
+            if ($key !== null) {
+                $uniqueKeys[$key] = $key;
+            }
+
+            if ($recursive && !empty($item['tm_id'])) {
+                $children = menu_child($item['tm_id']);
+                if (!empty($children)) {
+                    $collect($children);
+                }
+            }
+        }
+    };
+
+    $collect($items);
+
+    $counts = nav_badge_counts();
+    $total = 0;
+    foreach ($uniqueKeys as $k) {
+        $total += (int) ($counts[$k] ?? 0);
+    }
+
+    return [
+        'keys'  => array_values($uniqueKeys),
+        'count' => $total,
+    ];
+}
+
+function nav_badge_format(int $count, int $cap = 999): string
+{
+    return $count > $cap ? ($cap . '+') : (string) $count;
+}
+
+function render_nav_badge(string $keysCsv, int $count, string $variantClass = '', string $title = '', int $cap = 999): string
+{
+    $keysAttr  = esc($keysCsv);
+    $classAttr = trim('sinden-notif-badge ' . $variantClass . ($count <= 0 ? ' d-none' : ''));
+    $titleAttr = esc($title !== '' ? $title : 'Menunggu tindakan');
+    $ariaAttr  = esc(($title !== '' ? $title : 'Notifikasi') . ': ' . $count);
+    $text      = esc(nav_badge_format($count, $cap));
+
+    return '<span class="' . esc($classAttr) . '" data-badge-keys="' . $keysAttr . '" data-badge-cap="' . (int) $cap . '" title="' . $titleAttr . '" aria-label="' . $ariaAttr . '">' . $text . '</span>';
+}
+

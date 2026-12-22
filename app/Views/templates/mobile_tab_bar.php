@@ -133,8 +133,13 @@ $renderCard = function ($item) {
     $url = menu_url($item['tm_url'] ?? '#');
     $isActive = menu_is_active($item['tm_url'] ?? '');
     $activeClass = $isActive ? 'active' : '';
+    $cardBadge = nav_badge_for_url($item['tm_url'] ?? '');
+    $badgeHtml = !empty($cardBadge['key'])
+        ? render_nav_badge($cardBadge['key'], $cardBadge['count'], 'sinden-notif-badge--mobile-card', $cardBadge['label'], 99)
+        : '';
 
     return '<a href="' . $url . '" class="mobile-grid-card ' . $activeClass . '">
+        ' . $badgeHtml . '
         <div class="mobile-grid-icon-wrap">
             <i class="' . esc($icon) . '"></i>
         </div>
@@ -339,6 +344,10 @@ if (!empty($artikelItem)) {
     </div>
 </div>
 
+<?php
+$dtsenTabBadge = nav_badge_sum_for_items(array_merge($dtsenUtama, $banpangItems, $monitoringItems, $kemiskinanItems), (int) $userRole, false);
+$bansosTabBadge = nav_badge_sum_for_items(array_merge($bansosItems, $vervalItems), (int) $userRole, false);
+?>
 <!-- ========================================== -->
 <!-- 🚀 FIXED BOTTOM TAB BAR (EXPANDING LABEL)  -->
 <!-- ========================================== -->
@@ -353,12 +362,14 @@ if (!empty($artikelItem)) {
     <button type="button" class="mobile-tab-item <?= ($activeTab === 'dtsen') ? 'active' : ''; ?>" data-tab-name="dtsen" data-sheet="sheet-dtsen" aria-expanded="false" aria-controls="sheet-dtsen">
         <i class="mobile-tab-icon fa fa-users"></i>
         <span class="mobile-tab-label">DTSEN</span>
+        <?= !empty($dtsenTabBadge['keys']) ? render_nav_badge(implode(',', $dtsenTabBadge['keys']), $dtsenTabBadge['count'], 'sinden-notif-badge--mobile-tab', 'Total notifikasi DTSEN', 99) : '' ?>
     </button>
 
     <!-- 3. BANSOS (Sheet Trigger) -->
     <button type="button" class="mobile-tab-item <?= ($activeTab === 'bansos') ? 'active' : ''; ?>" data-tab-name="bansos" data-sheet="sheet-bansos" aria-expanded="false" aria-controls="sheet-bansos">
         <i class="mobile-tab-icon fas fa-hands-helping"></i>
         <span class="mobile-tab-label">Bansos</span>
+        <?= !empty($bansosTabBadge['keys']) ? render_nav_badge(implode(',', $bansosTabBadge['keys']), $bansosTabBadge['count'], 'sinden-notif-badge--mobile-tab', 'Total notifikasi Bansos', 99) : '' ?>
     </button>
 
     <!-- 4. PBI-JKN (Sheet Trigger) -->
@@ -685,6 +696,7 @@ body.dark-mode .mobile-tab-item.active .mobile-tab-label {
 
 /* Menu Card */
 .mobile-grid-card {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;

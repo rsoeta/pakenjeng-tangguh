@@ -85,8 +85,9 @@ $safeDesil = $kategori_desil ?? $payload['kategori_desil'] ?? '';
             </a>
 
             <a href="<?= base_url('pembaruan-keluarga/submitted') ?>"
-                class="btn btn-sm shadow-sm <?= ($segment ?? '') == 'submitted' ? 'btn-info disabled' : 'btn-outline-info bg-white' ?>">
+                class="btn btn-sm shadow-sm position-relative <?= ($segment ?? '') == 'submitted' ? 'btn-info disabled' : 'btn-outline-info bg-white' ?>">
                 🟢 Submitted
+                <?= render_nav_badge('submitted', (int) (nav_badge_counts()['submitted'] ?? 0), 'sinden-notif-badge--btn', nav_badge_label('submitted')) ?>
             </a>
         </div>
     </div>

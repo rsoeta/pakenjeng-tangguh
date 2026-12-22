@@ -101,6 +101,10 @@ $routes->get('pages', 'Auth\Pages::index', [
 	'filter' => ['authfilterdtks', 'menufilterdtks']
 ]);
 
+$routes->get('nav-badges', 'Auth\Pages::navBadges', [
+	'filter' => 'authfilterdtks'
+]);
+
 $routes->get('getNilaiJumlah', 'Auth\Pages::getNilaiJumlah');
 
 $routes->get('logout', 'Auth\Auth::logoutAllDevices');

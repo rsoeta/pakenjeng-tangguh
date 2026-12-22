@@ -6,7 +6,7 @@
             <small class="text-muted">Manajemen Data SINDEN</small>
         </div>
 
-        <div class="btn-group shadow-sm" role="group">
+        <div class="btn-group shadow-sm" role="group" style="overflow: visible;">
 
             <a href="<?= base_url('dtsen-se') ?>"
                 class="btn btn-sm <?= $segment == 'daftar' ? 'btn-primary disabled' : 'btn-outline-primary bg-white' ?>">
@@ -19,8 +19,10 @@
             </a>
 
             <a href="<?= base_url('pembaruan-keluarga/submitted') ?>"
-                class="btn btn-sm <?= $segment == 'submitted' ? 'btn-info disabled' : 'btn-outline-info bg-white' ?>">
+                class="btn btn-sm position-relative <?= $segment == 'submitted' ? 'btn-info disabled' : 'btn-outline-info bg-white' ?>"
+                style="z-index: 2;">
                 🟢 Submitted
+                <?= render_nav_badge('submitted', (int) (nav_badge_counts()['submitted'] ?? 0), 'sinden-notif-badge--btn', nav_badge_label('submitted')) ?>
             </a>
 
             <a href="<?= base_url('pembaruan-keluarga/pemulihan') ?>"

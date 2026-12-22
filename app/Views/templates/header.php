@@ -289,6 +289,118 @@
             z-index: 1018 !important;
             box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
         }
+
+        /* 🔔 GLOBAL CORNER NOTIFICATION BADGES (CARDS & MENUS) */
+        .sinden-notif-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 22px;
+            height: 22px;
+            padding: 0 6px;
+            border-radius: 999px;
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+            color: #ffffff;
+            font-size: 0.7rem;
+            font-weight: 700;
+            line-height: 1;
+            border: 2px solid #ffffff;
+            box-shadow: 0 2px 6px rgba(220, 38, 38, 0.42);
+            pointer-events: none;
+            z-index: 6;
+            font-variant-numeric: tabular-nums;
+            white-space: nowrap;
+        }
+
+        .sinden-notif-badge--card {
+            position: absolute;
+            top: -9px;
+            right: -9px;
+            z-index: 8;
+        }
+
+        .sinden-notif-badge--btn {
+            position: absolute;
+            top: -8px;
+            right: -8px;
+            min-width: 20px;
+            height: 20px;
+            padding: 0 5px;
+            font-size: 0.65rem;
+            z-index: 8;
+        }
+
+        .sinden-notif-badge--sidebar {
+            position: absolute;
+            top: 3px;
+            right: 6px;
+            min-width: 19px;
+            height: 19px;
+            padding: 0 5px;
+            font-size: 0.64rem;
+            border-width: 1.5px;
+            border-color: rgba(255, 255, 255, 0.9);
+            z-index: 5;
+        }
+
+        .sinden-notif-badge--sidebar-parent {
+            right: 28px;
+        }
+
+        .nav-sidebar .nav-link.has-notif-badge {
+            position: relative;
+            padding-right: 2.6rem;
+        }
+
+        .nav-sidebar .nav-link.has-notif-badge-parent {
+            position: relative;
+            padding-right: 3.8rem;
+        }
+
+        body.sidebar-mini.sidebar-collapse:not(.sidebar-open) .nav-sidebar .nav-link.has-notif-badge,
+        body.sidebar-mini.sidebar-collapse:not(.sidebar-open) .nav-sidebar .nav-link.has-notif-badge-parent {
+            padding-right: 0.5rem;
+        }
+
+        body.sidebar-mini.sidebar-collapse:not(.sidebar-open) .main-sidebar:not(:hover) .sinden-notif-badge--sidebar {
+            top: 2px;
+            right: 4px;
+            min-width: 16px;
+            height: 16px;
+            padding: 0 4px;
+            font-size: 0.58rem;
+        }
+
+        .sinden-notif-badge--mobile-card {
+            position: absolute;
+            top: 2px;
+            right: 4px;
+            min-width: 20px;
+            height: 20px;
+            padding: 0 5px;
+            font-size: 0.65rem;
+            z-index: 5;
+        }
+
+        .sinden-notif-badge--mobile-tab {
+            position: absolute;
+            top: 1px;
+            right: 2px;
+            min-width: 18px;
+            height: 18px;
+            padding: 0 4px;
+            font-size: 0.6rem;
+            border-width: 1.5px;
+            z-index: 5;
+        }
+
+        body.dark-mode .sinden-notif-badge {
+            border-color: #182824;
+        }
+
+        body.dark-mode .sinden-notif-badge--sidebar {
+            border-color: rgba(15, 35, 30, 0.9);
+        }
     </style>
 
 
