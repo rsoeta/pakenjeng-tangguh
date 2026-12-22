@@ -165,10 +165,47 @@ function mobile_active_tab(): string
 
     // 5. Menu & Akun
     $akunKeywords = [
-        'profil_user', 'users', 'settings', 'articles', 'dokumentasi', 'profil', 'admin'
+        'profil_user', 'users', 'settings', 'articles', 'dokumentasi', 'profil', 'admin', 'tanda-terima-honor'
     ];
     if (in_array($seg1, $akunKeywords) || in_array($seg2, $akunKeywords)) {
         return 'akun';
+    }
+
+    // Fallback dinamis: cocokkan menu aktif di tb_menu lalu telusuri root parent-nya
+    $allMenus = menu();
+    $menuById = [];
+    foreach ($allMenus as $m) {
+        $menuById[(int)$m['tm_id']] = $m;
+    }
+    foreach ($allMenus as $m) {
+        $url = trim((string)($m['tm_url'] ?? ''));
+        if ($url === '' || $url === '#') continue;
+        if (menu_is_active($url)) {
+            $root = $m;
+            $visited = [];
+            while ((int)$root['tm_parent_id'] !== 0) {
+                $pid = (int)$root['tm_parent_id'];
+                if (isset($visited[$pid]) || !isset($menuById[$pid])) break;
+                $visited[$pid] = true;
+                $root = $menuById[$pid];
+            }
+            $rootName = strtolower(trim((string)$root['tm_nama']));
+            $rootUrl  = strtolower(trim((string)$root['tm_url'], " \t\n\r\0\x0B/"));
+
+            if ($rootUrl === 'dashboard' || $rootUrl === 'pages') {
+                return 'beranda';
+            }
+            if (strpos($rootName, 'dtsen') !== false || strpos($rootUrl, 'dtsen') !== false || strpos($rootName, 'kemiskinan') !== false) {
+                return 'dtsen';
+            }
+            if (strpos($rootName, 'bansos') !== false || strpos($rootName, 'bantuan') !== false || strpos($rootName, 'verval') !== false || strpos($rootName, 'verivali') !== false) {
+                return 'bansos';
+            }
+            if (strpos($rootName, 'pbi') !== false || strpos($rootUrl, 'pbi') !== false) {
+                return 'pbi';
+            }
+            return 'akun';
+        }
     }
 
     return '';

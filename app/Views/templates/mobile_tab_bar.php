@@ -63,9 +63,12 @@ foreach ($dtsenDirect as $dItem) {
     if ($dItem['tm_url'] === '#' || empty($dItem['tm_url'])) {
         $sub = $filterAccess(menu_child($dItem['tm_id']));
         if (stripos($dItem['tm_nama'], 'banpang') !== false) {
-            $banpangItems = $sub;
+            $banpangItems = array_merge($banpangItems, $sub);
         } elseif (stripos($dItem['tm_nama'], 'monitoring') !== false) {
-            $monitoringItems = $sub;
+            $monitoringItems = array_merge($monitoringItems, $sub);
+        } else {
+            // Tangkap sub-grup baru di bawah DTSEN agar tidak hilang
+            $dtsenUtama = array_merge($dtsenUtama, $sub);
         }
     } else {
         $dtsenUtama[] = $dItem;
@@ -167,6 +170,120 @@ if (!empty($timelineItem)) {
 $artikelItem = $findMenuItem(['articles', 'artikel']);
 if (!empty($artikelItem)) {
     $infoItems[] = $artikelItem;
+}
+
+// =========================================================================
+// 🔄 CATCH-ALL DINAMIS: Tangkap otomatis setiap menu baru yang aktif
+// agar selalu tampil di Mobile Tab Bar tanpa perlu hardcode ulang.
+// =========================================================================
+$menuById = [];
+foreach ($allMenus as $m) {
+    $menuById[(int)$m['tm_id']] = $m;
+}
+
+$isMenuChainAllowed = function ($item) use ($menuById, $userRole) {
+    $curr = $item;
+    $visited = [];
+    while ($curr) {
+        $cid = (int)$curr['tm_id'];
+        if (isset($visited[$cid])) return false;
+        $visited[$cid] = true;
+
+        if ((int)$curr['tm_status'] !== 1 || (int)$curr['tm_grup_akses'] < (int)$userRole) {
+            return false;
+        }
+        $pid = (int)$curr['tm_parent_id'];
+        if ($pid === 0) return true;
+        $curr = $menuById[$pid] ?? null;
+    }
+    return false;
+};
+
+$collectLeafMenus = function ($parentId) use (&$collectLeafMenus, $filterAccess) {
+    $leaves = [];
+    $children = $filterAccess(menu_child($parentId));
+    foreach ($children as $ch) {
+        $url = trim((string)($ch['tm_url'] ?? ''));
+        if ($url === '' || $url === '#') {
+            $leaves = array_merge($leaves, $collectLeafMenus($ch['tm_id']));
+        } else {
+            $leaves[] = $ch;
+        }
+    }
+    return $leaves;
+};
+
+$renderedIds = [];
+$markRendered = function ($items) use (&$renderedIds) {
+    foreach ($items as $it) {
+        if (!empty($it['tm_id'])) {
+            $renderedIds[(int)$it['tm_id']] = true;
+        }
+    }
+};
+
+$markRendered($dtsenUtama);
+$markRendered($banpangItems);
+$markRendered($monitoringItems);
+$markRendered($kemiskinanItems);
+$markRendered($bansosItems);
+$markRendered($vervalItems);
+$markRendered($pbiItems);
+$markRendered($infoItems);
+$markRendered($adminItems);
+
+// Tandai menu Beranda (sudah menjadi tombol tab utama #1)
+foreach ($allMenus as $m) {
+    $u = strtolower(trim((string)($m['tm_url'] ?? ''), " \t\n\r\0\x0B/"));
+    if ($u === 'dashboard' || $u === 'pages') {
+        $renderedIds[(int)$m['tm_id']] = true;
+    }
+}
+
+$knownParentIds = array_filter([
+    $dtsenId, $kemiskinanId, $bansosId, $vervalId, $pbiId, $settingsId
+]);
+
+$extraStandaloneMenus = [];
+$extraMenuGroups = [];
+
+// 1. Tangkap menu level-1 mandiri baru & grup menu baru
+foreach ($allMenus as $m) {
+    if ((int)$m['tm_parent_id'] !== 0) continue;
+    if ((int)$m['tm_status'] !== 1 || (int)$m['tm_grup_akses'] < (int)$userRole) continue;
+    $mid = (int)$m['tm_id'];
+    $url = trim((string)($m['tm_url'] ?? ''));
+    if ($url === 'pembaruan-keluarga/pemulihan') continue;
+
+    if ($url !== '' && $url !== '#') {
+        if (!isset($renderedIds[$mid])) {
+            $extraStandaloneMenus[] = $m;
+            $renderedIds[$mid] = true;
+        }
+    } elseif (!in_array($mid, $knownParentIds, true)) {
+        $leaves = array_values(array_filter($collectLeafMenus($mid), function ($leaf) use ($renderedIds) {
+            return !isset($renderedIds[(int)$leaf['tm_id']]);
+        }));
+        if (!empty($leaves)) {
+            $extraMenuGroups[] = [
+                'title' => strtoupper(trim((string)$m['tm_nama'])),
+                'items' => $leaves,
+            ];
+            $markRendered($leaves);
+        }
+    }
+}
+
+// 2. Jaring pengaman akhir: leaf menu aktif lain yang belum masuk sheet manapun
+foreach ($allMenus as $m) {
+    $mid = (int)$m['tm_id'];
+    $url = trim((string)($m['tm_url'] ?? ''));
+    if ($url === '' || $url === '#' || $url === 'pembaruan-keluarga/pemulihan') continue;
+    if (isset($renderedIds[$mid])) continue;
+    if (!$isMenuChainAllowed($m)) continue;
+
+    $extraStandaloneMenus[] = $m;
+    $renderedIds[$mid] = true;
 }
 ?>
 
@@ -322,6 +439,22 @@ if (!empty($artikelItem)) {
                 Profil
             </a>
         </div>
+
+        <?php if (!empty($extraStandaloneMenus)) : ?>
+            <div class="mobile-section-badge">LAYANAN & MENU LAINNYA</div>
+            <div class="mobile-menu-grid">
+                <?php foreach ($extraStandaloneMenus as $item) echo $renderCard($item); ?>
+            </div>
+        <?php endif; ?>
+
+        <?php if (!empty($extraMenuGroups)) : ?>
+            <?php foreach ($extraMenuGroups as $grp) : ?>
+                <div class="mobile-section-badge"><?= esc($grp['title']); ?></div>
+                <div class="mobile-menu-grid">
+                    <?php foreach ($grp['items'] as $item) echo $renderCard($item); ?>
+                </div>
+            <?php endforeach; ?>
+        <?php endif; ?>
 
         <div class="mobile-section-badge">INFORMASI & DOKUMENTASI</div>
         <div class="mobile-menu-grid">

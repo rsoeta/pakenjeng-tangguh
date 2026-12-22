@@ -311,6 +311,30 @@ $routes->group('bpjstk', ['filter' => 'authfilterdtks', 'menufilterdtks'], funct
 	$routes->post('rollback', 'Dtsen\Bpjstk::rollback'); // 🚀 Tambahkan rute rollback ini
 });
 
+// ==========================================
+// ✍️ MODUL TANDA TERIMA HONOR (FORM 900 KEU)
+// ==========================================
+$routes->group('tanda-terima-honor', ['filter' => ['authfilterdtks', 'menufilterdtks']], function ($routes) {
+	$routes->get('/', 'Dtsen\TandaTerimaHonor::index');
+	$routes->post('periode/save', 'Dtsen\TandaTerimaHonor::savePeriode');
+	$routes->post('periode/delete', 'Dtsen\TandaTerimaHonor::deletePeriode');
+	$routes->post('periode/status', 'Dtsen\TandaTerimaHonor::updateStatusPeriode');
+	$routes->post('komponen/save', 'Dtsen\TandaTerimaHonor::saveKomponen');
+	$routes->post('komponen/delete', 'Dtsen\TandaTerimaHonor::deleteKomponen');
+	$routes->get('penerima/list/(:num)', 'Dtsen\TandaTerimaHonor::getPenerimaList/$1');
+	$routes->get('penerima/users/(:num)', 'Dtsen\TandaTerimaHonor::getEligibleUsers/$1');
+	$routes->post('penerima/save-eligible', 'Dtsen\TandaTerimaHonor::saveEligibleUsers');
+	$routes->post('penerima/save-nominal', 'Dtsen\TandaTerimaHonor::saveNominal');
+	$routes->post('penerima/import-excel', 'Dtsen\TandaTerimaHonor::importExcel');
+	$routes->post('penerima/distribusi', 'Dtsen\TandaTerimaHonor::saveDistribusi');
+	$routes->post('penerima/rollback-ttd', 'Dtsen\TandaTerimaHonor::rollbackTtd');
+	$routes->post('penerima/rollback-distribusi', 'Dtsen\TandaTerimaHonor::rollbackDistribusi');
+	$routes->get('export-excel/(:num)', 'Dtsen\TandaTerimaHonor::exportExcel/$1');
+	$routes->get('cetak-spj/(:num)', 'Dtsen\TandaTerimaHonor::cetakSpj/$1');
+	$routes->post('submit-ttd', 'Dtsen\TandaTerimaHonor::submitTtd');
+	$routes->get('my-data', 'Dtsen\TandaTerimaHonor::getMyHonorData');
+});
+
 // ========================================================
 // 📊 SENSUS EKONOMI 2026 (PENCARIAN KELUARGA STRICT)
 // ========================================================

@@ -44,7 +44,8 @@ class MenuFilterDtks implements FilterInterface
                 'usulan-bansos',
                 'dokumentasi',
                 'dtsen-se',
-                'bansos'
+                'bansos',
+                'tanda-terima-honor'
             ];
 
             if (in_array($seg1, $restrictedPrefixes) && $roleId > 4) {
