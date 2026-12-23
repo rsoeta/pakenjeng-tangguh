@@ -114,28 +114,61 @@ export class VerifikasiSalurFiller {
     return page;
   }
 
-  async dismissCaptchaReloadDialog(page) {
+  async focusCaptchaInput(page) {
+    // STRICT: Hanya menggulir, memfokuskan kursor, & menyeleksi teks lama agar operator mudah mengetik ulang.
+    // TIDAK pernah membaca, menghitung, atau mengisi nilai Captcha maupun menekan tombol Cari.
     try {
-      const dlg = page
-        .locator('.MuiDialog-root')
-        .filter({ hasText: /muat ulang captcha|Kode:\s*222/i })
-        .last();
-      if (await dlg.isVisible().catch(() => false)) {
-        const tutupBtn = dlg.locator('button:has-text("Tutup")').last();
-        if (await tutupBtn.isVisible().catch(() => false)) {
-          await tutupBtn.click({ timeout: 2000 }).catch(async () => {
-            await tutupBtn.click({ force: true, timeout: 1500 }).catch(async () => {
-              if (typeof tutupBtn.evaluate === 'function') {
-                await tutupBtn.evaluate((el) => el.click()).catch(() => {});
-              }
-            });
-          });
-          await page.waitForTimeout(150);
-          return true;
+      const captchaInput = page.locator('.MuiTextField-root input').last();
+      if (await captchaInput.isVisible().catch(() => false)) {
+        await captchaInput.scrollIntoViewIfNeeded().catch(() => {});
+        if (typeof captchaInput.focus === 'function') {
+          await captchaInput.focus().catch(() => {});
         }
+        if (typeof captchaInput.evaluate === 'function') {
+          await captchaInput.evaluate((el) => {
+            if (el && typeof el.select === 'function') el.select();
+          }).catch(() => {});
+        }
+        return true;
       }
     } catch {
-      // Abaikan jika tidak ada dialog Kode: 222
+      // Abaikan jika input Captcha tidak ditemukan
+    }
+    return false;
+  }
+
+  async dismissCaptchaReloadDialog(page) {
+    try {
+      const dialogs = page.locator('.MuiDialog-root');
+      const dCount = typeof dialogs?.count === 'function' ? await dialogs.count().catch(() => 0) : 0;
+      const captchaRe = /captcha|Kode:\s*222|Peringatan|tidak\s+sesuai|tidak\s+valid|\bsalah\b/i;
+      const skipRe = /Verifikasi Transaksi Salur Bansos|Ya,\s*lanjutkan/i;
+
+      for (let i = dCount - 1; i >= 0; i--) {
+        const dlg = dialogs.nth(i);
+        if (!(await dlg.isVisible().catch(() => false))) continue;
+        const txt = (await dlg.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+        if (!txt || skipRe.test(txt) || !captchaRe.test(txt)) continue;
+
+        const tutupBtn = dlg.locator('button:has-text("Tutup")').last();
+        if (!(await tutupBtn.isVisible().catch(() => false))) continue;
+
+        await tutupBtn.click({ timeout: 2000 }).catch(async () => {
+          await tutupBtn.click({ force: true, timeout: 1500 }).catch(async () => {
+            if (typeof tutupBtn.evaluate === 'function') {
+              await tutupBtn.evaluate((el) => el.click()).catch(() => {});
+            }
+          });
+        });
+        await page.waitForTimeout(150);
+        await this.focusCaptchaInput(page);
+        logInfo(
+          '[Verifikasi Salur] Alert Captcha/Peringatan ditutup otomatis — kursor diarahkan kembali ke kolom Kode Captcha.'
+        );
+        return true;
+      }
+    } catch {
+      // Abaikan jika tidak ada dialog Captcha/Peringatan
     }
     return false;
   }
@@ -186,20 +219,39 @@ export class VerifikasiSalurFiller {
   async prepareSearchForm(page, { nama = '', nik = '', program = '', tahap = '' } = {}) {
     await this.closeResponseDialogs(page).catch(() => {});
 
-    // Klik Reset jika terlihat & aktif agar tab hasil batch sebelumnya bersih
+    // Catat signature hasil lama sebelum Reset agar waitForSearchTableReady bisa menolak data stale
+    const prevRows = await this.extractTableRows(page).catch(() => []);
+    const prevSignature = buildPageSignature(prevRows);
+
+    // Klik Reset secara tegas agar riwayat pencarian sebelumnya benar-benar bersih
+    let tabsCleared = !(await this.isResultTabsVisible(page));
     try {
       const resetBtn = page.locator('button:has-text("Reset")').first();
       if (
         (await resetBtn.isVisible().catch(() => false)) &&
         !(await resetBtn.isDisabled().catch(() => true))
       ) {
-        await resetBtn.click().catch(() => {});
-        const resetDeadline = Date.now() + 2500;
+        if (typeof resetBtn.scrollIntoViewIfNeeded === 'function') {
+          await resetBtn.scrollIntoViewIfNeeded().catch(() => {});
+        }
+        await resetBtn.click({ timeout: 2500 }).catch(async () => {
+          await resetBtn.click({ force: true, timeout: 1500 }).catch(() => {});
+        });
+        const resetDeadline = Date.now() + 3500;
         while (Date.now() < resetDeadline) {
-          if (!(await this.isResultTabsVisible(page))) break;
+          const tabsVis = await this.isResultTabsVisible(page);
+          if (!tabsVis) {
+            tabsCleared = true;
+            break;
+          }
+          const curRows = await this.extractTableRows(page).catch(() => []);
+          if (curRows.length === 0) {
+            break;
+          }
           await page.waitForTimeout(200);
         }
-        await page.waitForTimeout(300);
+        tabsCleared = !(await this.isResultTabsVisible(page));
+        await page.waitForTimeout(250);
       }
     } catch {
       // Abaikan jika tombol Reset tidak tersedia
@@ -328,18 +380,7 @@ export class VerifikasiSalurFiller {
     );
 
     // Gulir dan arahkan fokus kursor ke kolom input Captcha agar operator langsung mengetik
-    // (STRICT: TANPA membaca, menghitung, mengisi Captcha, atau menekan tombol Cari)
-    try {
-      const captchaInput = page.locator('.MuiTextField-root input').last();
-      if (await captchaInput.isVisible().catch(() => false)) {
-        await captchaInput.scrollIntoViewIfNeeded().catch(() => {});
-        if (typeof captchaInput.focus === 'function') {
-          await captchaInput.focus().catch(() => {});
-        }
-      }
-    } catch {
-      // Abaikan
-    }
+    await this.focusCaptchaInput(page);
 
     return {
       filled: {
@@ -352,16 +393,23 @@ export class VerifikasiSalurFiller {
         bansosPicked,
         periodePicked,
       },
+      prevSignature,
+      tabsCleared,
     };
   }
 
   /**
    * Human-in-the-Loop Captcha: TIDAK membaca, menghitung, atau mengisi Captcha.
-   * Hanya menunggu operator memilih filter, menyelesaikan Captcha, dan menekan Cari di Edge.
+   * Hanya menunggu operator menyelesaikan Captcha dan menekan Cari di Edge.
    */
-  async waitForSearchTableReady(page, maxWaitMs = 300000, promptMessage = '') {
+  async waitForSearchTableReady(
+    page,
+    maxWaitMs = 300000,
+    promptMessage = '',
+    { expectFreshSearch = false, prevSignature = '', expectedNikPrefix12 = '' } = {}
+  ) {
     await this.dismissCaptchaReloadDialog(page);
-    if (await this.isResultTabsVisible(page)) {
+    if (!expectFreshSearch && (await this.isResultTabsVisible(page))) {
       return true;
     }
 
@@ -370,18 +418,67 @@ export class VerifikasiSalurFiller {
         '[Verifikasi Salur] Menunggu operator memilih filter (Bansos/Periode), mengisi Captcha, lalu klik Cari di browser Edge...'
     );
 
+    const waitUntilLoaded = async () => {
+      const loadDeadline = Date.now() + 5000;
+      while (Date.now() < loadDeadline) {
+        if (!(await this.isTableLoading(page))) break;
+        await page.waitForTimeout(200);
+      }
+    };
+
     const deadline = Date.now() + Math.max(5000, maxWaitMs);
+    let sawTabsHidden = !expectFreshSearch || !(await this.isResultTabsVisible(page));
+    let sawLoading = false;
+
     while (Date.now() < deadline) {
       if (isLoginRedirectUrl(page)) {
         throw new Error('SIKS-NG redirect ke halaman login. Silakan login ulang di browser Edge.');
       }
-      await this.dismissCaptchaReloadDialog(page);
-      if (await this.isResultTabsVisible(page)) {
+
+      const dismissed = await this.dismissCaptchaReloadDialog(page);
+      if (dismissed) {
+        await page.waitForTimeout(250);
+        continue;
+      }
+
+      const tabsVis = await this.isResultTabsVisible(page);
+      if (!tabsVis) {
+        sawTabsHidden = true;
+        await page.waitForTimeout(400);
+        continue;
+      }
+
+      const loading = await this.isTableLoading(page);
+      if (loading) {
+        sawLoading = true;
+        await page.waitForTimeout(300);
+        continue;
+      }
+
+      if (!expectFreshSearch || sawTabsHidden || sawLoading) {
         logInfo('[Verifikasi Salur] Tabel hasil SIKS-NG terdeteksi. Melanjutkan proses otomatis...');
-        await page.waitForTimeout(600);
+        await waitUntilLoaded();
+        await page.waitForTimeout(250);
         return true;
       }
-      await page.waitForTimeout(1000);
+
+      // Tabs belum sempat hilang setelah Reset -> pastikan isi baris benar-benar baru (bukan stale!)
+      const curRows = await this.extractTableRows(page).catch(() => []);
+      if (curRows.length > 0) {
+        const nikMatch =
+          Boolean(expectedNikPrefix12) &&
+          curRows.some((r) => r.nikPrefix12 === expectedNikPrefix12);
+        const sigChanged =
+          Boolean(prevSignature) && buildPageSignature(curRows) !== prevSignature;
+        if (nikMatch || sigChanged) {
+          logInfo('[Verifikasi Salur] Tabel hasil pencarian baru SIKS-NG terdeteksi. Melanjutkan proses otomatis...');
+          await waitUntilLoaded();
+          await page.waitForTimeout(200);
+          return true;
+        }
+      }
+
+      await page.waitForTimeout(400);
     }
 
     throw new Error('Waktu tunggu hasil pencarian (Captcha oleh operator) habis.');

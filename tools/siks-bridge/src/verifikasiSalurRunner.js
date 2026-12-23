@@ -530,7 +530,7 @@ async function main() {
         `[Verifikasi Salur] ${batchTag} Menyiapkan filter: ${targetDesc} | Bansos=${batch.program || '-'} | Tahap=${batch.tahap || '-'}`
       );
 
-      await filler.prepareSearchForm(siksPage, {
+      const prep = await filler.prepareSearchForm(siksPage, {
         nama: batch.kind === 'name_token' ? batch.query : '',
         nik: isNikBatch ? batch.query : '',
         program: batch.program,
@@ -538,7 +538,11 @@ async function main() {
       });
 
       const promptMsg = `[Verifikasi Salur] Menunggu operator ${batchTag} (${targetDesc} | ${batch.program || '-'}): silakan isi Captcha & klik Cari di browser Edge!`;
-      await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000, promptMsg);
+      await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000, promptMsg, {
+        expectFreshSearch: !prep?.tabsCleared,
+        prevSignature: prep?.prevSignature || '',
+        expectedNikPrefix12: isNikBatch ? String(batch.query || '').slice(0, 12) : '',
+      });
 
       const scanOpts = { batchTargetIds, skipMaximize: isNikBatch };
       await scanPendingVerificationTab(`${batchTag} Pass 1`, scanOpts);

@@ -823,3 +823,89 @@ test('VerifikasiSalurFiller.closeResponseDialogs menutup dialog bertumpuk dan fa
   assert.equal(normalAttempts, 1);
   assert.equal(forceAttempts, 1);
 });
+
+test('VerifikasiSalurFiller.dismissCaptchaReloadDialog menutup alert salah Captcha dan memfokuskan ulang kolom Captcha', async () => {
+  const filler = new VerifikasiSalurFiller();
+  let dialogOpen = true;
+  const events = [];
+
+  const tutupBtn = {
+    isVisible: async () => dialogOpen,
+    click: async () => {
+      events.push('click:Tutup');
+      dialogOpen = false;
+    },
+    last: () => tutupBtn,
+  };
+
+  const dlgNode = {
+    isVisible: async () => dialogOpen,
+    innerText: async () => 'report_problem Peringatan Captcha tidak sesuai, silakan coba lagi Tutup',
+    locator: (sel) => (sel === 'button:has-text("Tutup")' ? tutupBtn : { isVisible: async () => false, last: () => ({ isVisible: async () => false }) }),
+  };
+
+  const captchaInput = {
+    isVisible: async () => true,
+    scrollIntoViewIfNeeded: async () => { events.push('scroll:captcha'); },
+    focus: async () => { events.push('focus:captcha'); },
+    evaluate: async () => { events.push('select:captcha'); },
+    last: () => captchaInput,
+  };
+
+  const page = {
+    waitForTimeout: async () => {},
+    locator: (sel) => {
+      if (sel === '.MuiDialog-root') {
+        return { count: async () => (dialogOpen ? 1 : 0), nth: () => dlgNode };
+      }
+      if (sel === '.MuiTextField-root input') {
+        return captchaInput;
+      }
+      return { count: async () => 0, isVisible: async () => false };
+    },
+  };
+
+  const closed = await filler.dismissCaptchaReloadDialog(page);
+  assert.equal(closed, true);
+  assert.equal(dialogOpen, false);
+  assert.ok(events.includes('click:Tutup'));
+  assert.ok(events.includes('focus:captcha'));
+  assert.ok(events.includes('select:captcha'));
+});
+
+test('VerifikasiSalurFiller.waitForSearchTableReady menolak hasil stale saat expectFreshSearch true dan menutup salah Captcha', async () => {
+  const filler = new VerifikasiSalurFiller();
+  const staleRows = [{ nikPrefix12: '320533010101', nama: 'LAMA', periode: 'SEMBAKO OKT - DES 2026' }];
+  const freshRows = [{ nikPrefix12: '320533999999', nama: 'BARU', periode: 'SEMBAKO OKT - DES 2026' }];
+  const prevSig = buildPageSignature(staleRows);
+
+  let step = 0;
+  let dismissedCount = 0;
+
+  filler.isResultTabsVisible = async () => true;
+  filler.isTableLoading = async () => false;
+  filler.dismissCaptchaReloadDialog = async () => {
+    step += 1;
+    if (step === 2) {
+      dismissedCount += 1;
+      return true;
+    }
+    return false;
+  };
+  filler.extractTableRows = async () => (step < 3 ? staleRows : freshRows);
+
+  const page = {
+    url: () => 'https://siks.kemensos.go.id/verifikasi-transaksi-sudah-salur-bansos',
+    waitForTimeout: async () => {},
+  };
+
+  const ok = await filler.waitForSearchTableReady(page, 5000, 'Tunggu hasil baru', {
+    expectFreshSearch: true,
+    prevSignature: prevSig,
+    expectedNikPrefix12: '320533999999',
+  });
+
+  assert.equal(ok, true);
+  assert.equal(dismissedCount, 1);
+  assert.ok(step >= 3);
+});
