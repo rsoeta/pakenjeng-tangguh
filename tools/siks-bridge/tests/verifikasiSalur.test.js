@@ -240,3 +240,109 @@ test('applyLogLineToProgress melacak baris log Verifikasi Salur dan status jeda 
   assert.equal(prog.completed, 2);
   assert.equal(prog.remaining, 1);
 });
+
+test('VerifikasiSalurFiller.extractTableRows membaca MUI DataGrid v6 role="gridcell" dan fallback rawText saat cCount < 3', async () => {
+  const filler = new VerifikasiSalurFiller();
+
+  const headerTexts = ['NIK', 'NAMA', 'KELURAHAN', 'ALAMAT', 'RW', 'RT', 'BANSOS PKH', 'BANSOS SEMBAKO', 'PERIODE', 'AKSI'];
+  const gridCells = [
+    '320533460455****** content_copy',
+    'OON',
+    'Pasirlangu',
+    'KP. NAGRAK',
+    '3',
+    '1',
+    'Ya',
+    'Tidak',
+    'PKH OKT - DES 2026',
+    'Verifikasi Data',
+  ];
+
+  const makeRow = (rawText, cellTexts, hasVerifBtn = true) => ({
+    isVisible: async () => true,
+    innerText: async () => rawText,
+    locator: (sel) => {
+      if (sel.includes('[role="gridcell"]') && sel.includes('.MuiDataGrid-cell')) {
+        return {
+          count: async () => cellTexts.length,
+          nth: (i) => ({ innerText: async () => cellTexts[i] || '' }),
+        };
+      }
+      if (sel === 'button:has-text("Verifikasi Data")') {
+        const b = { count: async () => (hasVerifBtn ? 1 : 0), first: () => b };
+        return b;
+      }
+      return { count: async () => 0, first: () => ({ count: async () => 0 }) };
+    },
+  });
+
+  const rowsData = [
+    makeRow(
+      '320533460455****** content_copy OON Pasirlangu KP. NAGRAK 3 1 Ya Tidak PKH OKT - DES 2026 Verifikasi Data',
+      gridCells,
+      true
+    ),
+    makeRow(
+      '320114680597****** content_copy ALFIAH Pasirlangu KP. MEKARWANGI 1 6 Tidak Ya SEMBAKO OKT - DES 2026 Verifikasi Data',
+      ['320114680597****** content_copy ALFIAH Pasirlangu KP. MEKARWANGI 1 6 Tidak Ya SEMBAKO OKT - DES 2026 Verifikasi Data'],
+      true
+    ),
+  ];
+
+  const page = {
+    locator: (sel) => {
+      if (sel === 'table thead th, [role="columnheader"]') {
+        return {
+          count: async () => headerTexts.length,
+          nth: (i) => ({ innerText: async () => headerTexts[i] }),
+        };
+      }
+      if (sel === 'table tbody tr, .MuiDataGrid-row, [role="row"]') {
+        return {
+          count: async () => rowsData.length,
+          nth: (i) => rowsData[i],
+        };
+      }
+      return { count: async () => 0 };
+    },
+  };
+
+  const rows = await filler.extractTableRows(page);
+  assert.equal(rows.length, 2);
+
+  // Row 1: MUI DataGrid v6 role="gridcell"
+  assert.equal(rows[0].nikPrefix12, '320533460455');
+  assert.equal(rows[0].nama, 'OON');
+  assert.equal(rows[0].pkhYa, true);
+  assert.equal(rows[0].sembakoYa, false);
+  assert.equal(rows[0].periode, 'PKH OKT - DES 2026');
+  assert.ok(rows[0].verifBtn);
+
+  // Row 2: rawText fallback when cCount < 3
+  assert.equal(rows[1].nikPrefix12, '320114680597');
+  assert.equal(rows[1].pkhYa, false);
+  assert.equal(rows[1].sembakoYa, true);
+  assert.equal(rows[1].periode, 'SEMBAKO OKT - DES 2026');
+  assert.ok(rows[1].verifBtn);
+});
+
+test('VerifikasiSalurFiller.waitForTableRowsLoaded menunggu polling async hingga baris muncul pada poll ke-3', async () => {
+  const filler = new VerifikasiSalurFiller();
+  let calls = 0;
+
+  filler.extractTableRows = async () => {
+    calls += 1;
+    if (calls < 3) return [];
+    return [{ nikPrefix12: '320533460455', nama: 'OON', pkhYa: true, sembakoYa: false, periode: 'PKH OKT - DES 2026' }];
+  };
+  filler.isTableLoading = async () => calls < 3;
+
+  const page = {
+    waitForTimeout: async () => {},
+  };
+
+  const rows = await filler.waitForTableRowsLoaded(page, 5000);
+  assert.equal(calls, 3);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].nama, 'OON');
+});

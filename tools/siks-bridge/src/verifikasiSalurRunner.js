@@ -54,6 +54,11 @@ async function main() {
     process.exit(0);
   }
 
+  const firstItem = items[0];
+  logInfo(
+    `[Verifikasi Salur] Sampel target SINDEN: ${String(firstItem.nik || '').slice(0, 12)} | ${firstItem.nama} | ${(firstItem.programs || []).join('+') || firstItem.jenis_bansos} | ${firstItem.tahap_salur || '-'}`
+  );
+
   const siksPage = await filler.ensurePage(context);
   await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
 
@@ -69,119 +74,157 @@ async function main() {
   let pageGuard = 0;
   while (remainingMap.size > 0 && pageGuard < 50) {
     pageGuard++;
-    const rows = await filler.extractTableRows(siksPage);
-    if (rows.length === 0) break;
-
+    await filler.resetTableVerticalScroll(siksPage);
+    const seenKeysOnPage = new Set();
+    let sampleLoggedOnPage = false;
     let handledInCurrentPage = false;
-    for (const row of rows) {
-      const matched = matchVerifikasiSalurRow(row, Array.from(remainingMap.values()));
-      if (!matched) continue;
+    let scrollGuard = 0;
 
-      const { item, program } = matched;
-      const maskedNik = maskKkForConsole(item.nik);
-      logInfo(`--- Cocok [${program}] ID #${item.id} | NIK ${maskedNik} | ${item.nama} ---`);
+    while (remainingMap.size > 0 && scrollGuard < 40) {
+      scrollGuard++;
+      const rows =
+        scrollGuard === 1
+          ? await filler.waitForTableRowsLoaded(siksPage, 12000)
+          : await filler.extractTableRows(siksPage);
+      if (rows.length === 0) {
+        if (scrollGuard === 1) {
+          logWarn(`[Verifikasi Salur] Pass 1 hal ${pageGuard}: 0 baris terbaca pada tabel Daftar Belum Verifikasi.`);
+        }
+        break;
+      }
 
-      try {
-        const res = await filler.verifyRowInModal(
-          siksPage,
-          row,
-          item,
-          program,
-          verifyModalMatchesItem,
-          { dryRun: config.dryRun }
+      for (const r of rows) {
+        seenKeysOnPage.add(`${r.nikPrefix12}|${r.nama}|${r.pkhYa ? 'P' : ''}${r.sembakoYa ? 'S' : ''}|${r.periode}`);
+      }
+      if (!sampleLoggedOnPage) {
+        const s = rows[0];
+        logInfo(
+          `[Verifikasi Salur] Pass 1 hal ${pageGuard}: terbaca ${rows.length} baris terlihat. Sampel: ${s.nikPrefix12} | ${s.nama} | PKH=${s.pkhYa ? 'Ya' : 'Tidak'} SEMBAKO=${s.sembakoYa ? 'Ya' : 'Tidak'} | ${s.periode}`
         );
+        sampleLoggedOnPage = true;
+      }
 
-        if (res.outcome === 'captcha_expired') {
-          logWarn('[Verifikasi Salur] Captcha kadaluarsa (Kode: 222). Menunggu operator isi ulang Captcha...');
-          await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
-          await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
-          handledInCurrentPage = true;
-          break;
-        }
+      for (const row of rows) {
+        const matched = matchVerifikasiSalurRow(row, Array.from(remainingMap.values()));
+        if (!matched) continue;
 
-        if (res.outcome === 'dry_run_ok') {
-          appendVerifikasiSalurCsv({
-            id: item.id,
-            nik: item.nik,
-            nama: item.nama,
+        const { item, program } = matched;
+        const maskedNik = maskKkForConsole(item.nik);
+        logInfo(`--- Cocok [${program}] ID #${item.id} | NIK ${maskedNik} | ${item.nama} ---`);
+
+        try {
+          const res = await filler.verifyRowInModal(
+            siksPage,
+            row,
+            item,
             program,
-            tahap_salur: item.tahap_salur,
-            mode: modeLabel,
-            status: 'dry_run_ok',
-            note: res.note,
-            screenshot: res.screenshot || '',
-          });
-          remainingMap.delete(item.id);
-          logInfo(`[DRY-RUN] Selesai aman untuk Verifikasi Salur #${item.id} (${maskedNik}).`);
-          continue;
-        }
+            verifyModalMatchesItem,
+            { dryRun: config.dryRun }
+          );
 
-        if (res.outcome === 'synced') {
-          await sinden.completeBansosKks(item.id, res.note, 'verified_form');
-          appendVerifikasiSalurCsv({
-            id: item.id,
-            nik: item.nik,
-            nama: item.nama,
-            program,
-            tahap_salur: item.tahap_salur,
-            mode: modeLabel,
-            status: 'synced',
-            note: res.note,
-            screenshot: res.screenshot || '',
-          });
-          remainingMap.delete(item.id);
-          logInfo(`Selesai Verifikasi Salur #${item.id} (${maskedNik}) status=synced | locked=true`);
-
-          if (res.needCaptchaReload) {
+          if (res.outcome === 'captcha_expired') {
+            logWarn('[Verifikasi Salur] Captcha kadaluarsa (Kode: 222). Menunggu operator isi ulang Captcha...');
             await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
             await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
+            handledInCurrentPage = true;
+            break;
           }
-          handledInCurrentPage = true;
-          break; // Re-scan halaman karena baris terverifikasi hilang dari tabel
-        }
 
-        if (res.outcome === 'mismatch') {
-          logWarn(`Lewati #${item.id} (${maskedNik}): ${res.note}`);
-          continue;
-        }
+          if (res.outcome === 'dry_run_ok') {
+            appendVerifikasiSalurCsv({
+              id: item.id,
+              nik: item.nik,
+              nama: item.nama,
+              program,
+              tahap_salur: item.tahap_salur,
+              mode: modeLabel,
+              status: 'dry_run_ok',
+              note: res.note,
+              screenshot: res.screenshot || '',
+            });
+            remainingMap.delete(item.id);
+            logInfo(`[DRY-RUN] Selesai aman untuk Verifikasi Salur #${item.id} (${maskedNik}).`);
+            continue;
+          }
 
-        // hold_manual / error
-        const noteMsg = res.note || 'Gagal memproses modal Verifikasi Data.';
-        if (!config.dryRun) {
-          await sinden.updateBansosKksStatus(item.id, 'hold_manual', noteMsg).catch(() => {});
+          if (res.outcome === 'synced') {
+            await sinden.completeBansosKks(item.id, res.note, 'verified_form');
+            appendVerifikasiSalurCsv({
+              id: item.id,
+              nik: item.nik,
+              nama: item.nama,
+              program,
+              tahap_salur: item.tahap_salur,
+              mode: modeLabel,
+              status: 'synced',
+              note: res.note,
+              screenshot: res.screenshot || '',
+            });
+            remainingMap.delete(item.id);
+            logInfo(`Selesai Verifikasi Salur #${item.id} (${maskedNik}) status=synced | locked=true`);
+
+            if (res.needCaptchaReload) {
+              await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
+              await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
+            }
+            handledInCurrentPage = true;
+            break; // Re-scan halaman karena baris terverifikasi hilang dari tabel
+          }
+
+          if (res.outcome === 'mismatch') {
+            logWarn(`Lewati #${item.id} (${maskedNik}): ${res.note}`);
+            continue;
+          }
+
+          // hold_manual / error
+          const noteMsg = res.note || 'Gagal memproses modal Verifikasi Data.';
+          if (!config.dryRun) {
+            await sinden.updateBansosKksStatus(item.id, 'hold_manual', noteMsg).catch(() => {});
+          }
+          appendVerifikasiSalurCsv({
+            id: item.id,
+            nik: item.nik,
+            nama: item.nama,
+            program,
+            tahap_salur: item.tahap_salur,
+            mode: modeLabel,
+            status: 'hold_manual',
+            note: noteMsg,
+            screenshot: res.screenshot || '',
+          });
+          remainingMap.delete(item.id);
+          logWarn(`Verifikasi Salur #${item.id} (${maskedNik}) ditandai hold_manual: ${noteMsg}`);
+        } catch (err) {
+          const humanMsg = formatHumanError(err.message || String(err));
+          if (!config.dryRun) {
+            await sinden.updateBansosKksStatus(item.id, 'error', humanMsg).catch(() => {});
+          }
+          appendVerifikasiSalurCsv({
+            id: item.id,
+            nik: item.nik,
+            nama: item.nama,
+            program,
+            tahap_salur: item.tahap_salur,
+            mode: modeLabel,
+            status: 'error',
+            note: humanMsg,
+            screenshot: '',
+          });
+          remainingMap.delete(item.id);
+          logError(`Verifikasi Salur #${item.id} (${maskedNik}) ditandai error: ${humanMsg}`);
         }
-        appendVerifikasiSalurCsv({
-          id: item.id,
-          nik: item.nik,
-          nama: item.nama,
-          program,
-          tahap_salur: item.tahap_salur,
-          mode: modeLabel,
-          status: 'hold_manual',
-          note: noteMsg,
-          screenshot: res.screenshot || '',
-        });
-        remainingMap.delete(item.id);
-        logWarn(`Verifikasi Salur #${item.id} (${maskedNik}) ditandai hold_manual: ${noteMsg}`);
-      } catch (err) {
-        const humanMsg = formatHumanError(err.message || String(err));
-        if (!config.dryRun) {
-          await sinden.updateBansosKksStatus(item.id, 'error', humanMsg).catch(() => {});
-        }
-        appendVerifikasiSalurCsv({
-          id: item.id,
-          nik: item.nik,
-          nama: item.nama,
-          program,
-          tahap_salur: item.tahap_salur,
-          mode: modeLabel,
-          status: 'error',
-          note: humanMsg,
-          screenshot: '',
-        });
-        remainingMap.delete(item.id);
-        logError(`Verifikasi Salur #${item.id} (${maskedNik}) ditandai error: ${humanMsg}`);
       }
+
+      if (handledInCurrentPage) {
+        break;
+      }
+
+      const scrolled = await filler.scrollTableVerticallyStep(siksPage);
+      if (!scrolled) break;
+    }
+
+    if (sampleLoggedOnPage && !handledInCurrentPage) {
+      logInfo(`[Verifikasi Salur] Pass 1 hal ${pageGuard} selesai: ${seenKeysOnPage.size} baris unik dipindai.`);
     }
 
     if (handledInCurrentPage) {
@@ -200,45 +243,79 @@ async function main() {
       let guard2 = 0;
       while (remainingMap.size > 0 && guard2 < 50) {
         guard2++;
-        const rows = await filler.extractTableRows(siksPage);
-        if (rows.length === 0) break;
+        await filler.resetTableVerticalScroll(siksPage);
+        const seenKeysPage2 = new Set();
+        let sampleLoggedPage2 = false;
+        let scrollGuard2 = 0;
 
-        for (const row of rows) {
-          const matched = matchVerifikasiSalurRow(row, Array.from(remainingMap.values()));
-          if (!matched) continue;
-
-          const { item, program } = matched;
-          const maskedNik = maskKkForConsole(item.nik);
-          const note = `Sudah terverifikasi di SIKS-NG (Tab Daftar Sudah Verifikasi - ${program}) — Otomatis dikunci.`;
-          if (config.dryRun) {
-            appendVerifikasiSalurCsv({
-              id: item.id,
-              nik: item.nik,
-              nama: item.nama,
-              program,
-              tahap_salur: item.tahap_salur,
-              mode: modeLabel,
-              status: 'dry_run_already_verified',
-              note,
-              screenshot: '',
-            });
-            logInfo(`[DRY-RUN] Selesai aman untuk Verifikasi Salur #${item.id} (${maskedNik}) [sudah ada di Daftar Sudah Verifikasi].`);
-          } else {
-            await sinden.completeBansosKks(item.id, note, 'already_verified');
-            appendVerifikasiSalurCsv({
-              id: item.id,
-              nik: item.nik,
-              nama: item.nama,
-              program,
-              tahap_salur: item.tahap_salur,
-              mode: modeLabel,
-              status: 'synced',
-              note,
-              screenshot: '',
-            });
-            logInfo(`Selesai Verifikasi Salur #${item.id} (${maskedNik}) status=synced | source=already_verified | locked=true`);
+        while (remainingMap.size > 0 && scrollGuard2 < 40) {
+          scrollGuard2++;
+          const rows =
+            scrollGuard2 === 1
+              ? await filler.waitForTableRowsLoaded(siksPage, 12000)
+              : await filler.extractTableRows(siksPage);
+          if (rows.length === 0) {
+            if (scrollGuard2 === 1) {
+              logWarn(`[Verifikasi Salur] Pass 2 hal ${guard2}: 0 baris terbaca pada tabel Daftar Sudah Verifikasi.`);
+            }
+            break;
           }
-          remainingMap.delete(item.id);
+
+          for (const r of rows) {
+            seenKeysPage2.add(`${r.nikPrefix12}|${r.nama}|${r.pkhYa ? 'P' : ''}${r.sembakoYa ? 'S' : ''}|${r.periode}`);
+          }
+          if (!sampleLoggedPage2) {
+            const s = rows[0];
+            logInfo(
+              `[Verifikasi Salur] Pass 2 hal ${guard2}: terbaca ${rows.length} baris terlihat. Sampel: ${s.nikPrefix12} | ${s.nama} | PKH=${s.pkhYa ? 'Ya' : 'Tidak'} SEMBAKO=${s.sembakoYa ? 'Ya' : 'Tidak'} | ${s.periode}`
+            );
+            sampleLoggedPage2 = true;
+          }
+
+          for (const row of rows) {
+            const matched = matchVerifikasiSalurRow(row, Array.from(remainingMap.values()));
+            if (!matched) continue;
+
+            const { item, program } = matched;
+            const maskedNik = maskKkForConsole(item.nik);
+            const note = `Sudah terverifikasi di SIKS-NG (Tab Daftar Sudah Verifikasi - ${program}) — Otomatis dikunci.`;
+            if (config.dryRun) {
+              appendVerifikasiSalurCsv({
+                id: item.id,
+                nik: item.nik,
+                nama: item.nama,
+                program,
+                tahap_salur: item.tahap_salur,
+                mode: modeLabel,
+                status: 'dry_run_already_verified',
+                note,
+                screenshot: '',
+              });
+              logInfo(`[DRY-RUN] Selesai aman untuk Verifikasi Salur #${item.id} (${maskedNik}) [sudah ada di Daftar Sudah Verifikasi].`);
+            } else {
+              await sinden.completeBansosKks(item.id, note, 'already_verified');
+              appendVerifikasiSalurCsv({
+                id: item.id,
+                nik: item.nik,
+                nama: item.nama,
+                program,
+                tahap_salur: item.tahap_salur,
+                mode: modeLabel,
+                status: 'synced',
+                note,
+                screenshot: '',
+              });
+              logInfo(`Selesai Verifikasi Salur #${item.id} (${maskedNik}) status=synced | source=already_verified | locked=true`);
+            }
+            remainingMap.delete(item.id);
+          }
+
+          const scrolled = await filler.scrollTableVerticallyStep(siksPage);
+          if (!scrolled) break;
+        }
+
+        if (sampleLoggedPage2) {
+          logInfo(`[Verifikasi Salur] Pass 2 hal ${guard2} selesai: ${seenKeysPage2.size} baris unik dipindai.`);
         }
 
         const moved = await filler.goToNextTablePage(siksPage);

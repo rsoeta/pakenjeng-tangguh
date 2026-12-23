@@ -207,6 +207,57 @@ export class VerifikasiSalurFiller {
     return true;
   }
 
+  async isTableLoading(page) {
+    try {
+      const spinners = page.locator('.MuiCircularProgress-root, .MuiLinearProgress-root');
+      const sCount = typeof spinners?.count === 'function' ? await spinners.count().catch(() => 0) : 0;
+      for (let i = 0; i < sCount; i++) {
+        if (await spinners.nth(i).isVisible().catch(() => false)) {
+          return true;
+        }
+      }
+
+      const overlays = page.locator('.MuiDataGrid-overlay');
+      const oCount = typeof overlays?.count === 'function' ? await overlays.count().catch(() => 0) : 0;
+      for (let i = 0; i < oCount; i++) {
+        const ov = overlays.nth(i);
+        if (!(await ov.isVisible().catch(() => false))) continue;
+        const txt = await ov.innerText().catch(() => '');
+        if (/loading|memuat/i.test(txt)) return true;
+      }
+    } catch {
+      // Abaikan jika pengecekan loading gagal
+    }
+    return false;
+  }
+
+  async waitForTableRowsLoaded(page, timeoutMs = 12000) {
+    const deadline = Date.now() + Math.max(1000, timeoutMs);
+    let idleSince = 0;
+
+    while (Date.now() < deadline) {
+      const rows = await this.extractTableRows(page);
+      if (rows.length > 0) {
+        return rows;
+      }
+
+      const loading = await this.isTableLoading(page);
+      if (loading) {
+        idleSince = 0;
+      } else {
+        if (!idleSince) {
+          idleSince = Date.now();
+        } else if (Date.now() - idleSince >= 2500) {
+          return [];
+        }
+      }
+
+      await page.waitForTimeout(350);
+    }
+
+    return await this.extractTableRows(page);
+  }
+
   async extractTableRows(page) {
     const idxMap = { nik: 0, nama: 1, pkh: 6, sembako: 7, periode: 8, aksi: 9 };
 
@@ -226,30 +277,69 @@ export class VerifikasiSalurFiller {
       // Gunakan indeks default sesuai dump VM179/VM445
     }
 
-    const trs = page.locator('table tbody tr, [role="rowgroup"] [role="row"]');
+    const trs = page.locator('table tbody tr, .MuiDataGrid-row, [role="row"]');
     const count = await trs.count().catch(() => 0);
     const rows = [];
 
     for (let i = 0; i < count; i++) {
       const tr = trs.nth(i);
+      if (typeof tr.isVisible === 'function' && !(await tr.isVisible().catch(() => false))) {
+        continue;
+      }
       const rawText = (await tr.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
       if (!rawText) continue;
       if (/^NIK\s+NAMA\s+KELURAHAN/i.test(rawText)) continue;
 
-      const cells = tr.locator('td, [role="cell"]');
+      const cells = tr.locator('td, [role="gridcell"], [role="cell"], .MuiDataGrid-cell');
       const cCount = await cells.count().catch(() => 0);
-      if (cCount < 3) continue;
 
-      const nikCell = cCount > idxMap.nik ? (await cells.nth(idxMap.nik).innerText().catch(() => '')).trim() : rawText;
-      const nama = cCount > idxMap.nama ? (await cells.nth(idxMap.nama).innerText().catch(() => '')).trim() : '';
-      const pkhTxt = cCount > idxMap.pkh ? (await cells.nth(idxMap.pkh).innerText().catch(() => '')).trim() : '';
-      const sembakoTxt = cCount > idxMap.sembako ? (await cells.nth(idxMap.sembako).innerText().catch(() => '')).trim() : '';
-      const periode = cCount > idxMap.periode ? (await cells.nth(idxMap.periode).innerText().catch(() => '')).trim() : '';
+      let nikCell = '';
+      let nama = '';
+      let pkhTxt = '';
+      let sembakoTxt = '';
+      let periode = '';
+
+      if (cCount >= 3) {
+        nikCell = cCount > idxMap.nik ? (await cells.nth(idxMap.nik).innerText().catch(() => '')).trim() : rawText;
+        nama = cCount > idxMap.nama ? (await cells.nth(idxMap.nama).innerText().catch(() => '')).trim() : '';
+        pkhTxt = cCount > idxMap.pkh ? (await cells.nth(idxMap.pkh).innerText().catch(() => '')).trim() : '';
+        sembakoTxt = cCount > idxMap.sembako ? (await cells.nth(idxMap.sembako).innerText().catch(() => '')).trim() : '';
+        periode = cCount > idxMap.periode ? (await cells.nth(idxMap.periode).innerText().catch(() => '')).trim() : '';
+      } else {
+        nikCell = rawText;
+        const yaTidakMatch = rawText.match(/\b(Ya|Tidak)\s+(Ya|Tidak)\b/i);
+        if (yaTidakMatch) {
+          pkhTxt = yaTidakMatch[1];
+          sembakoTxt = yaTidakMatch[2];
+        }
+        const periodeMatch = rawText.match(
+          /\b((?:PKH|SEMBAKO|BPNT)?\s*(?:JAN|FEB|MAR|APR|MEI|MAY|JUN|JUL|AGS|AGU|AUG|SEP|OKT|OCT|NOV|DES|DEC)\s*[-–]\s*(?:JAN|FEB|MAR|APR|MEI|MAY|JUN|JUL|AGS|AGU|AUG|SEP|OKT|OCT|NOV|DES|DEC)\s*\d{4}|(?:PKH|SEMBAKO|BPNT)?\s*TAHAP\s*\d+\s*(?:TAHUN\s*)?\d{4})/i
+        );
+        if (periodeMatch) {
+          periode = periodeMatch[1].trim();
+        }
+      }
 
       const prefixMatch =
         String(nikCell || '').match(/\b(\d{12})(?:\*+|\d{4})?/) ||
         String(rawText || '').match(/\b(\d{12})(?:\*+|\d{4})?/);
       if (!prefixMatch) continue;
+
+      if (!pkhTxt && !sembakoTxt) {
+        const yaTidakFallback = rawText.match(/\b(Ya|Tidak)\s+(Ya|Tidak)\b/i);
+        if (yaTidakFallback) {
+          pkhTxt = yaTidakFallback[1];
+          sembakoTxt = yaTidakFallback[2];
+        }
+      }
+      if (!periode) {
+        const periodeFallback = rawText.match(
+          /\b((?:PKH|SEMBAKO|BPNT)?\s*(?:JAN|FEB|MAR|APR|MEI|MAY|JUN|JUL|AGS|AGU|AUG|SEP|OKT|OCT|NOV|DES|DEC)\s*[-–]\s*(?:JAN|FEB|MAR|APR|MEI|MAY|JUN|JUL|AGS|AGU|AUG|SEP|OKT|OCT|NOV|DES|DEC)\s*\d{4}|(?:PKH|SEMBAKO|BPNT)?\s*TAHAP\s*\d+\s*(?:TAHUN\s*)?\d{4})/i
+        );
+        if (periodeFallback) {
+          periode = periodeFallback[1].trim();
+        }
+      }
 
       const verifBtn = tr.locator('button:has-text("Verifikasi Data")').first();
       const hasVerifBtn = (await verifBtn.count().catch(() => 0)) > 0;
@@ -426,16 +516,63 @@ export class VerifikasiSalurFiller {
     };
   }
 
+  async resetTableVerticalScroll(page) {
+    if (typeof page?.evaluate !== 'function') return;
+    await page
+      .evaluate(() => {
+        const scrollers = document.querySelectorAll('.MuiDataGrid-virtualScroller, .MuiTableContainer-root');
+        for (const el of scrollers) {
+          if (el && el.scrollTop > 0) {
+            el.scrollTop = 0;
+          }
+        }
+      })
+      .catch(() => {});
+    await page.waitForTimeout(250);
+  }
+
+  async scrollTableVerticallyStep(page) {
+    if (typeof page?.evaluate !== 'function') return false;
+    const moved = await page
+      .evaluate(() => {
+        const scrollers = [...document.querySelectorAll('.MuiDataGrid-virtualScroller, .MuiTableContainer-root')];
+        let anyMoved = false;
+        for (const el of scrollers) {
+          if (!el || el.clientHeight <= 0 || el.scrollHeight <= el.clientHeight + 4) continue;
+          const prev = el.scrollTop;
+          const step = Math.max(250, Math.floor(el.clientHeight * 0.8));
+          const next = Math.min(el.scrollHeight - el.clientHeight, prev + step);
+          if (next > prev + 2) {
+            el.scrollTop = next;
+            anyMoved = true;
+          }
+        }
+        return anyMoved;
+      })
+      .catch(() => false);
+    if (moved) {
+      await page.waitForTimeout(450);
+    }
+    return Boolean(moved);
+  }
+
   async goToNextTablePage(page) {
     try {
-      const nextBtn = page
-        .locator('button[aria-label*="next" i], button[title*="next" i], .MuiTablePagination-actions button:last-child')
-        .first();
-      if (!(await nextBtn.isVisible().catch(() => false))) return false;
-      if (await nextBtn.isDisabled().catch(() => true)) return false;
-      await nextBtn.click();
-      await page.waitForTimeout(800);
-      return true;
+      const candidates = page.locator(
+        '.MuiTablePagination-actions button:last-child, button[aria-label*="next" i], button[aria-label*="selanjutnya" i], button[title*="next" i]'
+      );
+      const count = typeof candidates?.count === 'function' ? await candidates.count().catch(() => 0) : 0;
+      for (let i = 0; i < count; i++) {
+        const btn = candidates.nth(i);
+        if (!(await btn.isVisible().catch(() => false))) continue;
+        if (await btn.isDisabled().catch(() => true)) continue;
+        await btn.click();
+        await page.waitForTimeout(500);
+        await this.resetTableVerticalScroll(page);
+        await this.waitForTableRowsLoaded(page, 8000);
+        return true;
+      }
+      return false;
     } catch {
       return false;
     }
