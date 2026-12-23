@@ -737,6 +737,7 @@ test('VerifikasiSalurFiller.prepareSearchForm mereset, mengisi Nama/NIK + Bansos
         const ci = {
           isVisible: async () => true,
           scrollIntoViewIfNeeded: async () => { events.push('scroll:captchaArea'); },
+          focus: async () => { events.push('focus:captchaInput'); },
           fill: async () => { throw new Error('DILARANG mengisi Captcha!'); },
           last: () => ci,
         };
@@ -767,6 +768,7 @@ test('VerifikasiSalurFiller.prepareSearchForm mereset, mengisi Nama/NIK + Bansos
   assert.ok(events.includes('pick:SEMBAKO'));
   assert.ok(events.includes('pick:SEMBAKO OKT - DES 2026'));
   assert.ok(events.includes('scroll:captchaArea'));
+  assert.ok(events.includes('focus:captchaInput'));
 });
 
 test('parseConfig mengenali --search-mode=hybrid|nik|table dan --check-already-verified', () => {

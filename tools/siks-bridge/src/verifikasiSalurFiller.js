@@ -327,11 +327,15 @@ export class VerifikasiSalurFiller {
       `[Verifikasi Salur] Status pengisian filter SIKS-NG: Nama=${namaOk ? (nama ? `"${nama}"` : '(kosong)') : 'GAGAL'} | NIK=${nikOk ? (nik ? '(terisi)' : '(kosong)') : 'GAGAL'} | Bansos=${bansosPicked || (progUpper ? 'GAGAL' : '-')} | Periode=${periodePicked || (tahap ? 'GAGAL' : '-')}`
     );
 
-    // Gulir area form Captcha agar terlihat oleh operator (TANPA membaca/mengisi/mengklik Cari)
+    // Gulir dan arahkan fokus kursor ke kolom input Captcha agar operator langsung mengetik
+    // (STRICT: TANPA membaca, menghitung, mengisi Captcha, atau menekan tombol Cari)
     try {
       const captchaInput = page.locator('.MuiTextField-root input').last();
       if (await captchaInput.isVisible().catch(() => false)) {
         await captchaInput.scrollIntoViewIfNeeded().catch(() => {});
+        if (typeof captchaInput.focus === 'function') {
+          await captchaInput.focus().catch(() => {});
+        }
       }
     } catch {
       // Abaikan
