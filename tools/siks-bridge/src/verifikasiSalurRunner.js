@@ -89,6 +89,8 @@ async function main() {
       if (rows.length === 0) {
         if (scrollGuard === 1) {
           logWarn(`[Verifikasi Salur] Pass 1 hal ${pageGuard}: 0 baris terbaca pada tabel Daftar Belum Verifikasi.`);
+          const diag = await filler.diagnoseEmptyTable(siksPage);
+          logWarn(`[Verifikasi Salur] Diagnostik DOM Pass 1: ${JSON.stringify(diag)}`);
         }
         break;
       }
@@ -239,7 +241,10 @@ async function main() {
   if (remainingMap.size > 0) {
     logInfo(`[Verifikasi Salur] Pass 2: Memindai tab Daftar Sudah Verifikasi (sisa ${remainingMap.size} data)...`);
     const switched = await filler.switchTab(siksPage, 'Daftar Sudah Verifikasi');
-    if (switched) {
+    if (!switched) {
+      const diag = await filler.diagnoseEmptyTable(siksPage);
+      logWarn(`[Verifikasi Salur] Tab Daftar Sudah Verifikasi tidak ditemukan/tersembunyi. Diagnostik DOM: ${JSON.stringify(diag)}`);
+    } else {
       let guard2 = 0;
       while (remainingMap.size > 0 && guard2 < 50) {
         guard2++;
@@ -257,6 +262,8 @@ async function main() {
           if (rows.length === 0) {
             if (scrollGuard2 === 1) {
               logWarn(`[Verifikasi Salur] Pass 2 hal ${guard2}: 0 baris terbaca pada tabel Daftar Sudah Verifikasi.`);
+              const diag = await filler.diagnoseEmptyTable(siksPage);
+              logWarn(`[Verifikasi Salur] Diagnostik DOM Pass 2: ${JSON.stringify(diag)}`);
             }
             break;
           }

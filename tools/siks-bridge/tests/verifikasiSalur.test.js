@@ -346,3 +346,31 @@ test('VerifikasiSalurFiller.waitForTableRowsLoaded menunggu polling async hingga
   assert.equal(rows.length, 1);
   assert.equal(rows[0].nama, 'OON');
 });
+
+test('VerifikasiSalurFiller.diagnoseEmptyTable menangani page tanpa evaluate dan dengan evaluate', async () => {
+  const filler = new VerifikasiSalurFiller();
+
+  const noEval = await filler.diagnoseEmptyTable({
+    url: () => 'https://siks.kemensos.go.id/verifikasi-transaksi-sudah-salur-bansos',
+  });
+  assert.equal(noEval.note, 'evaluate_unavailable');
+  assert.equal(noEval.url, 'https://siks.kemensos.go.id/verifikasi-transaksi-sudah-salur-bansos');
+
+  const expectedDiag = {
+    url: 'https://siks.kemensos.go.id/verifikasi-transaksi-sudah-salur-bansos',
+    tabs: [{ text: 'Daftar Belum Verifikasi', selected: 'true', visible: true }],
+    trCount: 0,
+    gridRowCount: 0,
+    roleRowCount: 1,
+    iframeCount: 0,
+    dialogs: [],
+    alerts: ['Silahkan muat ulang captcha'],
+    sampleRows: [],
+    emptyHint: 'Silahkan muat ulang captcha',
+  };
+  const withEval = await filler.diagnoseEmptyTable({
+    url: () => expectedDiag.url,
+    evaluate: async () => expectedDiag,
+  });
+  assert.deepEqual(withEval, expectedDiag);
+});

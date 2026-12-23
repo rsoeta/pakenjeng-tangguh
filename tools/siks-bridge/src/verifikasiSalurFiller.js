@@ -577,4 +577,71 @@ export class VerifikasiSalurFiller {
       return false;
     }
   }
+
+  async diagnoseEmptyTable(page) {
+    if (typeof page?.evaluate !== 'function') {
+      return { url: getSafePageUrl(page), note: 'evaluate_unavailable' };
+    }
+
+    try {
+      return await page.evaluate(() => {
+        const tabs = [...document.querySelectorAll('[role="tab"]')].map((el) => ({
+          text: (el.innerText || '').replace(/\s+/g, ' ').trim(),
+          selected: el.getAttribute('aria-selected'),
+          visible: Boolean(el.offsetParent),
+        }));
+
+        const trCount = document.querySelectorAll('table tbody tr').length;
+        const gridRowCount = document.querySelectorAll('.MuiDataGrid-row').length;
+        const roleRowCount = document.querySelectorAll('[role="row"]').length;
+        const iframeCount = document.querySelectorAll('iframe').length;
+
+        const dialogs = [...document.querySelectorAll('.MuiDialog-root')]
+          .filter((el) => el.offsetParent !== null)
+          .slice(0, 2)
+          .map((el) => (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 140));
+
+        const alerts = [...document.querySelectorAll('.MuiAlert-root')]
+          .filter((el) => el.offsetParent !== null)
+          .slice(0, 2)
+          .map((el) => (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 140));
+
+        const sampleRows = [...document.querySelectorAll('table tbody tr, .MuiDataGrid-row, [role="row"]')]
+          .slice(0, 3)
+          .map((el) => ({
+            tag: el.tagName,
+            cls: String(el.className || '').slice(0, 60),
+            vis: Boolean(el.offsetParent),
+            cells: el.querySelectorAll('td, [role="gridcell"], [role="cell"], .MuiDataGrid-cell').length,
+            text: (el.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+          }));
+
+        let emptyHint = '';
+        const hintRe = /tidak ada|kosong|belum ada|silakan|captcha|kedaluwarsa|kadaluarsa|error|gagal/i;
+        for (const el of document.querySelectorAll('.MuiDataGrid-overlay, tbody, main')) {
+          if (el.offsetParent === null) continue;
+          const txt = (el.innerText || '').replace(/\s+/g, ' ').trim();
+          if (txt && hintRe.test(txt)) {
+            emptyHint = txt.slice(0, 140);
+            break;
+          }
+        }
+
+        return {
+          url: location.href,
+          tabs,
+          trCount,
+          gridRowCount,
+          roleRowCount,
+          iframeCount,
+          dialogs,
+          alerts,
+          sampleRows,
+          emptyHint,
+        };
+      });
+    } catch (err) {
+      return { url: getSafePageUrl(page), error: String(err?.message || err) };
+    }
+  }
 }
