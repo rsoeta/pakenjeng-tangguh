@@ -297,6 +297,12 @@ $routes->group('bansos-kks', ['filter' => 'authfilterdtks', 'menufilterdtks'], f
 	// 🚀 ROUTE IMPORT TUGAS DOKUMENTASI KKS DARI SIKS-NG
 	$routes->post('importTugasExcel', 'Dtsen\BansosKKS::importTugasExcel');
 	$routes->get('exportExcel', 'Dtsen\BansosKKS::exportExcel');
+	// 🚀 ROUTE LOCAL BRIDGE VERIFIKASI TRANSAKSI SALUR SIKS-NG
+	$routes->get('siks-queue', 'Dtsen\BansosKKS::siksQueue');
+	$routes->post('siks-complete', 'Dtsen\BansosKKS::siksComplete');
+	$routes->post('siks-status', 'Dtsen\BansosKKS::siksStatus');
+	$routes->post('siks-status-bulk', 'Dtsen\BansosKKS::siksStatusBulk');
+	$routes->post('siks-defer', 'Dtsen\BansosKKS::siksDefer');
 });
 
 // ==========================================

@@ -272,7 +272,12 @@ async function main() {
         return;
       }
 
-      const jobType = body.job_type === 'usulan_bansos' ? 'usulan_bansos' : 'pembaruan';
+      const jobType =
+        body.job_type === 'usulan_bansos'
+          ? 'usulan_bansos'
+          : body.job_type === 'bansos_kks'
+            ? 'bansos_kks'
+            : 'pembaruan';
 
       const rawKk = body.kk !== undefined && body.kk !== null ? String(body.kk).trim() : '';
       const kk = rawKk ? rawKk.replace(/\D+/g, '') : '';
@@ -352,7 +357,12 @@ async function main() {
         return;
       }
 
-      const runnerScript = jobType === 'usulan_bansos' ? 'src/usulanBansosRunner.js' : 'src/runner.js';
+      const runnerScript =
+        jobType === 'usulan_bansos'
+          ? 'src/usulanBansosRunner.js'
+          : jobType === 'bansos_kks'
+            ? 'src/verifikasiSalurRunner.js'
+            : 'src/runner.js';
       const runnerArgs = [runnerScript];
       if (mode === 'dry-run') runnerArgs.push('--dry-run');
       if (jobType === 'usulan_bansos') {
@@ -362,6 +372,14 @@ async function main() {
         else runnerArgs.push(`--limit=${limit}`);
         if (bulan) runnerArgs.push(`--bulan=${bulan}`);
         if (tahun) runnerArgs.push(`--tahun=${tahun}`);
+      } else if (jobType === 'bansos_kks') {
+        if (usulanIds.length > 0) runnerArgs.push(`--ids=${usulanIds.join(',')}`);
+        else runnerArgs.push(`--limit=${limit}`);
+        if (body.tahap) runnerArgs.push(`--tahap=${String(body.tahap).trim()}`);
+        if (body.jenis) runnerArgs.push(`--jenis=${String(body.jenis).trim()}`);
+        if (body.rw) runnerArgs.push(`--rw=${String(body.rw).trim()}`);
+        if (body.rt) runnerArgs.push(`--rt=${String(body.rt).trim()}`);
+        if (body.petugas) runnerArgs.push(`--petugas=${String(body.petugas).trim()}`);
       } else {
         if (kk) runnerArgs.push(`--kk=${kk}`);
         else if (usulanIds.length > 0) runnerArgs.push(`--usulan-ids=${usulanIds.join(',')}`);
@@ -377,7 +395,7 @@ async function main() {
         : kk
           ? ` KK ${kk.slice(0, 6)}******${kk.slice(-4)}`
           : usulanIds.length > 0
-            ? ` ${usulanIds.length} ${jobType === 'usulan_bansos' ? 'Usulan' : 'KK'} terpilih`
+            ? ` ${usulanIds.length} ${jobType === 'usulan_bansos' ? 'Usulan' : jobType === 'bansos_kks' ? 'KPM' : 'KK'} terpilih`
             : ` limit=${limit}`;
 
       state.busy = true;
@@ -389,7 +407,13 @@ async function main() {
       state.finishedAt = '';
       state.exitCode = null;
       state.progress = createBridgeProgress(requestedTotal);
-      state.logs = [`[AGENT] Memulai ${jobType === 'usulan_bansos' ? 'usulanBansosRunner' : 'runner'} (${mode}${startTargetLabel})...`];
+      const runnerLabel =
+        jobType === 'usulan_bansos'
+          ? 'usulanBansosRunner'
+          : jobType === 'bansos_kks'
+            ? 'verifikasiSalurRunner'
+            : 'runner';
+      state.logs = [`[AGENT] Memulai ${runnerLabel} (${mode}${startTargetLabel})...`];
 
       const child = spawn(process.execPath, runnerArgs, {
         cwd: BRIDGE_ROOT,

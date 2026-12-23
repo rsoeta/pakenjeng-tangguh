@@ -189,6 +189,50 @@ export class SindenClient {
     });
   }
 
+  async fetchBansosKksQueue() {
+    const qs = new URLSearchParams();
+    const bulkIds = Array.isArray(this.config.ids) && this.config.ids.length > 0
+      ? this.config.ids
+      : Array.isArray(this.config.usulanIds)
+        ? this.config.usulanIds
+        : [];
+    const cleanIds = bulkIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+    const effectiveLimit = cleanIds.length > 0 ? Math.max(this.config.limit || 50, cleanIds.length) : (this.config.limit || 50);
+    qs.set('limit', String(effectiveLimit));
+    if (cleanIds.length > 0) qs.set('ids', cleanIds.join(','));
+    if (this.config.tahap) qs.set('tahap', this.config.tahap);
+    if (this.config.jenis) qs.set('jenis', this.config.jenis);
+    if (this.config.rw) qs.set('rw', this.config.rw);
+    if (this.config.rt) qs.set('rt', this.config.rt);
+    if (this.config.petugas) qs.set('petugas', this.config.petugas);
+    if (this.config.includeHold) qs.set('include_hold', '1');
+
+    return this.apiGet(`/bansos-kks/siks-queue?${qs.toString()}`);
+  }
+
+  async completeBansosKks(id, note = '', source = 'verified_form') {
+    return this.apiPost('/bansos-kks/siks-complete', {
+      id,
+      note,
+      source,
+    });
+  }
+
+  async updateBansosKksStatus(id, status, note = '') {
+    return this.apiPost('/bansos-kks/siks-status', {
+      id,
+      status,
+      note,
+    });
+  }
+
+  async deferBansosKks(id, note = '') {
+    return this.apiPost('/bansos-kks/siks-defer', {
+      id,
+      note,
+    });
+  }
+
   /**
    * Turunkan antrean ke urutan paling bawah di /pembaruan-keluarga/submitted
    * dengan menekan #btnSimpanDataLokasi -> konfirmasi "Ya, Simpan Data!".

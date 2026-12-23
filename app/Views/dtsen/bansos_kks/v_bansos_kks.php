@@ -23,6 +23,38 @@
         font-size: 0.75rem;
     }
 
+    #tableDokumentasi th.dt-col-kks-chk,
+    #tableDokumentasi td.dt-col-kks-chk {
+        width: 38px !important;
+        min-width: 38px !important;
+        max-width: 38px !important;
+        text-align: center !important;
+        vertical-align: middle !important;
+    }
+
+    #tableDokumentasi .form-check-input.kks-chk {
+        float: none !important;
+        margin: 0 !important;
+        width: 1.1rem;
+        height: 1.1rem;
+        cursor: pointer;
+    }
+
+    #tableDokumentasi .form-check-input.kks-chk:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+    }
+
+    #kksBulkBar {
+        position: sticky;
+        top: 0.5rem;
+        z-index: 1030;
+        background: #212529;
+        color: #ffffff;
+        border-radius: 0.65rem;
+        box-shadow: 0 0.5rem 1.25rem rgba(0, 0, 0, 0.22);
+    }
+
     /* 2. Layar Lebar (Tablet/Laptop) - Card Gagah & Proporsional */
     @media (min-width: 768px) {
         .foto-card-container {
@@ -212,11 +244,97 @@
             </div>
         </div>
 
+        <?php $isKksBridgeOperator = ((int) (session()->get('role_id') ?? 99) <= 3); ?>
         <div class="card card-bansos shadow-sm">
             <div class="card-body p-3">
+                <?php if ($isKksBridgeOperator): ?>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-2" style="gap: 8px;" id="kksBridgeToolbar">
+                        <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
+                            <span id="kksBridgeBadge" class="badge bg-secondary">⚪ Bridge Lokal: Memeriksa...</span>
+                            <button type="button" id="btnKksBridgeToken" class="btn btn-outline-dark btn-sm" title="Atur Token Local Bridge Agent">
+                                <i class="fas fa-key"></i> Token
+                            </button>
+                            <button type="button" id="btnKksBridgeOpenBrowser" class="btn btn-outline-info btn-sm" title="Buka Browser Debug (Port 9222)">
+                                <i class="fas fa-window-restore"></i> Buka Browser
+                            </button>
+                            <div class="input-group input-group-sm" style="width: auto;" title="Jumlah maksimal data lengkap yang diproses per batch (1-200)">
+                                <div class="input-group-prepend">
+                                    <span class="input-group-text">Batch</span>
+                                </div>
+                                <input type="number" id="kksBridgeLimit" class="form-control text-center" value="50" min="1" max="200" step="1" style="width: 68px;" aria-label="Jumlah maksimal verifikasi per batch">
+                            </div>
+                            <button type="button" id="btnKksDryRunBatch" class="btn btn-outline-primary btn-sm" disabled title="Uji coba pencocokan &amp; modal di SIKS-NG tanpa menekan Ya, lanjutkan">
+                                <i class="fas fa-vial"></i> Dry-Run (<span class="kks-limit-label">50</span>)
+                            </button>
+                            <button type="button" id="btnKksAutoBatch" class="btn btn-success btn-sm" disabled title="Verifikasi otomatis di SIKS-NG (Human-in-the-Loop Captcha) &amp; Kunci Data di SINDEN">
+                                <i class="fas fa-paper-plane"></i> Verifikasi SIKS-NG (<span class="kks-limit-label">50</span>)
+                            </button>
+                            <button type="button" id="btnKksBridgeStop" class="btn btn-danger btn-sm d-none">
+                                <i class="fas fa-stop"></i> Hentikan
+                            </button>
+                        </div>
+                        <small class="text-muted"><i class="fas fa-shield-alt mr-1"></i>Captcha diselesaikan manual 1x oleh operator di jendela Edge.</small>
+                    </div>
+
+                    <div id="kksBridgeProgressCard" class="card border-primary mb-2 d-none">
+                        <div class="card-body py-2 px-3">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center mb-1" style="gap: 8px;">
+                                <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
+                                    <span id="kksBridgeProgressMode" class="badge bg-primary">Batch</span>
+                                    <span id="kksBridgeProgressRemaining" class="badge bg-warning text-dark">Sisa: 0</span>
+                                    <span id="kksBridgeProgressCurrent" class="small fw-bold text-dark">Memuat antrean...</span>
+                                </div>
+                                <div class="d-flex align-items-center" style="gap: 8px;">
+                                    <small id="kksBridgeProgressCounts" class="text-muted">Selesai: 0/0</small>
+                                    <button type="button" id="btnCloseKksProgress" class="btn btn-sm btn-link text-muted p-0">&times;</button>
+                                </div>
+                            </div>
+                            <div class="progress" style="height: 8px;">
+                                <div id="kksBridgeProgressBar" class="progress-bar progress-bar-striped progress-bar-animated bg-primary" role="progressbar" style="width: 0%;"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="kksBridgeLogPanel" class="card bg-dark text-light mb-2 d-none">
+                        <div class="card-header py-1 px-3 d-flex justify-content-between align-items-center">
+                            <small class="fw-bold"><i class="fas fa-terminal mr-1"></i> Log Otomasi Verifikasi Transaksi Salur SIKS-NG</small>
+                            <button type="button" id="btnCloseKksLog" class="btn btn-sm btn-link text-light p-0">&times;</button>
+                        </div>
+                        <pre id="kksBridgeLogBox" class="mb-0 p-2 small text-light" style="max-height: 170px; overflow-y: auto; white-space: pre-wrap; font-size: 0.78rem;"></pre>
+                    </div>
+
+                    <div id="kksBulkBar" class="p-3 mb-3 d-none">
+                        <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center" style="gap: 8px;">
+                            <div class="d-flex align-items-center flex-wrap" style="gap: 8px;">
+                                <span class="badge bg-primary p-2"><i class="fas fa-check-double"></i></span>
+                                <span class="fw-bold"><span id="kksSelectedCount">0</span> Data Dipilih</span>
+                            </div>
+                            <div class="d-flex flex-wrap align-items-center" style="gap: 8px;">
+                                <button type="button" class="btn btn-sm btn-outline-light" id="btnClearKksSelection">
+                                    <i class="fas fa-times mr-1"></i> Batal Pilih
+                                </button>
+                                <button type="button" class="btn btn-sm btn-warning text-dark fw-bold" id="btnBulkResetKks">
+                                    <i class="fas fa-redo mr-1"></i> Reset ke Antre (<span class="kks-selected-badge">0</span>)
+                                </button>
+                                <button type="button" class="btn btn-sm btn-info text-dark fw-bold" id="btnBulkDryRunKks" disabled>
+                                    <i class="fas fa-vial mr-1"></i> Dry-Run Terpilih (<span class="kks-selected-badge">0</span>)
+                                </button>
+                                <button type="button" class="btn btn-sm btn-success fw-bold" id="btnBulkAutoKks" disabled>
+                                    <i class="fas fa-paper-plane mr-1"></i> Verifikasi SIKS-NG (<span class="kks-selected-badge">0</span>)
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                <?php endif; ?>
+
                 <table class="table table-hover align-middle w-100" id="tableDokumentasi">
                     <thead>
                         <tr>
+                            <?php if ($isKksBridgeOperator): ?>
+                                <th class="text-center dt-col-kks-chk">
+                                    <input type="checkbox" id="checkAllKks" class="form-check-input kks-chk" title="Pilih semua data lengkap yang belum dikunci di halaman ini">
+                                </th>
+                            <?php endif; ?>
                             <th class="text-center">No</th>
                             <th class="text-center">Foto KPM</th>
                             <th>Detail KPM & Bantuan</th>
@@ -432,15 +550,21 @@
                 <?= csrf_field(); ?>
                 <div class="modal-body bg-light">
                     <div class="alert alert-warning small py-2 border-warning shadow-sm">
-                        <i class="fas fa-info-circle"></i> <b>Format Kolom Excel SIKS-NG (Mulai Baris 2):</b><br>
-                        A. PERIODE &nbsp; | &nbsp; B. NIK &nbsp; | &nbsp; C. NAMA KPM<br>
-                        O. NOMOR KARTU (KKS) &nbsp; | &nbsp; P. NOMINAL
+                        <i class="fas fa-info-circle"></i> <b>Format Kolom CSV / Excel SIKS-NG (Mulai Baris 2):</b><br>
+                        A. PERIODE | B. NIK | C. NAMA | K. PKH (Ya/Tidak) | L. SEMBAKO (Ya/Tidak) | O. NOMOR KARTU (KKS)
                         <hr class="my-1 border-warning">
-                        <i>Sistem otomatis membaca kolom berdasarkan file asli unduhan dari SIKS-NG.</i>
+                        <i>Mendukung delimiter <code>|</code>, <code>;</code>, maupun <code>,</code> dari unduhan CSV asli SIKS-NG.</i>
+                    </div>
+                    <div class="form-group mb-3">
+                        <label class="fw-bold small">Mode Rekonsiliasi Impor</label>
+                        <select name="import_mode" class="form-control">
+                            <option value="belum_verifikasi" selected>Daftar Belum Verifikasi (Buat PR baru + Tandai data lengkap siap verifikasi SIKS-NG)</option>
+                            <option value="sudah_verifikasi">Daftar Sudah Verifikasi (Kunci massal data lengkap di SINDEN)</option>
+                        </select>
                     </div>
                     <div class="form-group mb-0">
-                        <label class="fw-bold small">Pilih File Excel (.xls / .xlsx)</label>
-                        <input type="file" name="file_excel" class="form-control" accept=".xlsx, .xls" required>
+                        <label class="fw-bold small">Pilih File CSV / Excel (.csv / .xls / .xlsx)</label>
+                        <input type="file" name="file_excel" class="form-control" accept=".csv, .xlsx, .xls" required>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -505,15 +629,7 @@
                     d.filter_jenis = $('#filter_jenis').val();
                 }
             },
-            "columnDefs": [{
-                    "className": "text-center align-middle",
-                    "targets": [0, 1, 3]
-                },
-                {
-                    "orderable": false,
-                    "targets": [1, 3]
-                }
-            ]
+            "columnDefs": <?= (session()->get('role_id') <= 3) ? '[{"className":"text-center align-middle dt-col-kks-chk","targets":[0]},{"className":"text-center align-middle","targets":[1,2,4]},{"orderable":false,"targets":[0,2,4]}]' : '[{"className":"text-center align-middle","targets":[0,1,3]},{"orderable":false,"targets":[1,3]}]' ?>
         });
 
         // ==========================================
@@ -1227,6 +1343,424 @@
                     });
                 });
         });
+
+        // ==========================================
+        // 🤖 CHECKBOX BULK & LOCAL BRIDGE (VERIFIKASI SALUR SIKS-NG)
+        // ==========================================
+        <?php if ($isKksBridgeOperator): ?>
+        (function initKksBridge() {
+            const BRIDGE_URL = 'http://127.0.0.1:47822';
+            const BRIDGE_TOKEN_KEY = 'sinden_siks_bridge_token';
+            const KKS_LIMIT_KEY = 'sinden_bansos_kks_batch_limit';
+            const selectedKksIds = new Set();
+            let lastCheckedKksIdx = null;
+            let kksBridgeOnline = false;
+            let kksBridgeBusy = false;
+            let kksPollTimer = null;
+            let kksWasBusy = false;
+            let lastKksLogLen = 0;
+            let kksProgressDismissed = false;
+            let kksActiveLimit = 0;
+
+            function getToken() {
+                return (localStorage.getItem(BRIDGE_TOKEN_KEY) || '').trim();
+            }
+
+            function clampLimit(val) {
+                const n = parseInt(val, 10);
+                if (!Number.isFinite(n) || n < 1) return 50;
+                return Math.min(200, n);
+            }
+
+            function syncLimitUi(persist = false) {
+                const $inp = $('#kksBridgeLimit');
+                const valid = clampLimit($inp.val());
+                $('.kks-limit-label').text(valid);
+                if (persist) {
+                    $inp.val(valid);
+                    localStorage.setItem(KKS_LIMIT_KEY, String(valid));
+                }
+                return valid;
+            }
+
+            const savedLimit = clampLimit(localStorage.getItem(KKS_LIMIT_KEY) || 50);
+            $('#kksBridgeLimit').val(savedLimit);
+            $('.kks-limit-label').text(savedLimit);
+            $('#kksBridgeLimit').on('input change', () => syncLimitUi(true));
+
+            function updateKksBulkUi() {
+                const total = selectedKksIds.size;
+                $('#kksSelectedCount').text(total);
+                $('.kks-selected-badge').text(total);
+                if (total > 0) {
+                    $('#kksBulkBar').removeClass('d-none');
+                } else {
+                    $('#kksBulkBar').addClass('d-none');
+                }
+                const allow = kksBridgeOnline && !kksBridgeBusy && total > 0;
+                $('#btnBulkDryRunKks, #btnBulkAutoKks').prop('disabled', !allow);
+
+                const $chks = $('#tableDokumentasi tbody input.kks-chk:not(:disabled)');
+                const visCount = $chks.length;
+                const chkCount = $chks.filter(':checked').length;
+                const $all = $('#checkAllKks');
+                if ($all.length) {
+                    $all.prop('checked', visCount > 0 && chkCount === visCount);
+                    $all.prop('indeterminate', chkCount > 0 && chkCount < visCount);
+                }
+            }
+
+            function clearKksSelection() {
+                selectedKksIds.clear();
+                lastCheckedKksIdx = null;
+                $('#tableDokumentasi tbody input.kks-chk').prop('checked', false);
+                updateKksBulkUi();
+            }
+
+            tableDokumentasi.on('draw', function() {
+                $('#tableDokumentasi tbody input.kks-chk').each(function() {
+                    const id = Number($(this).data('id') || 0);
+                    $(this).prop('checked', id > 0 && selectedKksIds.has(id));
+                });
+                updateKksBulkUi();
+            });
+
+            $(document).on('change', '#checkAllKks', function() {
+                const isChecked = $(this).is(':checked');
+                $('#tableDokumentasi tbody input.kks-chk:not(:disabled)').each(function() {
+                    const id = Number($(this).data('id') || 0);
+                    if (!id) return;
+                    $(this).prop('checked', isChecked);
+                    if (isChecked) selectedKksIds.add(id);
+                    else selectedKksIds.delete(id);
+                });
+                updateKksBulkUi();
+            });
+
+            $(document).on('click', '#tableDokumentasi tbody input.kks-chk:not(:disabled)', function(e) {
+                const $list = $('#tableDokumentasi tbody input.kks-chk:not(:disabled)');
+                const idx = $list.index(this);
+                const checked = $(this).is(':checked');
+                if (e.shiftKey && lastCheckedKksIdx !== null && idx >= 0) {
+                    const start = Math.min(lastCheckedKksIdx, idx);
+                    const end = Math.max(lastCheckedKksIdx, idx);
+                    for (let i = start; i <= end; i++) {
+                        const el = $list.eq(i);
+                        const id = Number(el.data('id') || 0);
+                        el.prop('checked', checked);
+                        if (id) {
+                            if (checked) selectedKksIds.add(id);
+                            else selectedKksIds.delete(id);
+                        }
+                    }
+                } else {
+                    const id = Number($(this).data('id') || 0);
+                    if (id) {
+                        if (checked) selectedKksIds.add(id);
+                        else selectedKksIds.delete(id);
+                    }
+                }
+                lastCheckedKksIdx = idx;
+                updateKksBulkUi();
+            });
+
+            $('#btnClearKksSelection').on('click', clearKksSelection);
+
+            async function askToken() {
+                const { value: token } = await Swal.fire({
+                    title: 'Token Local Bridge Agent',
+                    input: 'text',
+                    inputLabel: 'Tempel TOKEN BRIDGE LOKAL dari terminal .\\start-agent.ps1',
+                    inputValue: getToken(),
+                    showCancelButton: true,
+                    confirmButtonText: 'Simpan Token',
+                    cancelButtonText: 'Batal'
+                });
+                if (token && token.trim().length >= 16) {
+                    localStorage.setItem(BRIDGE_TOKEN_KEY, token.trim());
+                    Swal.fire({ icon: 'success', title: 'Token disimpan', timer: 1300, showConfirmButton: false });
+                    return token.trim();
+                }
+                return '';
+            }
+
+            function reloadKksData() {
+                tableDokumentasi.ajax.reload(null, false);
+                loadChartData();
+            }
+
+            function setUiState(online, data = {}) {
+                kksBridgeOnline = Boolean(online);
+                const isKksJob = !data.jobType || data.jobType === 'bansos_kks';
+                const busy = Boolean(online && data.busy);
+                kksBridgeBusy = busy;
+                const $badge = $('#kksBridgeBadge');
+
+                if (!online) {
+                    $badge.attr('class', 'badge bg-secondary').text('⚪ Bridge Lokal: Offline');
+                    $('#btnKksDryRunBatch, #btnKksAutoBatch, #btnBulkDryRunKks, #btnBulkAutoKks').prop('disabled', true);
+                    $('#btnKksBridgeStop').addClass('d-none');
+                } else if (busy) {
+                    const p = data.progress || {};
+                    const label = isKksJob ? (p.currentStep || 'Berjalan') : 'Job lain berjalan';
+                    $badge.attr('class', 'badge bg-warning text-dark').text(`🟡 ${label}`);
+                    $('#btnKksDryRunBatch, #btnKksAutoBatch, #btnBulkDryRunKks, #btnBulkAutoKks').prop('disabled', true);
+                    $('#btnKksBridgeStop').removeClass('d-none');
+                } else {
+                    const browserOk = Boolean(data.browserReady);
+                    $badge
+                        .attr('class', `badge ${browserOk ? 'bg-success' : 'bg-info text-dark'}`)
+                        .text(browserOk ? '🟢 Bridge Lokal: Siap (Browser OK)' : '🔵 Bridge Lokal: Online (Browser belum dibuka)');
+                    $('#btnKksDryRunBatch, #btnKksAutoBatch').prop('disabled', !browserOk);
+                    $('#btnKksBridgeStop').addClass('d-none');
+                }
+                updateKksBulkUi();
+                renderProgress(online, data);
+            }
+
+            function renderProgress(online, data = {}) {
+                const $card = $('#kksBridgeProgressCard');
+                const isKksJob = !data.jobType || data.jobType === 'bansos_kks';
+                const busy = Boolean(online && data.busy && isKksJob);
+                const p = data.progress || {};
+                const total = Number(p.total) || 0;
+                const completed = Number(p.completed) || 0;
+                const remaining = p.remaining !== undefined ? Math.max(0, Number(p.remaining) || 0) : Math.max(0, total - completed);
+                const hasStats = isKksJob && (total > 0 || completed > 0 || (busy && kksActiveLimit > 0));
+                if (!hasStats || kksProgressDismissed) {
+                    $card.addClass('d-none');
+                    return;
+                }
+                $card.removeClass('d-none');
+                const isDry = data.mode === 'dry-run';
+                $('#kksBridgeProgressMode')
+                    .attr('class', `badge ${isDry ? 'bg-primary' : 'bg-success'}`)
+                    .text(isDry ? 'Dry-Run' : 'Verifikasi SIKS-NG');
+                $('#kksBridgeProgressRemaining')
+                    .attr('class', `badge ${remaining > 0 ? 'bg-warning text-dark' : 'bg-success'}`)
+                    .text(remaining > 0 ? `Sisa: ${remaining}` : 'Selesai (0 tersisa)');
+                $('#kksBridgeProgressCurrent').text(p.currentStep || (busy ? 'Memproses...' : 'Selesai'));
+                $('#kksBridgeProgressCounts').text(`Selesai: ${completed}/${total} • Berhasil: ${Number(p.succeeded) || 0}`);
+                const pct = total > 0 ? Math.min(100, Math.round((completed / total) * 100)) : (busy ? 10 : 100);
+                $('#kksBridgeProgressBar').css('width', `${pct}%`);
+            }
+
+            async function refreshHealth() {
+                try {
+                    const resp = await fetch(`${BRIDGE_URL}/health`);
+                    if (!resp.ok) throw new Error('offline');
+                    const data = await resp.json();
+                    setUiState(true, data);
+                    if (data.busy && (!data.jobType || data.jobType === 'bansos_kks')) {
+                        startPolling();
+                    }
+                    return data;
+                } catch {
+                    setUiState(false);
+                    return null;
+                }
+            }
+
+            async function fetchStatus() {
+                const token = getToken();
+                if (!token) return null;
+                try {
+                    const resp = await fetch(`${BRIDGE_URL}/status`, {
+                        headers: { 'X-Bridge-Token': token }
+                    });
+                    if (!resp.ok) return null;
+                    const data = await resp.json();
+                    setUiState(true, data);
+                    const isKksJob = !data.jobType || data.jobType === 'bansos_kks';
+                    if (isKksJob && Array.isArray(data.logs) && data.logs.length > 0) {
+                        $('#kksBridgeLogPanel').removeClass('d-none');
+                        const el = document.getElementById('kksBridgeLogBox');
+                        if (el) {
+                            el.textContent = data.logs.join('\n');
+                            el.scrollTop = el.scrollHeight;
+                        }
+                        if (data.logs.length < lastKksLogLen) lastKksLogLen = 0;
+                        if (data.logs.length > lastKksLogLen) {
+                            const fresh = data.logs.slice(lastKksLogLen);
+                            lastKksLogLen = data.logs.length;
+                            if (fresh.some(ln => /status=synced|diturunkan ke urutan bawah|ditandai error/i.test(ln))) {
+                                reloadKksData();
+                            }
+                        }
+                    }
+                    if (data.busy && isKksJob) {
+                        kksWasBusy = true;
+                    } else if (kksWasBusy) {
+                        kksWasBusy = false;
+                        stopPolling();
+                        reloadKksData();
+                    }
+                    return data;
+                } catch {
+                    stopPolling();
+                    setUiState(false);
+                    return null;
+                }
+            }
+
+            function startPolling() {
+                if (kksPollTimer) return;
+                kksWasBusy = true;
+                fetchStatus();
+                kksPollTimer = setInterval(fetchStatus, 1800);
+            }
+
+            function stopPolling() {
+                if (kksPollTimer) {
+                    clearInterval(kksPollTimer);
+                    kksPollTimer = null;
+                }
+            }
+
+            async function triggerRunner(payload) {
+                let token = getToken();
+                if (!token) {
+                    token = await askToken();
+                    if (!token) return;
+                }
+
+                const body = {
+                    job_type: 'bansos_kks',
+                    mode: payload.mode,
+                    sinden_url: window.location.origin,
+                    limit: payload.limit || syncLimitUi(true),
+                    tahap: $('#filter_tahap').val() || '',
+                    jenis: $('#filter_jenis').val() || '',
+                    rw: $('#filter_rw').val() || '',
+                    rt: $('#filter_rt').val() || '',
+                    petugas: $('#filter_petugas').val() || '',
+                };
+                if (Array.isArray(payload.ids) && payload.ids.length > 0) {
+                    body.usulan_ids = payload.ids;
+                }
+
+                if (payload.mode === 'auto') {
+                    const msg = body.usulan_ids
+                        ? `${body.usulan_ids.length} data terpilih akan diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. Anda cukup menyelesaikan Captcha 1x di browser Edge.`
+                        : `Antrean lengkap belum dikunci (maks ${body.limit}) akan dicocokkan & diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. Anda cukup menyelesaikan Captcha 1x di browser Edge.`;
+                    const ok = await Swal.fire({
+                        title: 'Jalankan Verifikasi SIKS-NG?',
+                        text: msg,
+                        icon: 'question',
+                        showCancelButton: true,
+                        confirmButtonText: 'Ya, Jalankan',
+                        cancelButtonText: 'Batal'
+                    });
+                    if (!ok.isConfirmed) return;
+                }
+
+                try {
+                    const resp = await fetch(`${BRIDGE_URL}/run`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-Bridge-Token': token
+                        },
+                        body: JSON.stringify(body)
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (resp.status === 401) {
+                        Swal.fire('Token Tidak Valid', 'Perbarui Token Local Bridge Agent Anda.', 'error');
+                        return;
+                    }
+                    if (!resp.ok) {
+                        Swal.fire('Gagal Memulai Bridge', data.message || `HTTP ${resp.status}`, 'error');
+                        return;
+                    }
+                    kksProgressDismissed = false;
+                    kksActiveLimit = body.usulan_ids ? body.usulan_ids.length : body.limit;
+                    lastKksLogLen = 0;
+                    $('#kksBridgeLogPanel').removeClass('d-none');
+                    startPolling();
+                } catch {
+                    Swal.fire('Bridge Offline', 'Pastikan .\\start-agent.ps1 berjalan di PC Anda.', 'error');
+                }
+            }
+
+            $('#btnKksBridgeToken').on('click', askToken);
+            $('#btnKksBridgeOpenBrowser').on('click', async function() {
+                let token = getToken();
+                if (!token) token = await askToken();
+                if (!token) return;
+                const resp = await fetch(`${BRIDGE_URL}/open-browser`, {
+                    method: 'POST',
+                    headers: { 'X-Bridge-Token': token }
+                }).catch(() => null);
+                if (resp && resp.ok) {
+                    Swal.fire({ icon: 'success', title: 'Membuka Edge Debug (9222)...', timer: 1800, showConfirmButton: false });
+                    setTimeout(refreshHealth, 1800);
+                }
+            });
+            $('#btnKksDryRunBatch').on('click', () => triggerRunner({ mode: 'dry-run', limit: syncLimitUi(true) }));
+            $('#btnKksAutoBatch').on('click', () => triggerRunner({ mode: 'auto', limit: syncLimitUi(true) }));
+            $('#btnBulkDryRunKks').on('click', () => triggerRunner({ mode: 'dry-run', ids: Array.from(selectedKksIds).slice(0, 200) }));
+            $('#btnBulkAutoKks').on('click', () => triggerRunner({ mode: 'auto', ids: Array.from(selectedKksIds).slice(0, 200) }));
+            $('#btnKksBridgeStop').on('click', async function() {
+                const token = getToken();
+                if (!token) return;
+                await fetch(`${BRIDGE_URL}/stop`, {
+                    method: 'POST',
+                    headers: { 'X-Bridge-Token': token }
+                }).catch(() => {});
+            });
+            $('#btnCloseKksProgress').on('click', () => {
+                kksProgressDismissed = true;
+                $('#kksBridgeProgressCard').addClass('d-none');
+            });
+            $('#btnCloseKksLog').on('click', () => $('#kksBridgeLogPanel').addClass('d-none'));
+
+            $(document).on('click', '.btn-reset-siks-kks', function() {
+                const id = Number($(this).data('id') || 0);
+                if (!id) return;
+                $.ajax({
+                    url: "<?= base_url('bansos-kks/siks-status') ?>",
+                    type: 'POST',
+                    contentType: 'application/json',
+                    dataType: 'json',
+                    data: JSON.stringify({ id: id, status: 'pending', note: '' }),
+                    success: res => {
+                        if (res && res.success) {
+                            Swal.fire({ icon: 'success', title: 'Direset ke Antre', timer: 1200, showConfirmButton: false });
+                            reloadKksData();
+                        } else {
+                            Swal.fire('Gagal', (res && res.message) || 'Gagal mereset status.', 'error');
+                        }
+                    },
+                    error: xhr => Swal.fire('Error', xhr?.responseJSON?.message || 'Gagal mereset status.', 'error')
+                });
+            });
+
+            $('#btnBulkResetKks').on('click', function() {
+                const ids = Array.from(selectedKksIds).slice(0, 200);
+                if (!ids.length) return;
+                $.ajax({
+                    url: "<?= base_url('bansos-kks/siks-status-bulk') ?>",
+                    type: 'POST',
+                    contentType: 'application/json',
+                    dataType: 'json',
+                    data: JSON.stringify({ ids: ids, status: 'pending', note: '' }),
+                    success: res => {
+                        if (res && res.success) {
+                            Swal.fire({ icon: 'success', title: 'Berhasil', text: res.message, timer: 1500, showConfirmButton: false });
+                            clearKksSelection();
+                            reloadKksData();
+                        } else {
+                            Swal.fire('Gagal', (res && res.message) || 'Gagal mereset antrean.', 'error');
+                        }
+                    },
+                    error: xhr => Swal.fire('Error', xhr?.responseJSON?.message || 'Gagal mereset antrean.', 'error')
+                });
+            });
+
+            refreshHealth();
+            setInterval(refreshHealth, 10000);
+        })();
+        <?php endif; ?>
 
     });
 </script>

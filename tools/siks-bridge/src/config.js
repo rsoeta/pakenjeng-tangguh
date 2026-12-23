@@ -68,12 +68,17 @@ export function parseConfig(argv = process.argv.slice(2)) {
     sindenUrl: getEnv('SINDEN_URL', 'https://sinden.pasirlangu.desa.id').replace(/\/+$/, ''),
     siksUrl: getEnv('SIKS_URL', 'https://siks.kemensos.go.id/dtsen-list-pemutakhiran-bps-form'),
     siksUsulanBansosUrl: getEnv('SIKS_USULAN_BANSOS_URL', 'https://siks.kemensos.go.id/usulan-bansos'),
+    siksVerifikasiSalurUrl: getEnv(
+      'SIKS_VERIFIKASI_SALUR_URL',
+      'https://siks.kemensos.go.id/verifikasi-transaksi-sudah-salur-bansos'
+    ),
     cdpUrl: getEnv('CDP_URL', 'http://127.0.0.1:9222'),
     actionDelayMs: Number(getEnv('ACTION_DELAY_MS', 850)) || 850,
     humanMinDelayMs: Number(getEnv('HUMAN_MIN_DELAY_MS', 650)) || 650,
     humanMaxDelayMs: Number(getEnv('HUMAN_MAX_DELAY_MS', 1350)) || 1350,
     betweenKkDelayMs: Number(getEnv('BETWEEN_KK_DELAY_MS', 3500)) || 3500,
     stepTimeoutMs: Number(getEnv('STEP_TIMEOUT_MS', 25000)) || 25000,
+    captchaWaitMs: Number(getEnv('CAPTCHA_WAIT_MS', 300000)) || 300000,
     localAgentPort: Number(getEnv('LOCAL_AGENT_PORT', 47822)) || 47822,
     localAgentToken: getEnv('LOCAL_AGENT_TOKEN', ''),
     dryRun: false,
@@ -82,8 +87,14 @@ export function parseConfig(argv = process.argv.slice(2)) {
     nik: '',
     bulan: '',
     tahun: '',
+    tahap: '',
+    jenis: '',
+    rw: '',
+    rt: '',
+    petugas: '',
     usulanId: 0,
     usulanIds: [],
+    ids: [],
     limit: 20,
     includeHold: false,
     help: false,
@@ -110,6 +121,28 @@ export function parseConfig(argv = process.argv.slice(2)) {
       cfg.bulan = arg.slice(8).replace(/\D+/g, '');
     } else if (arg.startsWith('--tahun=')) {
       cfg.tahun = arg.slice(8).replace(/\D+/g, '');
+    } else if (arg.startsWith('--tahap=')) {
+      cfg.tahap = arg.slice(8).trim();
+    } else if (arg.startsWith('--jenis=')) {
+      cfg.jenis = arg.slice(8).trim().toUpperCase();
+    } else if (arg.startsWith('--rw=')) {
+      cfg.rw = arg.slice(5).trim();
+    } else if (arg.startsWith('--rt=')) {
+      cfg.rt = arg.slice(5).trim();
+    } else if (arg.startsWith('--petugas=')) {
+      cfg.petugas = arg.slice(10).trim();
+    } else if (arg.startsWith('--ids=')) {
+      const seen = new Set();
+      for (const part of arg.slice(6).split(',')) {
+        const idNum = parseInt(part.trim(), 10);
+        if (Number.isInteger(idNum) && idNum > 0 && !seen.has(idNum)) {
+          seen.add(idNum);
+          cfg.ids.push(idNum);
+          if (cfg.ids.length >= 200) break;
+        }
+      }
+    } else if (arg.startsWith('--captcha-wait-ms=')) {
+      cfg.captchaWaitMs = Math.max(5000, Number(arg.slice(18)) || 300000);
     } else if (arg.startsWith('--usulan-id=')) {
       cfg.usulanId = Number(arg.slice(12)) || 0;
     } else if (arg.startsWith('--usulan-ids=')) {
@@ -128,6 +161,8 @@ export function parseConfig(argv = process.argv.slice(2)) {
       cfg.sindenUrl = arg.slice(13).replace(/\/+$/, '');
     } else if (arg.startsWith('--siks-usulan-bansos-url=')) {
       cfg.siksUsulanBansosUrl = arg.slice(25);
+    } else if (arg.startsWith('--siks-verifikasi-salur-url=')) {
+      cfg.siksVerifikasiSalurUrl = arg.slice(28);
     } else if (arg.startsWith('--siks-url=')) {
       cfg.siksUrl = arg.slice(11);
     } else if (arg.startsWith('--cdp=')) {

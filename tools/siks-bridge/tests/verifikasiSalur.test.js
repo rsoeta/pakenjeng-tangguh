@@ -1,0 +1,242 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  applyLogLineToProgress,
+  createBridgeProgress,
+  matchVerifikasiSalurRow,
+  parseSiksPeriodeToTahap,
+  verifyModalMatchesItem,
+} from '../src/mapper.js';
+import {
+  selectVerifikasiSalurPage,
+  VerifikasiSalurFiller,
+} from '../src/verifikasiSalurFiller.js';
+
+function createMockVerifikasiPage({
+  modalText = 'Verifikasi Transaksi Salur Bansos APIP SUPRIATNA | 3205331310780003 PROGRAM SEMBAKO Perlu Verifikasi Apakah PM sudah transaksi? Ya Tidak Batal Simpan Verifikasi',
+  responseSequence = [
+    'check_circle Berhasil Berhasil Melakukan Verifikasi Data 23/12/2026, 11.00 WIB Tutup',
+    'report_problem Peringatan Silahkan muat ulang captcha Kode: 222 23/12/2026, 11.01 WIB Tutup',
+  ],
+  tabsRemainVisibleAfterClose = true,
+} = {}) {
+  let modalOpen = false;
+  let confirmOpen = false;
+  let yaChecked = false;
+  let activeResponses = [];
+  const events = [];
+
+  const makeBtn = (label, scope = 'page') => {
+    const isVis = () => {
+      if (label === 'Batal') return modalOpen;
+      if (label === 'Simpan Verifikasi') return modalOpen;
+      if (label === 'Ya, lanjutkan') return confirmOpen;
+      if (label === 'Tutup') return activeResponses.length > 0;
+      if (label === 'Daftar Belum Verifikasi' || label === 'Daftar Sudah Verifikasi') {
+        return tabsRemainVisibleAfterClose || activeResponses.length === 0;
+      }
+      return false;
+    };
+    const isDis = () => label === 'Simpan Verifikasi' && !yaChecked;
+    const obj = {
+      isVisible: async () => isVis(),
+      isDisabled: async () => isDis(),
+      scrollIntoViewIfNeeded: async () => {},
+      click: async () => {
+        events.push(`btn:${scope}:${label}`);
+        if (label === 'Verifikasi Data') {
+          modalOpen = true;
+        } else if (label === 'Batal') {
+          modalOpen = false;
+        } else if (label === 'Simpan Verifikasi') {
+          confirmOpen = true;
+        } else if (label === 'Ya, lanjutkan') {
+          confirmOpen = false;
+          modalOpen = false;
+          activeResponses = [...responseSequence];
+        } else if (label === 'Tutup') {
+          if (activeResponses.length > 0) activeResponses.shift();
+        }
+      },
+      first: () => obj,
+      last: () => obj,
+    };
+    return obj;
+  };
+
+  const makeDialogs = (filterRe = null) => {
+    const list = [];
+    if (modalOpen) list.push({ kind: 'main', text: modalText });
+    if (confirmOpen) list.push({ kind: 'confirm', text: 'info Konfirmasi Apakah anda yakin ingin melanjutkan? Kembali Ya, lanjutkan' });
+    for (const r of activeResponses) {
+      list.push({ kind: 'resp', text: r });
+    }
+    const matches = filterRe ? list.filter((d) => filterRe.test(d.text)) : list;
+
+    const wrapNode = (d) => ({
+      isVisible: async () => Boolean(d),
+      waitFor: async ({ state } = {}) => {
+        if (state === 'visible' && !d) throw new Error('dialog not visible');
+      },
+      innerText: async () => (d ? d.text : ''),
+      locator: (sel) => {
+        if (sel === 'input[type="radio"][value="1"]') {
+          const r = {
+            count: async () => (modalOpen ? 1 : 0),
+            check: async () => {
+              yaChecked = true;
+              events.push('radio:Ya');
+            },
+            click: async () => {
+              yaChecked = true;
+              events.push('radio:Ya');
+            },
+            first: () => r,
+          };
+          return r;
+        }
+        const bm = sel.match(/button:has-text\("([^"]+)"\)/);
+        if (bm) return makeBtn(bm[1], d?.kind || 'dialog');
+        return { count: async () => 0, first: () => ({ count: async () => 0, isVisible: async () => false }), last: () => ({ count: async () => 0, isVisible: async () => false }) };
+      },
+    });
+
+    return {
+      count: async () => matches.length,
+      nth: (i) => wrapNode(matches[i]),
+      first: () => wrapNode(matches[0]),
+      last: () => wrapNode(matches[Math.max(0, matches.length - 1)]),
+      filter: ({ hasText }) => makeDialogs(hasText),
+    };
+  };
+
+  const mockRow = {
+    nikPrefix12: '320533131078',
+    nama: 'APIP SUPRIATNA',
+    pkhYa: false,
+    sembakoYa: true,
+    periode: 'SEMBAKO OKT - DES 2026',
+    verifBtn: makeBtn('Verifikasi Data', 'row'),
+  };
+
+  const page = {
+    _events: events,
+    _state: () => ({ modalOpen, confirmOpen, yaChecked, activeResponses }),
+    waitForTimeout: async () => {},
+    screenshot: async () => {},
+    isClosed: () => false,
+    locator: (sel) => {
+      if (sel === '.MuiDialog-root') return makeDialogs(null);
+      if (sel === '.MuiDialog-root button:has-text("Tutup")') return makeBtn('Tutup', 'pageDialog');
+      if (sel.includes('Daftar Belum Verifikasi')) return makeBtn('Daftar Belum Verifikasi', 'tab');
+      if (sel.includes('Daftar Sudah Verifikasi')) return makeBtn('Daftar Sudah Verifikasi', 'tab');
+      return {
+        count: async () => 0,
+        isVisible: async () => false,
+        first: () => ({ count: async () => 0, isVisible: async () => false }),
+        last: () => ({ count: async () => 0, isVisible: async () => false }),
+      };
+    },
+  };
+
+  return { page, mockRow };
+}
+
+test('parseSiksPeriodeToTahap mengonversi periode SIKS-NG ke format Tahap SINDEN', () => {
+  assert.equal(parseSiksPeriodeToTahap('SEMBAKO OKT - DES 2026'), 'Tahap 4 Tahun 2026');
+  assert.equal(parseSiksPeriodeToTahap('PKH JUL - SEP 2026'), 'Tahap 3 Tahun 2026');
+  assert.equal(parseSiksPeriodeToTahap('PKH TAHAP 2 2026'), 'Tahap 2 Tahun 2026');
+  assert.equal(parseSiksPeriodeToTahap('SEMBAKO JAN - MAR 2026'), 'Tahap 1 Tahun 2026');
+  assert.equal(parseSiksPeriodeToTahap(''), '');
+});
+
+test('matchVerifikasiSalurRow mencocokkan NIK prefix 12 + Nama + Program + Tahap secara presisi', () => {
+  const queue = [
+    { id: 10, nik: '3205331310780003', nama: 'APIP SUPRIATNA', jenis_bansos: 'PKH + SEMBAKO', programs: ['PKH', 'SEMBAKO'], tahap_salur: 'Tahap 4 Tahun 2026' },
+    { id: 11, nik: '3201146805970001', nama: 'ALFIAH', jenis_bansos: 'PKH', programs: ['PKH'], tahap_salur: 'Tahap 4 Tahun 2026' },
+  ];
+
+  const m1 = matchVerifikasiSalurRow(
+    { nikPrefix12: '320533131078', nama: 'APIP SUPRIATNA', pkhYa: false, sembakoYa: true, periode: 'SEMBAKO OKT - DES 2026' },
+    queue
+  );
+  assert.ok(m1);
+  assert.equal(m1.item.id, 10);
+  assert.equal(m1.program, 'SEMBAKO');
+
+  // Program tidak cocok (ALFIAH di SINDEN PKH, di baris SIKS-NG hanya SEMBAKO = Ya) -> harus null
+  const m2 = matchVerifikasiSalurRow(
+    { nikPrefix12: '320114680597', nama: 'ALFIAH', pkhYa: false, sembakoYa: true, periode: 'SEMBAKO OKT - DES 2026' },
+    queue
+  );
+  assert.equal(m2, null);
+});
+
+test('verifyModalMatchesItem wajib mencocokkan 16 digit NIK utuh dan Program di modal', () => {
+  const modalText = 'Verifikasi Transaksi Salur Bansos APIP SUPRIATNA | 3205331310780003 PROGRAM SEMBAKO Perlu Verifikasi';
+  assert.equal(verifyModalMatchesItem(modalText, { nik: '3205331310780003' }, 'SEMBAKO').ok, true);
+  assert.equal(verifyModalMatchesItem(modalText, { nik: '3205331310780099' }, 'SEMBAKO').ok, false);
+  assert.equal(verifyModalMatchesItem(modalText, { nik: '3205331310780003' }, 'PKH').ok, false);
+});
+
+test('selectVerifikasiSalurPage tidak pernah memilih tab SINDEN /bansos-kks', () => {
+  const sindenTab = { url: () => 'https://sinden.pasirlangu.desa.id/bansos-kks', isClosed: () => false };
+  const siksOtherTab = { url: () => 'https://siks.kemensos.go.id/usulan-bansos', isClosed: () => false };
+  const siksTargetTab = { url: () => 'https://siks.kemensos.go.id/verifikasi-transaksi-sudah-salur-bansos', isClosed: () => false };
+
+  assert.equal(selectVerifikasiSalurPage([sindenTab]).page, null);
+  assert.equal(selectVerifikasiSalurPage([sindenTab, siksOtherTab]).page, siksOtherTab);
+  assert.equal(selectVerifikasiSalurPage([sindenTab, siksOtherTab]).needsGoto, true);
+  assert.equal(selectVerifikasiSalurPage([sindenTab, siksTargetTab]).page, siksTargetTab);
+  assert.equal(selectVerifikasiSalurPage([sindenTab, siksTargetTab]).needsGoto, false);
+});
+
+test('VerifikasiSalurFiller.verifyRowInModal Dry-Run berhenti di Batal dan Auto-Submit menutup alert Berhasil + Kode 222', async () => {
+  const filler = new VerifikasiSalurFiller({ stepTimeoutMs: 5000 });
+  const item = { id: 10, nik: '3205331310780003', nama: 'APIP SUPRIATNA', jenis_bansos: 'SEMBAKO' };
+
+  const dry = createMockVerifikasiPage();
+  const dryRes = await filler.verifyRowInModal(dry.page, dry.mockRow, item, 'SEMBAKO', verifyModalMatchesItem, { dryRun: true });
+  assert.equal(dryRes.outcome, 'dry_run_ok');
+  assert.ok(dry.page._events.includes('radio:Ya'));
+  assert.ok(dry.page._events.some((e) => e.endsWith(':Batal')));
+  assert.ok(!dry.page._events.some((e) => e.includes('Ya, lanjutkan')));
+
+  const auto = createMockVerifikasiPage();
+  const autoRes = await filler.verifyRowInModal(auto.page, auto.mockRow, item, 'SEMBAKO', verifyModalMatchesItem, { dryRun: false });
+  assert.equal(autoRes.outcome, 'synced');
+  assert.equal(autoRes.needCaptchaReload, true);
+  assert.equal(auto.page._state().activeResponses.length, 0);
+});
+
+test('VerifikasiSalurFiller.verifyRowInModal menolak modal jika 16 digit NIK tidak cocok', async () => {
+  const filler = new VerifikasiSalurFiller({ stepTimeoutMs: 5000 });
+  const mismatch = createMockVerifikasiPage();
+  const res = await filler.verifyRowInModal(
+    mismatch.page,
+    mismatch.mockRow,
+    { id: 99, nik: '3205331310780099', nama: 'APIP SUPRIATNA' },
+    'SEMBAKO',
+    verifyModalMatchesItem,
+    { dryRun: false }
+  );
+  assert.equal(res.outcome, 'mismatch');
+  assert.ok(mismatch.page._events.some((e) => e.endsWith(':Batal')));
+  assert.ok(!mismatch.page._events.includes('radio:Ya'));
+});
+
+test('applyLogLineToProgress melacak baris log Verifikasi Salur dan status jeda Captcha', () => {
+  const prog = createBridgeProgress(5);
+  applyLogLineToProgress(prog, '[2026-12-23T04:00:00Z] INFO  Antrean SINDEN ditemukan: 3 Dokumentasi Bansos');
+  assert.equal(prog.total, 3);
+  applyLogLineToProgress(prog, '[2026-12-23T04:00:01Z] WARN  [Verifikasi Salur] Menunggu operator memilih filter, mengisi Captcha, lalu klik Cari di browser Edge...');
+  assert.equal(prog.currentStep, 'Menunggu Captcha (Edge)');
+  applyLogLineToProgress(prog, '[2026-12-23T04:00:10Z] INFO  Selesai Verifikasi Salur #10 (320533******0003) status=synced | locked=true');
+  assert.equal(prog.succeeded, 1);
+  assert.equal(prog.completed, 1);
+  assert.equal(prog.remaining, 2);
+  applyLogLineToProgress(prog, '[2026-12-23T04:00:12Z] WARN  Data #11 (320114******0001 | ALFIAH) diturunkan ke urutan bawah (by updated_at).');
+  assert.equal(prog.holdManual, 1);
+  assert.equal(prog.completed, 2);
+  assert.equal(prog.remaining, 1);
+});

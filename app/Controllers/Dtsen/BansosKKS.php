@@ -203,8 +203,28 @@ class BansosKKS extends BaseController
             $nikMasked = $maskNumber($row['nik_kpm'], 'nik');
             $kksMasked = $maskNumber($row['nomor_kks'], 'nokk');
 
-            // 🚀 3. INDIKATOR GEMBOK VISUAL
+            // 🚀 3. INDIKATOR GEMBOK & STATUS SYNC SIKS-NG VISUAL
             $badgeLock = $isLocked ? '<span class="badge bg-danger p-2 shadow-sm" title="Data Telah Diverifikasi & Dikunci"><i class="fas fa-lock"></i></span>' : '';
+            $syncStatus = strtolower(trim((string) ($row['siks_sync_status'] ?? '')));
+            $syncNote = trim((string) ($row['siks_sync_note'] ?? ''));
+            $syncNoteEsc = esc($syncNote !== '' ? (mb_strlen($syncNote) > 80 ? mb_substr($syncNote, 0, 77) . '...' : $syncNote) : '');
+            $syncTitleEsc = esc($syncNote !== '' ? $syncNote : $syncStatus);
+            $badgeSync = '';
+            if ($roleId <= 3 && $syncStatus !== '') {
+                if ($syncStatus === 'synced') {
+                    $badgeSync = '<div class="mt-1"><span class="badge bg-success" title="' . $syncTitleEsc . '"><i class="fas fa-check-double mr-1"></i>Tersinkron SIKS</span></div>';
+                } elseif ($syncStatus === 'hold_manual') {
+                    $badgeSync = '<div class="mt-1"><span class="badge bg-warning text-dark" title="' . $syncTitleEsc . '"><i class="fas fa-exclamation-triangle mr-1"></i>Hold Manual</span>'
+                        . ($syncNoteEsc !== '' ? '<div class="small text-muted mt-1" style="max-width:260px;white-space:normal;line-height:1.2;" title="' . $syncTitleEsc . '">' . $syncNoteEsc . '</div>' : '')
+                        . '</div>';
+                } elseif ($syncStatus === 'error') {
+                    $badgeSync = '<div class="mt-1"><span class="badge bg-danger" title="' . $syncTitleEsc . '"><i class="fas fa-times-circle mr-1"></i>Error SIKS</span>'
+                        . ($syncNoteEsc !== '' ? '<div class="small text-danger mt-1" style="max-width:260px;white-space:normal;line-height:1.2;" title="' . $syncTitleEsc . '">' . $syncNoteEsc . '</div>' : '')
+                        . '</div>';
+                } elseif ($syncStatus === 'pending' && $isLocked === 0 && $statusKelengkapan === 1) {
+                    $badgeSync = '<div class="mt-1"><span class="badge bg-light text-secondary border" title="' . $syncTitleEsc . '"><i class="fas fa-hourglass-half mr-1"></i>Antre SIKS</span></div>';
+                }
+            }
 
             // 🚀 PERBAIKAN 2: Hapus d-none d-md-block! Gunakan d-flex flex-wrap agar badge otomatis rapi di layar HP maupun Desktop
             $colDetail = '
@@ -227,6 +247,7 @@ class BansosKKS extends BaseController
                         <span class="badge bg-success p-2 shadow-sm">' . $nominal . '</span>
                         ' . $badgeLock . ' 
                     </div>
+                    ' . $badgeSync . '
                     <div class="small text-muted mt-2 d-flex align-items-center justify-content-start justify-content-md-end">
                          <i class="fas fa-credit-card mr-2"></i> ' . $kksMasked . '
                     </div>
@@ -244,11 +265,16 @@ class BansosKKS extends BaseController
                     ? '<button class="btn btn-sm btn-danger btn-toggle-lock shadow-sm" data-id="' . $row['id'] . '" data-status="1" title="Buka Kunci"><i class="fas fa-lock"></i></button>'
                     : '<button class="btn btn-sm btn-outline-secondary btn-toggle-lock" data-id="' . $row['id'] . '" data-status="0" title="Kunci Data"><i class="fas fa-unlock"></i></button>';
 
+                $btnResetSiks = '';
+                if ($isLocked === 0 && in_array($syncStatus, ['hold_manual', 'error'], true)) {
+                    $btnResetSiks = '<button type="button" class="btn btn-sm btn-outline-secondary btn-reset-siks-kks" data-id="' . $row['id'] . '" title="Reset Status SIKS-NG ke Antre"><i class="fas fa-redo"></i></button>';
+                }
+
                 // Admin bisa edit apa saja (tambahkan atribut data-kelengkapan agar JS tahu ini mode apa)
                 $btnEdit = '<button class="btn btn-sm btn-outline-warning btn-edit shadow-sm" data-id="' . $row['id'] . '" data-kelengkapan="' . $statusKelengkapan . '" title="Edit Data"><i class="fas fa-edit"></i></button>';
                 $btnDelete = '<button class="btn btn-sm btn-outline-danger btn-delete shadow-sm" data-id="' . $row['id'] . '" title="Hapus"><i class="fas fa-trash-alt"></i></button>';
 
-                $btnActionHTML = $btnLock . $btnEdit . $btnDelete;
+                $btnActionHTML = $btnLock . $btnResetSiks . $btnEdit . $btnDelete;
             } else {
                 // === EKSKLUSIF PENTRI (ROLE >= 4) ===
                 if ($statusKelengkapan == 0) {
@@ -263,7 +289,16 @@ class BansosKKS extends BaseController
             // Gabungkan semua tombol ke dalam wrapper flex
             $btnAction = '<div class="d-flex flex-row justify-content-center align-items-center" style="gap: 5px;">' . $btnActionHTML . '</div>';
 
-            $data[] = [$no++, $colFoto, $colDetail, $btnAction];
+            if ($roleId <= 3) {
+                $isEligibleChk = ($statusKelengkapan === 1 && $isLocked === 0);
+                $chkTitle = $isLocked === 1
+                    ? 'Sudah dikunci/tervalidasi'
+                    : ($statusKelengkapan === 0 ? 'Belum lengkap (menunggu foto)' : 'Pilih untuk verifikasi SIKS-NG');
+                $colCheck = '<input type="checkbox" class="form-check-input kks-chk" value="' . (int) $row['id'] . '" data-id="' . (int) $row['id'] . '" data-sync="' . esc($syncStatus) . '"' . ($isEligibleChk ? '' : ' disabled') . ' title="' . esc($chkTitle) . '" aria-label="Pilih KPM #' . (int) $row['id'] . '">';
+                $data[] = [$colCheck, $no++, $colFoto, $colDetail, $btnAction];
+            } else {
+                $data[] = [$no++, $colFoto, $colDetail, $btnAction];
+            }
         }
 
         return $this->response->setJSON(['data' => $data]);
@@ -926,41 +961,63 @@ class BansosKKS extends BaseController
 
         $file = $this->request->getFile('file_excel');
         if (!$file || !$file->isValid()) {
-            return redirect()->to('/bansos-kks')->with('error', 'Pilih file Excel yang valid!');
+            return redirect()->to('/bansos-kks')->with('error', 'Pilih file CSV / Excel yang valid!');
+        }
+
+        $importMode = trim((string) ($this->request->getPost('import_mode') ?? 'belum_verifikasi'));
+        if (!in_array($importMode, ['belum_verifikasi', 'sudah_verifikasi'], true)) {
+            $importMode = 'belum_verifikasi';
         }
 
         try {
-            $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($file->getTempName());
+            $ext = strtolower($file->getClientExtension() ?: pathinfo($file->getName(), PATHINFO_EXTENSION));
+            if ($ext === 'csv') {
+                $firstLine = (string) (@file($file->getTempName())[0] ?? '');
+                $delimiter = ',';
+                $counts = [
+                    '|' => substr_count($firstLine, '|'),
+                    ';' => substr_count($firstLine, ';'),
+                    ',' => substr_count($firstLine, ','),
+                ];
+                arsort($counts);
+                $bestDelim = array_key_first($counts);
+                if ($bestDelim !== null && $counts[$bestDelim] > 0) {
+                    $delimiter = $bestDelim;
+                }
+                $reader = new \PhpOffice\PhpSpreadsheet\Reader\Csv();
+                $reader->setDelimiter($delimiter);
+                $reader->setEnclosure('"');
+                $reader->setInputEncoding('UTF-8');
+                $spreadsheet = $reader->load($file->getTempName());
+            } else {
+                $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($file->getTempName());
+            }
+
             $sheet = $spreadsheet->getActiveSheet();
             $rows = $sheet->toArray();
 
+            $hasSyncCols = $this->ensureSiksSyncColumnsSafe();
             $insertData = [];
-            $jumlahDouble = 0;
+            $countPrBaru = 0;
+            $countPrSudahAda = 0;
+            $countSiapVerifikasi = 0;
+            $countDikunciMassal = 0;
+            $countSudahKunci = 0;
+            $countTidakDitemukan = 0;
 
             foreach ($rows as $index => $row) {
                 if ($index == 0) continue; // Skip header di Baris 1
 
-                // Kolom A (0) = PERIODE (Misal: "SEMBAKO JUL - SEPT 2026")
-                $periodeRaw = strtoupper(trim($row[0] ?? ''));
+                $periodeRaw = strtoupper(trim((string) ($row[0] ?? '')));
+                $nik = preg_replace('/\D+/', '', (string) ($row[1] ?? ''));
 
-                // Kolom B (1) = NIK
-                $nik = trim($row[1] ?? '');
+                if ($nik === '' || $periodeRaw === '') continue;
 
-                if (empty($nik) || empty($periodeRaw)) continue;
-
-                // 🚀 1. EKSTRAKSI JENIS BANSOS DARI KOLOM PERIODE
-                $jenisBansos = 'SEMBAKO'; // Default
-                if (strpos($periodeRaw, 'PKH') !== false) {
-                    $jenisBansos = 'PKH';
-                }
-
-                // 🚀 2. KONVERSI PERIODE SIKS-NG KE FORMAT SINDEN (Tahap X Tahun YYYY)
-                // Cari Tahun (4 digit angka)
+                // Konversi PERIODE SIKS-NG ke format SINDEN (Tahap X Tahun YYYY)
                 preg_match('/\d{4}/', $periodeRaw, $matches);
                 $tahun = $matches[0] ?? date('Y');
 
-                // Tentukan Tahap berdasarkan rentang bulan
-                $tahap = 'Tahap 1'; // Default
+                $tahap = 'Tahap 1';
                 if (preg_match('/TAHAP\s*(\d+)/', $periodeRaw, $matchTahap)) {
                     $tahap = 'Tahap ' . $matchTahap[1];
                 } elseif (preg_match('/JAN|FEB|MAR/', $periodeRaw)) {
@@ -972,63 +1029,121 @@ class BansosKKS extends BaseController
                 } elseif (preg_match('/OKT|NOV|DES/', $periodeRaw)) {
                     $tahap = 'Tahap 4';
                 }
-
-                // Hasil Akhir: "Tahap 3 Tahun 2026"
                 $tahapSalurFinal = $tahap . ' Tahun ' . $tahun;
 
-                // Kolom O (14) = NOMOR KARTU. Jika kosong, fallback ke Kolom N (13) NOMOR REKENING
-                $noKks = trim($row[14] ?? '');
-                if (empty($noKks) || $noKks === '-') {
-                    $noKks = trim($row[13] ?? '');
-                }
-                if (empty($noKks)) $noKks = '-';
+                // Deteksi program dari kolom PKH (index 10) & SEMBAKO (index 11) bernilai Ya/Tidak
+                $colPkh = strtolower(trim((string) ($row[10] ?? '')));
+                $colSembako = strtolower(trim((string) ($row[11] ?? '')));
+                $programs = [];
+                if ($colPkh === 'ya') $programs[] = 'PKH';
+                if ($colSembako === 'ya') $programs[] = 'SEMBAKO';
 
-                // Kolom P (15) = NOMINAL
-                $rawNominal = trim($row[15] ?? '0');
+                // Fallback jika kolom 10/11 tidak terisi (format Excel lama)
+                if (empty($programs)) {
+                    if (strpos($periodeRaw, 'PKH') !== false) $programs[] = 'PKH';
+                    if (strpos($periodeRaw, 'SEMBAKO') !== false || strpos($periodeRaw, 'BPNT') !== false) $programs[] = 'SEMBAKO';
+                    if (empty($programs)) $programs[] = 'SEMBAKO';
+                }
+
+                // Nomor KKS (index 14), fallback ke Nomor Rekening (index 13)
+                $noKks = trim((string) ($row[14] ?? ''));
+                if ($noKks === '' || $noKks === '-') {
+                    $noKks = trim((string) ($row[13] ?? ''));
+                }
+                if ($noKks === '') $noKks = '-';
+
+                // Nominal (index 15 bila tersedia)
+                $rawNominal = trim((string) ($row[15] ?? '0'));
                 $nominalCair = (int) preg_replace('/\D/', '', $rawNominal);
 
-                // 🛡️ RADAR ANTI-DOUBLE
-                $cekDouble = $this->db->table('dtsen_bansos_kks')
-                    ->where('nik_kpm', $nik)
-                    ->where('tahap_salur', $tahapSalurFinal) // Gunakan format yang sudah dikonversi
-                    ->groupStart()
-                    ->where('jenis_bansos', $jenisBansos)
-                    ->orWhere('jenis_bansos', 'PKH + SEMBAKO')
-                    ->groupEnd()
-                    ->countAllResults();
+                foreach ($programs as $jenisBansos) {
+                    $existing = $this->db->table('dtsen_bansos_kks')
+                        ->where('nik_kpm', $nik)
+                        ->where('tahap_salur', $tahapSalurFinal)
+                        ->whereIn('jenis_bansos', [$jenisBansos, 'PKH + SEMBAKO'])
+                        ->orderBy('id', 'DESC')
+                        ->get()
+                        ->getRowArray();
 
-                if ($cekDouble > 0) {
-                    $jumlahDouble++;
-                    continue;
+                    if (!$existing) {
+                        if ($importMode === 'sudah_verifikasi') {
+                            $countTidakDitemukan++;
+                            continue;
+                        }
+
+                        $newRow = [
+                            'nik_kpm'            => $nik,
+                            'nama_kpm'           => trim((string) ($row[2] ?? '')),
+                            'nomor_kks'          => $noKks,
+                            'jenis_bansos'       => $jenisBansos,
+                            'tahap_salur'        => $tahapSalurFinal,
+                            'nominal_cair'       => $nominalCair,
+                            'status_kelengkapan' => 0,
+                            'status_salur'       => null,
+                            'is_locked'          => 0,
+                            'created_by'         => session()->get('id'),
+                            'created_at'         => date('Y-m-d H:i:s'),
+                            'updated_at'         => date('Y-m-d H:i:s'),
+                        ];
+                        if ($hasSyncCols) {
+                            $newRow['siks_sync_status'] = 'pending';
+                            $newRow['siks_sync_note']   = 'Tugas diimpor dari CSV Daftar Belum Verifikasi SIKS-NG.';
+                        }
+                        $insertData[] = $newRow;
+                        $countPrBaru++;
+                        continue;
+                    }
+
+                    $isLocked = (int) ($existing['is_locked'] ?? 0);
+                    $isLengkap = (int) ($existing['status_kelengkapan'] ?? 0) === 1
+                        || !empty($existing['status_salur'])
+                        || !empty($existing['foto_kpm_kks']);
+
+                    if ($isLocked === 1) {
+                        $countSudahKunci++;
+                        continue;
+                    }
+
+                    if ($isLengkap) {
+                        if ($importMode === 'sudah_verifikasi') {
+                            $updateData = [
+                                'is_locked'  => 1,
+                                'updated_at' => date('Y-m-d H:i:s'),
+                            ];
+                            if ($hasSyncCols) {
+                                $updateData['siks_sync_status'] = 'synced';
+                                $updateData['siks_synced_at']   = date('Y-m-d H:i:s');
+                                $updateData['siks_sync_note']   = 'Dikunci massal dari CSV Daftar Sudah Verifikasi SIKS-NG.';
+                            }
+                            $this->db->table('dtsen_bansos_kks')->where('id', (int) $existing['id'])->update($updateData);
+                            $countDikunciMassal++;
+                        } else {
+                            if ($hasSyncCols) {
+                                $this->db->table('dtsen_bansos_kks')->where('id', (int) $existing['id'])->update([
+                                    'siks_sync_status' => 'pending',
+                                    'siks_sync_note'   => 'Cocok di CSV Belum Verifikasi SIKS-NG — siap diverifikasi.',
+                                ]);
+                            }
+                            $countSiapVerifikasi++;
+                        }
+                    } else {
+                        $countPrSudahAda++;
+                    }
                 }
-
-                $insertData[] = [
-                    'nik_kpm'            => $nik,
-                    // Kolom C (2) = NAMA
-                    'nama_kpm'           => trim($row[2] ?? ''),
-                    'nomor_kks'          => $noKks,
-                    'jenis_bansos'       => $jenisBansos,
-                    'tahap_salur'        => $tahapSalurFinal, // Simpan format SINDEN
-                    'nominal_cair'       => $nominalCair,
-                    'status_kelengkapan' => 0,
-                    'status_salur'       => null,
-                    'created_by'         => session()->get('id'),
-                    'created_at'         => date('Y-m-d H:i:s'),
-                    'updated_at'         => date('Y-m-d H:i:s')
-                ];
             }
 
             if (!empty($insertData)) {
                 $this->db->table('dtsen_bansos_kks')->insertBatch($insertData);
             }
 
-            $pesanSukses = count($insertData) . ' Data Tugas Dokumentasi berhasil diimpor!';
-            if ($jumlahDouble > 0) {
-                $pesanSukses .= ' (Mengabaikan ' . $jumlahDouble . ' data duplikat/sudah ada sebelumnya).';
+            if ($importMode === 'sudah_verifikasi') {
+                $pesan = "Rekonsiliasi CSV Sudah Verifikasi selesai: {$countDikunciMassal} dikunci massal, {$countSudahKunci} sudah terkunci sebelumnya, {$countPrSudahAda} belum lengkap (PR), {$countTidakDitemukan} belum ada di SINDEN.";
+            } else {
+                $pesan = "Rekonsiliasi CSV Belum Verifikasi selesai: {$countPrBaru} PR baru dibuat, {$countSiapVerifikasi} data lengkap siap verifikasi SIKS-NG, {$countSudahKunci} sudah terkunci, {$countPrSudahAda} PR sudah ada.";
             }
 
-            return redirect()->to('/bansos-kks')->with('success', $pesanSukses);
-        } catch (\Exception $e) {
+            return redirect()->to('/bansos-kks')->with('success', $pesan);
+        } catch (\Throwable $e) {
             return redirect()->to('/bansos-kks')->with('error', 'Gagal memproses file: ' . $e->getMessage());
         }
     }
@@ -1388,5 +1503,408 @@ class BansosKKS extends BaseController
         } catch (\Throwable $e) {
             return $this->response->setJSON(['categories' => [], 'tervalidasi' => [], 'menunggu' => [], 'pr' => []]);
         }
+    }
+
+    // ========================================================
+    // 🤖 LOCAL BRIDGE VERIFIKASI TRANSAKSI SALUR SIKS-NG
+    // ========================================================
+    private function ensureSiksSyncColumnsSafe(): bool
+    {
+        try {
+            return $this->db->fieldExists('siks_sync_status', 'dtsen_bansos_kks')
+                && $this->db->fieldExists('siks_synced_at', 'dtsen_bansos_kks')
+                && $this->db->fieldExists('siks_sync_note', 'dtsen_bansos_kks');
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    private function getRequestDataAssoc(): array
+    {
+        $json = $this->request->getJSON(true);
+        if (is_array($json) && !empty($json)) {
+            return $json;
+        }
+        $post = $this->request->getPost();
+        return is_array($post) ? $post : [];
+    }
+
+    private function resolveBansosPrograms(string $jenisBansos): array
+    {
+        $upper = strtoupper(trim($jenisBansos));
+        $progs = [];
+        if (strpos($upper, 'PKH') !== false) $progs[] = 'PKH';
+        if (strpos($upper, 'SEMBAKO') !== false || strpos($upper, 'BPNT') !== false) $progs[] = 'SEMBAKO';
+        return $progs;
+    }
+
+    public function siksQueue()
+    {
+        $roleId = (int) (session()->get('role_id') ?? 99);
+        if ($roleId <= 0 || $roleId > 3) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'    => 'forbidden',
+                'success'   => false,
+                'message'   => 'Akses jembatan SIKS-NG hanya untuk Superadmin/Admin/Operator (role <= 3).',
+            ]);
+        }
+
+        if (!$this->ensureSiksSyncColumnsSafe()) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'Kolom siks_sync_status belum tersedia. Jalankan php spark migrate terlebih dahulu.',
+            ]);
+        }
+
+        try {
+            $user = $this->authModel->getUserId();
+            $user = is_array($user) ? $user : [];
+            $kodeDesa = session()->get('kode_desa') ?? ($user['kode_desa'] ?? '');
+
+            $filterPetugas = trim((string) ($this->request->getGet('petugas') ?? ''));
+            $filterRw      = trim((string) ($this->request->getGet('rw') ?? ''));
+            $filterRt      = trim((string) ($this->request->getGet('rt') ?? ''));
+            $filterTahap   = trim((string) ($this->request->getGet('tahap') ?? ''));
+            $filterJenis   = strtoupper(trim((string) ($this->request->getGet('jenis') ?? '')));
+            $rawIds        = trim((string) ($this->request->getGet('ids') ?? ''));
+            $includeHold   = ((string) ($this->request->getGet('include_hold') ?? '') === '1');
+            $limit         = (int) ($this->request->getGet('limit') ?? 50);
+            $limit         = max(1, min(200, $limit));
+
+            $builder = $this->db->table('dtsen_bansos_kks b')
+                ->select('b.*, MAX(m.alamat) as alamat, MAX(m.rt) as rt, MAX(m.rw) as rw', false)
+                ->join('dtsen_master_kks m', 'm.nik = b.nik_kpm', 'left')
+                ->join('dtsen_art a', 'a.nik = b.nik_kpm', 'left')
+                ->join('dtsen_kk k', 'k.id_kk = a.id_kk', 'left')
+                ->join('dtsen_rt rt', 'rt.id_rt = k.id_rt', 'left');
+
+            $wilayahTugas = trim((string) ($user['wilayah_tugas'] ?? ''));
+            $roleTarget = $roleId;
+            if ($filterPetugas !== '') {
+                $petugas = $this->db->table('dtks_users')->select('wilayah_tugas')->where('id', $filterPetugas)->get()->getRowArray();
+                if ($petugas) {
+                    $wilayahTugas = trim((string) ($petugas['wilayah_tugas'] ?? ''));
+                    $roleTarget = 4;
+                }
+            }
+
+            $this->applyWilayahFilter($builder, [
+                'kode_desa'     => $kodeDesa,
+                'wilayah_tugas' => $wilayahTugas,
+            ], $roleTarget);
+
+            // Hanya data lengkap (status_kelengkapan=1 atau sudah ada status_salur/foto) & belum dikunci
+            $builder->where('b.is_locked', 0)
+                ->groupStart()
+                    ->where('b.status_kelengkapan', 1)
+                    ->orWhere("(b.status_salur IS NOT NULL AND b.status_salur != '')", null, false)
+                    ->orWhere("(b.foto_kpm_kks IS NOT NULL AND b.foto_kpm_kks != '')", null, false)
+                ->groupEnd();
+
+            $selectedIds = [];
+            if ($rawIds !== '') {
+                foreach (explode(',', $rawIds) as $part) {
+                    $idNum = (int) trim($part);
+                    if ($idNum > 0) $selectedIds[] = $idNum;
+                    if (count($selectedIds) >= 200) break;
+                }
+                $selectedIds = array_values(array_unique($selectedIds));
+            }
+
+            if (!empty($selectedIds)) {
+                $builder->whereIn('b.id', $selectedIds);
+            } else {
+                if ($filterRw !== '') $builder->where('m.rw', str_pad($filterRw, 3, '0', STR_PAD_LEFT));
+                if ($filterRt !== '') $builder->where('m.rt', str_pad($filterRt, 3, '0', STR_PAD_LEFT));
+                if ($filterTahap !== '') $builder->where('b.tahap_salur', $filterTahap);
+                if ($filterJenis === 'PKH') {
+                    $builder->whereIn('b.jenis_bansos', ['PKH', 'PKH + SEMBAKO']);
+                } elseif ($filterJenis === 'SEMBAKO') {
+                    $builder->whereIn('b.jenis_bansos', ['SEMBAKO', 'PKH + SEMBAKO']);
+                }
+                if (!$includeHold) {
+                    $builder->groupStart()
+                        ->where('b.siks_sync_status IS NULL', null, false)
+                        ->orWhere('b.siks_sync_status', '')
+                        ->orWhere('b.siks_sync_status', 'pending')
+                    ->groupEnd();
+                }
+            }
+
+            $rows = $builder
+                ->groupBy('b.id')
+                ->orderBy('b.updated_at', 'ASC')
+                ->orderBy('b.id', 'ASC')
+                ->limit(max($limit, count($selectedIds)))
+                ->get()
+                ->getResultArray();
+
+            $items = [];
+            foreach ($rows as $row) {
+                $items[] = [
+                    'id'               => (int) $row['id'],
+                    'nik'              => preg_replace('/\D+/', '', (string) ($row['nik_kpm'] ?? '')),
+                    'nama'             => trim((string) ($row['nama_kpm'] ?? '')),
+                    'nomor_kks'        => trim((string) ($row['nomor_kks'] ?? '')),
+                    'jenis_bansos'     => trim((string) ($row['jenis_bansos'] ?? '')),
+                    'programs'         => $this->resolveBansosPrograms((string) ($row['jenis_bansos'] ?? '')),
+                    'tahap_salur'      => trim((string) ($row['tahap_salur'] ?? '')),
+                    'status_salur'     => trim((string) ($row['status_salur'] ?? '')),
+                    'siks_sync_status' => trim((string) ($row['siks_sync_status'] ?? '')),
+                    'alamat'           => trim((string) ($row['alamat'] ?? '')),
+                    'rt'               => trim((string) ($row['rt'] ?? '')),
+                    'rw'               => trim((string) ($row['rw'] ?? '')),
+                ];
+            }
+
+            return $this->response->setJSON([
+                'status'  => 'success',
+                'success' => true,
+                'total'   => count($items),
+                'items'   => $items,
+            ]);
+        } catch (\Throwable $e) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'  => 'error',
+                'success' => false,
+                'message' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    public function siksComplete()
+    {
+        $roleId = (int) (session()->get('role_id') ?? 99);
+        if ($roleId <= 0 || $roleId > 3) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'    => 'forbidden',
+                'success'   => false,
+                'message'   => 'Akses jembatan SIKS-NG hanya untuk Superadmin/Admin/Operator (role <= 3).',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        if (!$this->ensureSiksSyncColumnsSafe()) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'Kolom siks_sync_status belum tersedia. Jalankan php spark migrate terlebih dahulu.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $input  = $this->getRequestDataAssoc();
+        $id     = (int) ($input['id'] ?? $input['usulan_id'] ?? 0);
+        $source = trim((string) ($input['source'] ?? 'verified_form'));
+        $note   = trim((string) ($input['note'] ?? 'Terverifikasi di SIKS-NG — otomatis dikunci.'));
+
+        if ($id <= 0) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'ID dokumentasi tidak valid.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $row = $this->db->table('dtsen_bansos_kks')->where('id', $id)->get()->getRowArray();
+        if (!$row) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'Data dokumentasi bansos tidak ditemukan.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $this->db->table('dtsen_bansos_kks')->where('id', $id)->update([
+            'is_locked'        => 1,
+            'siks_sync_status' => 'synced',
+            'siks_synced_at'   => date('Y-m-d H:i:s'),
+            'siks_sync_note'   => mb_substr($note !== '' ? $note : 'Terverifikasi di SIKS-NG.', 0, 2000),
+            'updated_at'       => date('Y-m-d H:i:s'),
+        ]);
+
+        return $this->response->setJSON([
+            'status'    => 'success',
+            'success'   => true,
+            'id'        => $id,
+            'is_locked' => 1,
+            'source'    => $source,
+            'message'   => 'Data berhasil ditandai tersinkron SIKS-NG dan dikunci.',
+            'csrfToken' => csrf_hash(),
+        ]);
+    }
+
+    public function siksStatus()
+    {
+        $roleId = (int) (session()->get('role_id') ?? 99);
+        if ($roleId <= 0 || $roleId > 3) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'    => 'forbidden',
+                'success'   => false,
+                'message'   => 'Akses ditolak.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        if (!$this->ensureSiksSyncColumnsSafe()) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'Kolom siks_sync_status belum tersedia.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $input  = $this->getRequestDataAssoc();
+        $id     = (int) ($input['id'] ?? $input['usulan_id'] ?? 0);
+        $status = strtolower(trim((string) ($input['status'] ?? '')));
+        $note   = trim((string) ($input['note'] ?? ''));
+
+        if ($id <= 0 || !in_array($status, ['pending', 'hold_manual', 'error', 'synced'], true)) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'Parameter id atau status tidak valid.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $update = [
+            'siks_sync_status' => $status,
+            'siks_sync_note'   => $status === 'pending' && $note === '' ? null : mb_substr($note, 0, 2000),
+            'updated_at'       => date('Y-m-d H:i:s'),
+        ];
+        if ($status === 'synced') {
+            $update['siks_synced_at'] = date('Y-m-d H:i:s');
+        }
+
+        $this->db->table('dtsen_bansos_kks')->where('id', $id)->update($update);
+
+        return $this->response->setJSON([
+            'status'    => 'success',
+            'success'   => true,
+            'id'        => $id,
+            'message'   => 'Status SIKS-NG diperbarui.',
+            'csrfToken' => csrf_hash(),
+        ]);
+    }
+
+    public function siksStatusBulk()
+    {
+        $roleId = (int) (session()->get('role_id') ?? 99);
+        if ($roleId <= 0 || $roleId > 3) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'    => 'forbidden',
+                'success'   => false,
+                'message'   => 'Akses ditolak.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        if (!$this->ensureSiksSyncColumnsSafe()) {
+            return $this->response->setStatusCode(500)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'Kolom siks_sync_status belum tersedia.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $input  = $this->getRequestDataAssoc();
+        $rawIds = $input['ids'] ?? $input['usulan_ids'] ?? [];
+        $status = strtolower(trim((string) ($input['status'] ?? 'pending')));
+        $note   = trim((string) ($input['note'] ?? ''));
+
+        if (!is_array($rawIds) || empty($rawIds) || !in_array($status, ['pending', 'hold_manual', 'error'], true)) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'Parameter ids atau status tidak valid.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $ids = [];
+        foreach ($rawIds as $rawId) {
+            $idNum = (int) $rawId;
+            if ($idNum > 0) $ids[] = $idNum;
+            if (count($ids) >= 200) break;
+        }
+        $ids = array_values(array_unique($ids));
+        if (empty($ids)) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'Daftar ID kosong.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $this->db->table('dtsen_bansos_kks')
+            ->whereIn('id', $ids)
+            ->where('is_locked', 0)
+            ->update([
+                'siks_sync_status' => $status,
+                'siks_sync_note'   => $status === 'pending' && $note === '' ? null : mb_substr($note, 0, 2000),
+                'updated_at'       => date('Y-m-d H:i:s'),
+            ]);
+
+        return $this->response->setJSON([
+            'status'    => 'success',
+            'success'   => true,
+            'updated'   => count($ids),
+            'message'   => count($ids) . ' data direset ke Antre SIKS-NG.',
+            'csrfToken' => csrf_hash(),
+        ]);
+    }
+
+    public function siksDefer()
+    {
+        $roleId = (int) (session()->get('role_id') ?? 99);
+        if ($roleId <= 0 || $roleId > 3) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status'    => 'forbidden',
+                'success'   => false,
+                'message'   => 'Akses ditolak.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $input = $this->getRequestDataAssoc();
+        $id    = (int) ($input['id'] ?? $input['usulan_id'] ?? 0);
+        $note  = trim((string) ($input['note'] ?? 'Belum ditemukan di SIKS-NG — antrean diturunkan by date.'));
+
+        if ($id <= 0) {
+            return $this->response->setStatusCode(400)->setJSON([
+                'status'    => 'error',
+                'success'   => false,
+                'message'   => 'ID dokumentasi tidak valid.',
+                'csrfToken' => csrf_hash(),
+            ]);
+        }
+
+        $update = [
+            'updated_at' => date('Y-m-d H:i:s'),
+        ];
+        if ($this->ensureSiksSyncColumnsSafe()) {
+            $update['siks_sync_status'] = 'pending';
+            $update['siks_sync_note']   = mb_substr($note, 0, 2000);
+        }
+
+        $this->db->table('dtsen_bansos_kks')
+            ->where('id', $id)
+            ->where('is_locked', 0)
+            ->update($update);
+
+        return $this->response->setJSON([
+            'status'    => 'success',
+            'success'   => true,
+            'id'        => $id,
+            'message'   => 'Antrean diturunkan ke urutan bawah (by updated_at).',
+            'csrfToken' => csrf_hash(),
+        ]);
     }
 }

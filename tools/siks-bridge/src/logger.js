@@ -146,3 +146,31 @@ export function appendUsulanBansosCsv(record) {
   fs.appendFileSync(csvPath, `${row}\n`, 'utf8');
   return csvPath;
 }
+
+export function appendVerifikasiSalurCsv(record) {
+  ensureRuntimeDirs();
+  const csvPath = path.join(LOGS_DIR, `verifikasi-salur-${formatDateYmd()}.csv`);
+  const header = 'timestamp,id,nik,nama,program,tahap_salur,mode,status,note,screenshot\n';
+
+  if (!fs.existsSync(csvPath)) {
+    fs.writeFileSync(csvPath, header, 'utf8');
+  }
+
+  const row = [
+    new Date().toISOString(),
+    record.id ?? '',
+    record.nik ?? '',
+    record.nama ?? '',
+    record.program ?? '',
+    record.tahap_salur ?? '',
+    record.mode ?? '',
+    record.status ?? '',
+    record.note ?? '',
+    record.screenshot ?? '',
+  ]
+    .map(csvEscape)
+    .join(',');
+
+  fs.appendFileSync(csvPath, `${row}\n`, 'utf8');
+  return csvPath;
+}

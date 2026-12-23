@@ -715,7 +715,7 @@ export function applyLogLineToProgress(progress, line) {
   const text = String(line || '').trim();
   if (!text) return progress;
 
-  const queueMatch = text.match(/Antrean SINDEN ditemukan:\s*(\d+)\s*(?:KK|Usulan Bansos)/i);
+  const queueMatch = text.match(/Antrean SINDEN ditemukan:\s*(\d+)\s*(?:KK|Usulan Bansos|Dokumentasi Bansos)/i);
   if (queueMatch) {
     progress.total = Number(queueMatch[1]) || 0;
     progress.remaining = Math.max(0, progress.total - progress.completed);
@@ -751,12 +751,31 @@ export function applyLogLineToProgress(progress, line) {
   }
 
   if (
-    /Selesai (?:KK|Usulan Bansos)\s+.*status=synced|\[DRY-RUN\]\s*Selesai aman untuk (?:KK|Usulan Bansos)|\[DRY-RUN\]\s*Melewati Apply SINDEN/i.test(text)
+    /Selesai (?:KK|Usulan Bansos|Verifikasi Salur)\s+.*status=synced|\[DRY-RUN\]\s*Selesai aman untuk (?:KK|Usulan Bansos|Verifikasi Salur)|\[DRY-RUN\]\s*Melewati Apply SINDEN/i.test(text)
   ) {
     progress.succeeded += 1;
     progress.completed += 1;
     progress.currentStep = 'Selesai';
     progress.remaining = Math.max(0, progress.total - progress.completed);
+    return progress;
+  }
+
+  if (/\[Verifikasi Salur\]\s*Menunggu operator/i.test(text)) {
+    progress.currentStep = 'Menunggu Captcha (Edge)';
+    return progress;
+  }
+
+  if (/diturunkan ke urutan bawah/i.test(text)) {
+    progress.holdManual += 1;
+    progress.completed += 1;
+    progress.currentStep = 'Antrean diturunkan';
+    progress.remaining = Math.max(0, progress.total - progress.completed);
+    return progress;
+  }
+
+  const vsStepMatch = text.match(/\[Verifikasi Salur\]\s*([^:]+)/i);
+  if (vsStepMatch) {
+    progress.currentStep = vsStepMatch[1].trim().slice(0, 40);
     return progress;
   }
 
@@ -910,4 +929,111 @@ export function matchUsulanBansosModalRow(rows, target = {}) {
     matched: null,
     reason: enriched.length === 0 ? 'empty_table' : 'not_found_or_ambiguous',
   };
+}
+
+/**
+ * Mengonversi teks periode SIKS-NG (mis. "SEMBAKO OKT - DES 2026")
+ * menjadi format SINDEN ("Tahap 4 Tahun 2026").
+ */
+export function parseSiksPeriodeToTahap(periodeRaw) {
+  const upper = String(periodeRaw || '').toUpperCase().trim();
+  if (!upper) return '';
+
+  const yearMatch = upper.match(/\b(20\d{2})\b/);
+  const tahun = yearMatch ? yearMatch[1] : '';
+  if (!tahun) return '';
+
+  let tahap = '';
+  const tahapMatch = upper.match(/TAHAP\s*(\d+)/);
+  if (tahapMatch) {
+    tahap = `Tahap ${tahapMatch[1]}`;
+  } else if (/JAN|FEB|MAR/.test(upper)) {
+    tahap = 'Tahap 1';
+  } else if (/APR|MEI|JUN/.test(upper)) {
+    tahap = 'Tahap 2';
+  } else if (/JUL|AGS|AGU|SEP/.test(upper)) {
+    tahap = 'Tahap 3';
+  } else if (/OKT|NOV|DES/.test(upper)) {
+    tahap = 'Tahap 4';
+  }
+
+  return tahap ? `${tahap} Tahun ${tahun}` : '';
+}
+
+/**
+ * Mencocokkan 1 baris tabel Verifikasi Transaksi Salur SIKS-NG
+ * ke item antrean SINDEN berdasarkan NIK prefix 12 digit + Nama + Program + Tahap.
+ */
+export function matchVerifikasiSalurRow(siksRow, queueItems = []) {
+  const list = Array.isArray(queueItems) ? queueItems : [];
+  if (!siksRow || list.length === 0) return null;
+
+  const rowPrefix12 = String(siksRow.nikPrefix12 || '').replace(/\D+/g, '').slice(0, 12);
+  if (rowPrefix12.length !== 12) return null;
+
+  const rowNamaNorm = normalizeText(siksRow.nama || '');
+  const rowPrograms = [];
+  if (siksRow.pkhYa) rowPrograms.push('PKH');
+  if (siksRow.sembakoYa) rowPrograms.push('SEMBAKO');
+  if (rowPrograms.length === 0) {
+    const pUpper = String(siksRow.periode || '').toUpperCase();
+    if (pUpper.includes('PKH')) rowPrograms.push('PKH');
+    if (pUpper.includes('SEMBAKO') || pUpper.includes('BPNT')) rowPrograms.push('SEMBAKO');
+  }
+  const rowTahap = parseSiksPeriodeToTahap(siksRow.periode || '');
+
+  const candidates = [];
+  for (const item of list) {
+    const itemNik = String(item?.nik || '').replace(/\D+/g, '');
+    if (itemNik.length !== 16 || itemNik.slice(0, 12) !== rowPrefix12) continue;
+
+    const itemPrograms = Array.isArray(item?.programs) && item.programs.length > 0
+      ? item.programs.map((p) => String(p).toUpperCase())
+      : (() => {
+          const j = String(item?.jenis_bansos || '').toUpperCase();
+          const out = [];
+          if (j.includes('PKH')) out.push('PKH');
+          if (j.includes('SEMBAKO') || j.includes('BPNT')) out.push('SEMBAKO');
+          return out;
+        })();
+
+    const commonProg = rowPrograms.find((p) => itemPrograms.includes(p)) || '';
+    if (!commonProg) continue;
+
+    if (rowTahap && item?.tahap_salur && normalizeText(rowTahap) !== normalizeText(item.tahap_salur)) {
+      continue;
+    }
+
+    const itemNamaNorm = normalizeText(item?.nama || '');
+    const namaExact = Boolean(rowNamaNorm && itemNamaNorm && rowNamaNorm === itemNamaNorm);
+    candidates.push({ item, program: commonProg, namaExact });
+  }
+
+  const exactMatches = candidates.filter((c) => c.namaExact);
+  if (exactMatches.length === 1) return exactMatches[0];
+  if (candidates.length === 1) return candidates[0];
+  return null;
+}
+
+/**
+ * Validasi ganda 16 digit NIK utuh + Program pada teks modal
+ * "Verifikasi Transaksi Salur Bansos" sebelum klik radio Ya.
+ */
+export function verifyModalMatchesItem(modalText, item, expectedProgram = '') {
+  const clean = String(modalText || '').replace(/\s+/g, ' ').trim();
+  const targetNik = String(item?.nik || '').replace(/\D+/g, '');
+  if (targetNik.length !== 16) {
+    return { ok: false, reason: 'NIK target di SINDEN bukan 16 digit.' };
+  }
+
+  if (!clean.includes(targetNik)) {
+    return { ok: false, reason: '16 digit NIK di modal SIKS-NG tidak cocok dengan NIK target SINDEN.' };
+  }
+
+  const progUpper = String(expectedProgram || '').toUpperCase().trim();
+  if (progUpper && !new RegExp(`\\b${progUpper}\\b`, 'i').test(clean)) {
+    return { ok: false, reason: `Program "${progUpper}" tidak cocok dengan teks modal SIKS-NG.` };
+  }
+
+  return { ok: true, reason: 'nik16+program' };
 }
