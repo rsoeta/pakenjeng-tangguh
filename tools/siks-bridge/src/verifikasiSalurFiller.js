@@ -197,9 +197,19 @@ export class VerifikasiSalurFiller {
       // Abaikan jika tombol Reset tidak tersedia
     }
 
+    const findLabeledControl = async (labelRe) => {
+      const byLabel = page
+        .locator('.MuiFormControl-root')
+        .filter({ has: page.locator('label', { hasText: labelRe }) })
+        .first();
+      const lCount = typeof byLabel?.count === 'function' ? await byLabel.count().catch(() => 0) : 0;
+      if (lCount > 0) return byLabel;
+      return page.locator('.MuiFormControl-root').filter({ hasText: labelRe }).first();
+    };
+
     const fillLabeledInput = async (labelRe, value) => {
       try {
-        const ctrl = page.locator('.MuiFormControl-root').filter({ hasText: labelRe }).first();
+        const ctrl = await findLabeledControl(labelRe);
         const input = ctrl.locator('input').first();
         if (await input.isVisible().catch(() => false)) {
           await input.fill(String(value || '')).catch(() => {});
@@ -212,16 +222,25 @@ export class VerifikasiSalurFiller {
     };
 
     // Bersihkan Nama & NIK terlebih dahulu, lalu isi sesuai mode batch
-    await fillLabeledInput(/^Nama$/i, nama || '');
-    await fillLabeledInput(/^NIK$/i, nik || '');
+    const namaOk = await fillLabeledInput(/^Nama$/i, nama || '');
+    const nikOk = await fillLabeledInput(/^NIK$/i, nik || '');
 
-    const selectMuiCombo = async (labelRe, matcherFn) => {
+    const selectMuiCombo = async (labelRe, matcherFn, waitEnabledMs = 0) => {
       try {
-        const ctrl = page.locator('.MuiFormControl-root').filter({ hasText: labelRe }).first();
+        const ctrl = await findLabeledControl(labelRe);
         const combo = ctrl.locator('[role="combobox"]').first();
-        if (!(await combo.isVisible().catch(() => false))) return false;
+        if (!(await combo.isVisible().catch(() => false))) return '';
+
+        if (waitEnabledMs > 0) {
+          const enDeadline = Date.now() + waitEnabledMs;
+          while (Date.now() < enDeadline) {
+            const ariaDis = await combo.getAttribute('aria-disabled').catch(() => '');
+            if (ariaDis !== 'true') break;
+            await page.waitForTimeout(200);
+          }
+        }
         const ariaDisabled = await combo.getAttribute('aria-disabled').catch(() => '');
-        if (ariaDisabled === 'true') return false;
+        if (ariaDisabled === 'true') return '';
 
         await combo.click().catch(() => {});
         const optDeadline = Date.now() + 2500;
@@ -244,7 +263,7 @@ export class VerifikasiSalurFiller {
         if (chosen) {
           await chosen.opt.click().catch(() => {});
           await page.waitForTimeout(250);
-          return true;
+          return chosen.txt || 'OK';
         }
 
         if (typeof page?.keyboard?.press === 'function') {
@@ -253,16 +272,20 @@ export class VerifikasiSalurFiller {
       } catch {
         // Abaikan jika combobox gagal dipilih
       }
-      return false;
+      return '';
     };
 
     const progUpper = String(program || '').toUpperCase().trim();
+    let bansosPicked = '';
     if (progUpper === 'PKH' || progUpper === 'SEMBAKO') {
       const progRe = progUpper === 'PKH' ? /\bPKH\b/i : /\b(?:SEMBAKO|BPNT)\b/i;
-      await selectMuiCombo(/^Bansos$/i, (opts) => opts.find((o) => progRe.test(o.txt)) || null);
-      await page.waitForTimeout(500);
+      bansosPicked = await selectMuiCombo(
+        /^Bansos$/i,
+        (opts) => opts.find((o) => progRe.test(o.txt)) || null
+      );
     }
 
+    let periodePicked = '';
     if (tahap) {
       const hints = tahapToSiksPeriodeHints(tahap);
       if (hints.monthsRe) {
@@ -272,21 +295,29 @@ export class VerifikasiSalurFiller {
             : progUpper === 'SEMBAKO'
               ? /\b(?:SEMBAKO|BPNT)\b/i
               : null;
-        await selectMuiCombo(/^Periode Bansos$/i, (opts) => {
-          const matchesPeriod = opts.filter(
-            (o) =>
-              hints.monthsRe.test(o.txt) &&
-              (!hints.tahun || o.txt.includes(hints.tahun))
-          );
-          if (matchesPeriod.length === 0) return null;
-          if (progRe) {
-            const withProg = matchesPeriod.find((o) => progRe.test(o.txt));
-            if (withProg) return withProg;
-          }
-          return matchesPeriod[0];
-        });
+        periodePicked = await selectMuiCombo(
+          /^Periode Bansos$/i,
+          (opts) => {
+            const matchesPeriod = opts.filter(
+              (o) =>
+                hints.monthsRe.test(o.txt) &&
+                (!hints.tahun || o.txt.includes(hints.tahun))
+            );
+            if (matchesPeriod.length === 0) return null;
+            if (progRe) {
+              const withProg = matchesPeriod.find((o) => progRe.test(o.txt));
+              if (withProg) return withProg;
+            }
+            return matchesPeriod[0];
+          },
+          2000
+        );
       }
     }
+
+    logInfo(
+      `[Verifikasi Salur] Status pengisian filter SIKS-NG: Nama=${namaOk ? (nama ? `"${nama}"` : '(kosong)') : 'GAGAL'} | NIK=${nikOk ? (nik ? '(terisi)' : '(kosong)') : 'GAGAL'} | Bansos=${bansosPicked || (progUpper ? 'GAGAL' : '-')} | Periode=${periodePicked || (tahap ? 'GAGAL' : '-')}`
+    );
 
     // Gulir area form Captcha agar terlihat oleh operator (TANPA membaca/mengisi/mengklik Cari)
     try {
@@ -304,6 +335,10 @@ export class VerifikasiSalurFiller {
         nik: String(nik || ''),
         program: progUpper,
         tahap: String(tahap || ''),
+        namaOk,
+        nikOk,
+        bansosPicked,
+        periodePicked,
       },
     };
   }
@@ -892,6 +927,7 @@ export class VerifikasiSalurFiller {
         const waitStart = Date.now();
         const deadline = waitStart + 20000;
         let sawLoading = false;
+        let pagChangedAt = 0;
         while (Date.now() < deadline) {
           const loading = await this.isTableLoading(page);
           const rows = await this.extractTableRows(page);
@@ -903,11 +939,23 @@ export class VerifikasiSalurFiller {
 
           const pagState = await readPaginationState();
           if (pagState && pagState.total > 0) {
-            if (pagState.end > beforeCount && (rows.length > beforeCount || pagState.isScrollable)) {
-              logInfo(
-                `[Verifikasi Salur] Ukuran halaman aktif: ${pagState.text} (${rows.length} baris terlihat).`
-              );
-              return true;
+            if (pagState.end > beforeCount) {
+              if (rows.length > beforeCount) {
+                logInfo(
+                  `[Verifikasi Salur] Ukuran halaman aktif: ${pagState.text} (${rows.length} baris terlihat).`
+                );
+                return true;
+              }
+              if (!pagChangedAt) {
+                pagChangedAt = Date.now();
+              } else if (pagState.isScrollable && Date.now() - pagChangedAt >= 3000) {
+                logInfo(
+                  `[Verifikasi Salur] Ukuran halaman aktif: ${pagState.text} (${rows.length} baris terlihat).`
+                );
+                return true;
+              }
+              await page.waitForTimeout(350);
+              continue;
             }
             if (pagState.end === pagState.total && pagState.total <= beforeCount) {
               logInfo(

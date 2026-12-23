@@ -83,7 +83,7 @@ function createMockVerifikasiPage({
         if (state === 'visible' && !d) throw new Error('dialog not visible');
       },
       innerText: async () => (d ? d.text : ''),
-      locator: (sel) => {
+      locator: (sel, opts) => {
         if (sel === 'input[type="radio"][value="1"]') {
           const r = {
             count: async () => (modalOpen ? 1 : 0),
@@ -129,7 +129,7 @@ function createMockVerifikasiPage({
     waitForTimeout: async () => {},
     screenshot: async () => {},
     isClosed: () => false,
-    locator: (sel) => {
+    locator: (sel, opts) => {
       if (sel === '.MuiDialog-root') return makeDialogs(null);
       if (sel === '.MuiDialog-root button:has-text("Tutup")') return makeBtn('Tutup', 'pageDialog');
       if (sel.includes('Daftar Belum Verifikasi')) return makeBtn('Daftar Belum Verifikasi', 'tab');
@@ -271,7 +271,7 @@ test('VerifikasiSalurFiller.extractTableRows membaca MUI DataGrid v6 role="gridc
   const makeRow = (rawText, cellTexts, hasVerifBtn = true) => ({
     isVisible: async () => true,
     innerText: async () => rawText,
-    locator: (sel) => {
+    locator: (sel, opts) => {
       if (sel.includes('[role="gridcell"]') && sel.includes('.MuiDataGrid-cell')) {
         return {
           count: async () => cellTexts.length,
@@ -300,7 +300,7 @@ test('VerifikasiSalurFiller.extractTableRows membaca MUI DataGrid v6 role="gridc
   ];
 
   const page = {
-    locator: (sel) => {
+    locator: (sel, opts) => {
       if (sel === 'table thead th, [role="columnheader"]') {
         return {
           count: async () => headerTexts.length,
@@ -443,7 +443,7 @@ test('VerifikasiSalurFiller.maximizeRowsPerPage membuka MUI select, memilih 100,
   const page = {
     waitForTimeout: async () => {},
     keyboard: { press: async () => {} },
-    locator: (sel) => {
+    locator: (sel, opts) => {
       if (sel === '.MuiTablePagination-select') {
         const el = {
           isVisible: async () => true,
@@ -583,7 +583,7 @@ test('VerifikasiSalurFiller.extractTableRows fast path via page.evaluate() menge
         hasVerifBtn: true,
       },
     ],
-    locator: (sel) => {
+    locator: (sel, opts) => {
       assert.equal(sel, 'table tbody tr, .MuiDataGrid-row, [role="row"]');
       return {
         nth: (i) => ({
@@ -696,7 +696,7 @@ test('VerifikasiSalurFiller.prepareSearchForm mereset, mengisi Nama/NIK + Bansos
   const page = {
     waitForTimeout: async () => {},
     keyboard: { press: async (k) => events.push(`key:${k}`) },
-    locator: (sel) => {
+    locator: (sel, opts) => {
       if (sel === 'button:has-text("Reset")') {
         const b = {
           isVisible: async () => true,
@@ -706,12 +706,17 @@ test('VerifikasiSalurFiller.prepareSearchForm mereset, mengisi Nama/NIK + Bansos
         };
         return b;
       }
+      if (sel === 'label') {
+        return { _labelRe: opts?.hasText };
+      }
       if (sel === '.MuiFormControl-root') {
         return {
-          filter: ({ hasText }) => {
-            const label = hasText.test('Nama') ? 'Nama' : hasText.test('NIK') ? 'NIK' : hasText.test('Bansos') ? 'Bansos' : 'Periode';
+          filter: ({ has, hasText }) => {
+            const re = has?._labelRe || hasText;
+            const label = re.test('Nama') ? 'Nama' : re.test('NIK') ? 'NIK' : re.test('Bansos') ? 'Bansos' : 'Periode';
             return {
               first: () => ({
+                count: async () => 1,
                 locator: (inner) => (inner === 'input' ? makeInput(label) : makeCombo(label)),
               }),
             };
@@ -744,12 +749,17 @@ test('VerifikasiSalurFiller.prepareSearchForm mereset, mengisi Nama/NIK + Bansos
     },
   };
 
-  await filler.prepareSearchForm(page, {
+  const prepRes = await filler.prepareSearchForm(page, {
     nama: 'AH',
     nik: '',
     program: 'SEMBAKO',
     tahap: 'Tahap 4 Tahun 2026',
   });
+
+  assert.equal(prepRes.filled.namaOk, true);
+  assert.equal(prepRes.filled.nikOk, true);
+  assert.equal(prepRes.filled.bansosPicked, 'SEMBAKO');
+  assert.equal(prepRes.filled.periodePicked, 'SEMBAKO OKT - DES 2026');
 
   assert.ok(events.includes('click:Reset'));
   assert.ok(events.includes('fill:Nama:AH'));
