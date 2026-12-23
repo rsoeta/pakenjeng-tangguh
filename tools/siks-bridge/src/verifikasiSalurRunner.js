@@ -542,7 +542,7 @@ async function main() {
 
       const scanOpts = { batchTargetIds, skipMaximize: isNikBatch };
       await scanPendingVerificationTab(`${batchTag} Pass 1`, scanOpts);
-      if (config.checkAlreadyVerified && !isBatchDone(batchTargetIds)) {
+      if ((isNikBatch || config.checkAlreadyVerified) && !isBatchDone(batchTargetIds)) {
         await scanAlreadyVerifiedTab(`${batchTag} Pass 2`, scanOpts);
       }
     }
@@ -550,7 +550,8 @@ async function main() {
 
   // PASS 3: Turunkan antrean (by updated_at) untuk sisa yang tidak ditemukan
   if (remainingMap.size > 0) {
-    const scopeLabel = config.checkAlreadyVerified
+    const checkedBothTabs = Boolean(config.checkAlreadyVerified || config.searchMode === 'nik');
+    const scopeLabel = checkedBothTabs
       ? 'kedua tab SIKS-NG'
       : 'Daftar Belum Verifikasi SIKS-NG';
     logInfo(`[Verifikasi Salur] Pass 3: ${remainingMap.size} data belum ditemukan di ${scopeLabel}.`);
@@ -569,7 +570,7 @@ async function main() {
     } else {
       for (const item of remainingMap.values()) {
         const maskedNik = maskKkForConsole(item.nik);
-        const note = config.checkAlreadyVerified
+        const note = checkedBothTabs
           ? 'Belum ditemukan di Daftar Belum/Sudah Verifikasi SIKS-NG — diturunkan ke urutan bawah.'
           : 'Belum ditemukan di Daftar Belum Verifikasi SIKS-NG — diturunkan ke urutan bawah.';
         await sinden.deferBansosKks(item.id, note).catch(() => {});
