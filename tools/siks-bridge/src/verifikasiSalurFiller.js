@@ -288,6 +288,105 @@ export class VerifikasiSalurFiller {
   }
 
   async extractTableRows(page) {
+    if (typeof page?.evaluate === 'function') {
+      const fastRows = await page
+        .evaluate(() => {
+          const idxMap = { nik: 0, nama: 1, pkh: 6, sembako: 7, periode: 8, aksi: 9 };
+          const ths = document.querySelectorAll('table thead th, [role="columnheader"]');
+          ths.forEach((th, i) => {
+            const txt = (th.innerText || '').replace(/\s+/g, ' ').trim().toUpperCase();
+            if (txt === 'NIK') idxMap.nik = i;
+            else if (txt === 'NAMA') idxMap.nama = i;
+            else if (txt.includes('PKH')) idxMap.pkh = i;
+            else if (txt.includes('SEMBAKO') || txt.includes('BPNT')) idxMap.sembako = i;
+            else if (txt.includes('PERIODE')) idxMap.periode = i;
+            else if (txt.includes('AKSI')) idxMap.aksi = i;
+          });
+
+          const trs = document.querySelectorAll('table tbody tr, .MuiDataGrid-row, [role="row"]');
+          const out = [];
+          for (let i = 0; i < trs.length; i++) {
+            const tr = trs[i];
+            const rect = tr.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) continue;
+            const rawText = (tr.innerText || '').replace(/\s+/g, ' ').trim();
+            if (!rawText || /^NIK\s+NAMA\s+KELURAHAN/i.test(rawText)) continue;
+
+            const cells = tr.querySelectorAll('td, [role="gridcell"], [role="cell"], .MuiDataGrid-cell');
+            const cCount = cells.length;
+            let nikCell = '';
+            let nama = '';
+            let pkhTxt = '';
+            let sembakoTxt = '';
+            let periode = '';
+
+            if (cCount >= 3) {
+              nikCell = cCount > idxMap.nik ? (cells[idxMap.nik].innerText || '').trim() : rawText;
+              nama = cCount > idxMap.nama ? (cells[idxMap.nama].innerText || '').trim() : '';
+              pkhTxt = cCount > idxMap.pkh ? (cells[idxMap.pkh].innerText || '').trim() : '';
+              sembakoTxt = cCount > idxMap.sembako ? (cells[idxMap.sembako].innerText || '').trim() : '';
+              periode = cCount > idxMap.periode ? (cells[idxMap.periode].innerText || '').trim() : '';
+            } else {
+              nikCell = rawText;
+            }
+
+            const prefixMatch =
+              String(nikCell || '').match(/\b(\d{12})(?:\*+|\d{4})?/) ||
+              String(rawText || '').match(/\b(\d{12})(?:\*+|\d{4})?/);
+            if (!prefixMatch) continue;
+
+            if (!pkhTxt && !sembakoTxt) {
+              const yaTidak = rawText.match(/\b(Ya|Tidak)\s+(Ya|Tidak)\b/i);
+              if (yaTidak) {
+                pkhTxt = yaTidak[1];
+                sembakoTxt = yaTidak[2];
+              }
+            }
+            if (!periode) {
+              const pMatch = rawText.match(
+                /\b((?:PKH|SEMBAKO|BPNT)?\s*(?:JAN|FEB|MAR|APR|MEI|MAY|JUN|JUL|AGS|AGU|AUG|SEP|OKT|OCT|NOV|DES|DEC)\s*[-–]\s*(?:JAN|FEB|MAR|APR|MEI|MAY|JUN|JUL|AGS|AGU|AUG|SEP|OKT|OCT|NOV|DES|DEC)\s*\d{4}|(?:PKH|SEMBAKO|BPNT)?\s*TAHAP\s*\d+\s*(?:TAHUN\s*)?\d{4})/i
+              );
+              if (pMatch) periode = pMatch[1].trim();
+            }
+
+            const hasVerifBtn = [...tr.querySelectorAll('button')].some((b) =>
+              /Verifikasi Data/i.test(b.innerText || '')
+            );
+
+            out.push({
+              index: i,
+              rawText,
+              nikPrefix12: prefixMatch[1],
+              nama,
+              pkhYa: /^ya$/i.test(pkhTxt),
+              sembakoYa: /^ya$/i.test(sembakoTxt),
+              periode,
+              hasVerifBtn,
+            });
+          }
+          return out;
+        })
+        .catch(() => null);
+
+      if (Array.isArray(fastRows)) {
+        const trs = page.locator('table tbody tr, .MuiDataGrid-row, [role="row"]');
+        return fastRows.map((r) => {
+          const tr = trs.nth(r.index);
+          return {
+            index: r.index,
+            locator: tr,
+            verifBtn: r.hasVerifBtn ? tr.locator('button:has-text("Verifikasi Data")').first() : null,
+            rawText: r.rawText,
+            nikPrefix12: r.nikPrefix12,
+            nama: r.nama,
+            pkhYa: r.pkhYa,
+            sembakoYa: r.sembakoYa,
+            periode: r.periode,
+          };
+        });
+      }
+    }
+
     const idxMap = { nik: 0, nama: 1, pkh: 6, sembako: 7, periode: 8, aksi: 9 };
 
     try {
@@ -594,7 +693,7 @@ export class VerifikasiSalurFiller {
       })
       .catch(() => false);
     if (moved) {
-      await page.waitForTimeout(450);
+      await page.waitForTimeout(150);
     }
     return Boolean(moved);
   }
@@ -613,6 +712,44 @@ export class VerifikasiSalurFiller {
       }
       if (!target) return false;
 
+      const readPaginationState = async () => {
+        if (typeof page?.evaluate !== 'function') return null;
+        return await page
+          .evaluate(() => {
+            const dispEls = [...document.querySelectorAll('.MuiTablePagination-displayedRows')];
+            const dispEl = dispEls.find((el) => el.offsetParent !== null) || dispEls[0] || null;
+            const txt = dispEl ? (dispEl.innerText || '').replace(/\s+/g, ' ').trim() : '';
+            const m = txt.match(/(\d+)\s*[-–]\s*(\d+)\s*(?:of|dari)\s*(\d+)/i);
+            const start = m ? parseInt(m[1], 10) : 0;
+            const end = m ? parseInt(m[2], 10) : 0;
+            const total = m ? parseInt(m[3], 10) : 0;
+
+            const scrollerSet = new Set(
+              document.querySelectorAll('.MuiDataGrid-virtualScroller, .MuiTableContainer-root')
+            );
+            const firstRow = document.querySelector('table tbody tr, .MuiDataGrid-row');
+            let cur = firstRow ? firstRow.parentElement : null;
+            while (cur && cur !== document.body && cur !== document.documentElement) {
+              if (cur.clientHeight > 0 && cur.scrollHeight > cur.clientHeight + 4) {
+                const overflowY = String(window.getComputedStyle(cur).overflowY || '').toLowerCase();
+                if (overflowY === 'auto' || overflowY === 'scroll') {
+                  scrollerSet.add(cur);
+                }
+              }
+              cur = cur.parentElement;
+            }
+            let isScrollable = false;
+            for (const el of scrollerSet) {
+              if (el && el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 4) {
+                isScrollable = true;
+                break;
+              }
+            }
+            return { text: txt, start, end, total, isScrollable };
+          })
+          .catch(() => null);
+      };
+
       const waitAfterResize = async (beforeCount) => {
         const waitStart = Date.now();
         const deadline = waitStart + 20000;
@@ -622,7 +759,30 @@ export class VerifikasiSalurFiller {
           const rows = await this.extractTableRows(page);
           if (loading) {
             sawLoading = true;
-          } else if (rows.length > beforeCount) {
+            await page.waitForTimeout(350);
+            continue;
+          }
+
+          const pagState = await readPaginationState();
+          if (pagState && pagState.total > 0) {
+            if (pagState.end > beforeCount && (rows.length > beforeCount || pagState.isScrollable)) {
+              logInfo(
+                `[Verifikasi Salur] Ukuran halaman aktif: ${pagState.text} (${rows.length} baris terlihat).`
+              );
+              return true;
+            }
+            if (pagState.end === pagState.total && pagState.total <= beforeCount) {
+              logInfo(
+                `[Verifikasi Salur] Ukuran halaman aktif: ${pagState.text} (${rows.length} baris terlihat).`
+              );
+              return true;
+            }
+            // Masih menampilkan 1–10 padahal total > 10 -> tunggu XHR selesai
+            await page.waitForTimeout(350);
+            continue;
+          }
+
+          if (rows.length > beforeCount) {
             logInfo(`[Verifikasi Salur] Ukuran halaman aktif: ${rows.length} baris dimuat.`);
             return true;
           } else if (sawLoading && rows.length > 0) {
@@ -761,6 +921,23 @@ export class VerifikasiSalurFiller {
     } catch {
       return { moved: false, captchaExpired: false };
     }
+  }
+
+  async fastForwardPages(page, pagesToSkip = 0) {
+    const totalSkip = Math.max(0, Number(pagesToSkip) || 0);
+    for (let p = 1; p <= totalSkip; p++) {
+      const curRows = await this.extractTableRows(page).catch(() => []);
+      const curSig = buildPageSignature(curRows);
+      logInfo(`[Verifikasi Salur] Melompati halaman ${p}/${totalSkip} yang sudah dipindai...`);
+      const { moved, captchaExpired } = await this.goToNextTablePage(page, curSig);
+      if (captchaExpired) {
+        return { ok: false, captchaExpired: true };
+      }
+      if (!moved) {
+        return { ok: false, captchaExpired: false };
+      }
+    }
+    return { ok: true, captchaExpired: false };
   }
 
   async diagnoseEmptyTable(page) {

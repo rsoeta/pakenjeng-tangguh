@@ -564,3 +564,66 @@ test('parseConfig mengenali flag --only-ready untuk Kelompok B hasil CSV', () =>
   assert.equal(parseConfig([]).onlyReady, false);
   assert.equal(parseConfig(['--only-ready']).onlyReady, true);
 });
+
+test('VerifikasiSalurFiller.extractTableRows fast path via page.evaluate() mengembalikan baris + lazy verifBtn', async () => {
+  const filler = new VerifikasiSalurFiller();
+  const mockBtn = { id: 'verif-btn-0' };
+  const page = {
+    evaluate: async () => [
+      {
+        index: 0,
+        rawText: '320533131078****** APIP SUPRIATNA Tidak Ya SEMBAKO OKT - DES 2026 Verifikasi Data',
+        nikPrefix12: '320533131078',
+        nama: 'APIP SUPRIATNA',
+        pkhYa: false,
+        sembakoYa: true,
+        periode: 'SEMBAKO OKT - DES 2026',
+        hasVerifBtn: true,
+      },
+    ],
+    locator: (sel) => {
+      assert.equal(sel, 'table tbody tr, .MuiDataGrid-row, [role="row"]');
+      return {
+        nth: (i) => ({
+          rowIdx: i,
+          locator: (bSel) => {
+            assert.equal(bSel, 'button:has-text("Verifikasi Data")');
+            return { first: () => mockBtn };
+          },
+        }),
+      };
+    },
+  };
+
+  const rows = await filler.extractTableRows(page);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].nikPrefix12, '320533131078');
+  assert.equal(rows[0].nama, 'APIP SUPRIATNA');
+  assert.equal(rows[0].sembakoYa, true);
+  assert.equal(rows[0].verifBtn, mockBtn);
+});
+
+test('VerifikasiSalurFiller.fastForwardPages melompati N halaman dan berhenti bila Captcha kedaluwarsa', async () => {
+  const filler = new VerifikasiSalurFiller();
+  let calls = 0;
+  filler.extractTableRows = async () => [{ nikPrefix12: `32053300000${calls}`, nama: `N${calls}`, periode: 'SEMBAKO OKT - DES 2026' }];
+  filler.goToNextTablePage = async () => {
+    calls += 1;
+    return { moved: true, captchaExpired: false };
+  };
+
+  const okRes = await filler.fastForwardPages({}, 3);
+  assert.deepEqual(okRes, { ok: true, captchaExpired: false });
+  assert.equal(calls, 3);
+
+  // Stop awal saat captchaExpired
+  calls = 0;
+  filler.goToNextTablePage = async () => {
+    calls += 1;
+    if (calls === 2) return { moved: false, captchaExpired: true };
+    return { moved: true, captchaExpired: false };
+  };
+  const expRes = await filler.fastForwardPages({}, 5);
+  assert.deepEqual(expRes, { ok: false, captchaExpired: true });
+  assert.equal(calls, 2);
+});

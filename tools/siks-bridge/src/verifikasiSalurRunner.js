@@ -113,6 +113,7 @@ async function main() {
     await filler.waitForTableRowsLoaded(siksPage, 12000);
     await filler.maximizeRowsPerPage(siksPage);
     let pageGuard = 0;
+    let completedPagesOnTab = 0;
     const loggedNearMiss = new Set();
 
     while (remainingMap.size > 0 && pageGuard < 200) {
@@ -204,6 +205,7 @@ async function main() {
       }
 
       if (sampleLoggedOnPage) {
+        completedPagesOnTab += 1;
         logInfo(
           `[Verifikasi Salur] ${passLabel} hal ${pageGuard} selesai: ${seenKeysOnPage.size} baris unik dipindai (${firstRowLabel} .. ${lastRowLabel}).`
         );
@@ -218,6 +220,18 @@ async function main() {
         await filler.switchTab(siksPage, 'Daftar Sudah Verifikasi');
         await filler.waitForTableRowsLoaded(siksPage, 12000);
         await filler.maximizeRowsPerPage(siksPage);
+        if (completedPagesOnTab > 0) {
+          const ff = await filler.fastForwardPages(siksPage, completedPagesOnTab);
+          if (ff.captchaExpired) {
+            logWarn('[Verifikasi Salur] Captcha kembali kedaluwarsa saat melompati halaman. Menunggu ulang...');
+            await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
+            await filler.switchTab(siksPage, 'Daftar Sudah Verifikasi');
+            await filler.waitForTableRowsLoaded(siksPage, 12000);
+            await filler.maximizeRowsPerPage(siksPage);
+            continue;
+          }
+          if (!ff.ok) break;
+        }
         continue;
       }
       if (!moved) break;
@@ -237,7 +251,19 @@ async function main() {
     await filler.maximizeRowsPerPage(siksPage);
 
     let pageGuard = 0;
+    let completedPagesOnTab = 0;
     const loggedNearMiss = new Set();
+
+    const resumePendingAfterCaptcha = async () => {
+      await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
+      await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
+      await filler.waitForTableRowsLoaded(siksPage, 12000);
+      await filler.maximizeRowsPerPage(siksPage);
+      if (completedPagesOnTab > 0) {
+        return await filler.fastForwardPages(siksPage, completedPagesOnTab);
+      }
+      return { ok: true, captchaExpired: false };
+    };
 
     while (remainingMap.size > 0 && pageGuard < 200) {
       pageGuard++;
@@ -330,10 +356,10 @@ async function main() {
 
             if (res.outcome === 'captcha_expired') {
               logWarn('[Verifikasi Salur] Captcha kedaluwarsa (tabel tertutup). Menunggu operator isi ulang Captcha...');
-              await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
-              await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
-              await filler.waitForTableRowsLoaded(siksPage, 12000);
-              await filler.maximizeRowsPerPage(siksPage);
+              const ff = await resumePendingAfterCaptcha();
+              if (!ff.ok && !ff.captchaExpired) {
+                remainingMap.clear();
+              }
               needsFullPageRestart = true;
               break;
             }
@@ -373,10 +399,7 @@ async function main() {
 
               if (res.needCaptchaReload) {
                 logWarn('[Verifikasi Salur] Tabel hasil tertutup setelah verifikasi. Menunggu operator isi ulang Captcha...');
-                await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
-                await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
-                await filler.waitForTableRowsLoaded(siksPage, 12000);
-                await filler.maximizeRowsPerPage(siksPage);
+                await resumePendingAfterCaptcha();
                 needsFullPageRestart = true;
                 break;
               }
@@ -437,6 +460,7 @@ async function main() {
       }
 
       if (sampleLoggedOnPage && !needsFullPageRestart) {
+        completedPagesOnTab += 1;
         logInfo(
           `[Verifikasi Salur] ${passLabel} hal ${pageGuard} selesai: ${seenKeysOnPage.size} baris unik dipindai (${firstRowLabel} .. ${lastRowLabel}).`
         );
@@ -451,19 +475,21 @@ async function main() {
         logWarn(
           `[Verifikasi Salur] Tabel SIKS-NG tertutup di tengah pemindaian ${passLabel} (kemungkinan Captcha kedaluwarsa). Menunggu operator isi ulang Captcha...`
         );
-        await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
-        await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
-        await filler.waitForTableRowsLoaded(siksPage, 12000);
-        await filler.maximizeRowsPerPage(siksPage);
+        const ff = await resumePendingAfterCaptcha();
+        if (!ff.ok && !ff.captchaExpired) break;
         continue;
       }
       if (!moved) break;
     }
   }
 
-  // Urutan cerdas: jika --only-ready (Kelompok B hasil CSV Daftar Belum Verifikasi),
-  // pindai Daftar Belum Verifikasi duluan agar langsung eksekusi di tempat.
-  if (config.onlyReady) {
+  // Urutan cerdas: jika --only-ready atau seluruh item berstatus ready_siks
+  // (Kelompok B hasil CSV Daftar Belum Verifikasi), pindai Daftar Belum Verifikasi duluan.
+  const startWithPending =
+    Boolean(config.onlyReady) ||
+    (items.length > 0 && items.every((it) => String(it?.siks_sync_status || '').toLowerCase() === 'ready_siks'));
+
+  if (startWithPending) {
     await scanPendingVerificationTab('Pass 1');
     if (remainingMap.size > 0) {
       await scanAlreadyVerifiedTab('Pass 2');
