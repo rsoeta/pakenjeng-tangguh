@@ -769,9 +769,11 @@ test('VerifikasiSalurFiller.prepareSearchForm mereset, mengisi Nama/NIK + Bansos
   assert.ok(events.includes('scroll:captchaArea'));
 });
 
-test('parseConfig mengenali --search-mode=hybrid|nik|table', () => {
+test('parseConfig mengenali --search-mode=hybrid|nik|table dan --check-already-verified', () => {
   assert.equal(parseConfig([]).searchMode, 'hybrid');
+  assert.equal(parseConfig([]).checkAlreadyVerified, false);
   assert.equal(parseConfig(['--search-mode=nik']).searchMode, 'nik');
   assert.equal(parseConfig(['--search-mode=table']).searchMode, 'table');
   assert.equal(parseConfig(['--search-mode=invalid']).searchMode, 'hybrid');
+  assert.equal(parseConfig(['--check-already-verified']).checkAlreadyVerified, true);
 });

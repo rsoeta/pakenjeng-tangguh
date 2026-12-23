@@ -98,6 +98,7 @@ export function parseConfig(argv = process.argv.slice(2)) {
     limit: 20,
     includeHold: false,
     onlyReady: false,
+    checkAlreadyVerified: false,
     searchMode: 'hybrid',
     help: false,
   };
@@ -117,6 +118,8 @@ export function parseConfig(argv = process.argv.slice(2)) {
       cfg.includeHold = true;
     } else if (arg === '--only-ready') {
       cfg.onlyReady = true;
+    } else if (arg === '--check-already-verified') {
+      cfg.checkAlreadyVerified = true;
     } else if (arg.startsWith('--search-mode=')) {
       const m = arg.slice(14).trim().toLowerCase();
       if (['hybrid', 'nik', 'table'].includes(m)) {

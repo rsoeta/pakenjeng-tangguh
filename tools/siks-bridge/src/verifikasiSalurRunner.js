@@ -496,12 +496,13 @@ async function main() {
     }
   }
 
-  // Selalu mulai dari tab Daftar Belum Verifikasi (tab default aktif SIKS-NG)
-  // agar waktu Captcha tidak terbuang untuk berpindah tab terlebih dahulu.
+  // Selalu mulai dari tab Daftar Belum Verifikasi (tab default aktif SIKS-NG).
+  // Pass 2 (Daftar Sudah Verifikasi) dilewati secara default agar waktu Captcha
+  // tidak habis berpindah tab — rekonsiliasi Sudah Verifikasi cukup lewat Impor CSV.
   if (config.searchMode === 'table') {
     await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
     await scanPendingVerificationTab('Pass 1');
-    if (remainingMap.size > 0) {
+    if (config.checkAlreadyVerified && remainingMap.size > 0) {
       await scanAlreadyVerifiedTab('Pass 2');
     }
   } else {
@@ -541,15 +542,18 @@ async function main() {
 
       const scanOpts = { batchTargetIds, skipMaximize: isNikBatch };
       await scanPendingVerificationTab(`${batchTag} Pass 1`, scanOpts);
-      if (!isBatchDone(batchTargetIds)) {
+      if (config.checkAlreadyVerified && !isBatchDone(batchTargetIds)) {
         await scanAlreadyVerifiedTab(`${batchTag} Pass 2`, scanOpts);
       }
     }
   }
 
-  // PASS 3: Turunkan antrean (by updated_at) untuk sisa yang tidak ditemukan di kedua tab
+  // PASS 3: Turunkan antrean (by updated_at) untuk sisa yang tidak ditemukan
   if (remainingMap.size > 0) {
-    logInfo(`[Verifikasi Salur] Pass 3: ${remainingMap.size} data belum ditemukan di kedua tab SIKS-NG.`);
+    const scopeLabel = config.checkAlreadyVerified
+      ? 'kedua tab SIKS-NG'
+      : 'Daftar Belum Verifikasi SIKS-NG';
+    logInfo(`[Verifikasi Salur] Pass 3: ${remainingMap.size} data belum ditemukan di ${scopeLabel}.`);
     if (config.dryRun) {
       const remainingItems = Array.from(remainingMap.values());
       const preview = remainingItems.slice(0, 10);
@@ -565,7 +569,9 @@ async function main() {
     } else {
       for (const item of remainingMap.values()) {
         const maskedNik = maskKkForConsole(item.nik);
-        const note = 'Belum ditemukan di Daftar Belum/Sudah Verifikasi SIKS-NG — diturunkan ke urutan bawah.';
+        const note = config.checkAlreadyVerified
+          ? 'Belum ditemukan di Daftar Belum/Sudah Verifikasi SIKS-NG — diturunkan ke urutan bawah.'
+          : 'Belum ditemukan di Daftar Belum Verifikasi SIKS-NG — diturunkan ke urutan bawah.';
         await sinden.deferBansosKks(item.id, note).catch(() => {});
         appendVerifikasiSalurCsv({
           id: item.id,
