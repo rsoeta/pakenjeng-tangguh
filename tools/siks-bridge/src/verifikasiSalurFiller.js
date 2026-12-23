@@ -67,6 +67,14 @@ function maskNikShort(nik) {
   return `${s.slice(0, 6)}******${s.slice(-4)}`;
 }
 
+export function buildPageSignature(rows = []) {
+  if (!Array.isArray(rows) || rows.length === 0) return '';
+  return `${rows
+    .slice(0, 3)
+    .map((r) => `${r?.nikPrefix12 || ''}|${r?.nama || ''}|${r?.periode || ''}`)
+    .join('||')}|n=${rows.length}`;
+}
+
 export class VerifikasiSalurFiller {
   constructor(config = {}) {
     this.config = config;
@@ -556,25 +564,144 @@ export class VerifikasiSalurFiller {
     return Boolean(moved);
   }
 
-  async goToNextTablePage(page) {
+  async maximizeRowsPerPage(page) {
+    try {
+      const selects = page.locator('.MuiTablePagination-select');
+      const count = typeof selects?.count === 'function' ? await selects.count().catch(() => 0) : 0;
+      let target = null;
+      for (let i = 0; i < count; i++) {
+        const el = selects.nth(i);
+        if (await el.isVisible().catch(() => false)) {
+          target = el;
+          break;
+        }
+      }
+      if (!target) return false;
+
+      const tagName = await target
+        .evaluate((el) => String(el?.tagName || '').toUpperCase())
+        .catch(() => '');
+
+      if (tagName === 'SELECT') {
+        const currentRaw = await target.inputValue().catch(() => '');
+        const currentVal = parseInt(String(currentRaw || '').replace(/\D+/g, ''), 10) || 0;
+        const options = target.locator('option');
+        const optCount = typeof options?.count === 'function' ? await options.count().catch(() => 0) : 0;
+        let bestVal = currentVal;
+        let bestAttr = '';
+        for (let i = 0; i < optCount; i++) {
+          const opt = options.nth(i);
+          const valAttr = await opt.getAttribute('value').catch(() => '');
+          const txt = await opt.innerText().catch(() => '');
+          const num = parseInt(String(valAttr || txt || '').replace(/\D+/g, ''), 10);
+          if (Number.isFinite(num) && num > bestVal) {
+            bestVal = num;
+            bestAttr = String(valAttr || txt || '');
+          }
+        }
+        if (bestVal > currentVal && bestAttr) {
+          logInfo(`[Verifikasi Salur] Mengubah ukuran halaman tabel menjadi ${bestVal} baris/halaman...`);
+          await target.selectOption(bestAttr);
+          await page.waitForTimeout(500);
+          await this.waitForTableRowsLoaded(page, 8000);
+          return true;
+        }
+        return false;
+      }
+
+      const currentText = await target.innerText().catch(() => '');
+      const currentVal = parseInt(String(currentText || '').replace(/\D+/g, ''), 10) || 0;
+
+      await target.click();
+      await page.waitForTimeout(250);
+
+      const options = page.locator('[role="listbox"] [role="option"], .MuiMenu-list [role="option"]');
+      const optCount = typeof options?.count === 'function' ? await options.count().catch(() => 0) : 0;
+      let bestVal = currentVal;
+      let bestOpt = null;
+      for (let i = 0; i < optCount; i++) {
+        const opt = options.nth(i);
+        if (typeof opt.isVisible === 'function' && !(await opt.isVisible().catch(() => false))) {
+          continue;
+        }
+        const txt = await opt.innerText().catch(() => '');
+        const num = parseInt(String(txt || '').replace(/\D+/g, ''), 10);
+        if (Number.isFinite(num) && num > bestVal) {
+          bestVal = num;
+          bestOpt = opt;
+        }
+      }
+
+      if (bestOpt && bestVal > currentVal) {
+        logInfo(`[Verifikasi Salur] Mengubah ukuran halaman tabel menjadi ${bestVal} baris/halaman...`);
+        await bestOpt.click();
+        await page.waitForTimeout(500);
+        await this.waitForTableRowsLoaded(page, 8000);
+        return true;
+      }
+
+      if (typeof page?.keyboard?.press === 'function') {
+        await page.keyboard.press('Escape').catch(() => {});
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  async goToNextTablePage(page, prevPageSignature = '') {
     try {
       const candidates = page.locator(
         '.MuiTablePagination-actions button:last-child, button[aria-label*="next" i], button[aria-label*="selanjutnya" i], button[title*="next" i]'
       );
       const count = typeof candidates?.count === 'function' ? await candidates.count().catch(() => 0) : 0;
+      let clicked = false;
       for (let i = 0; i < count; i++) {
         const btn = candidates.nth(i);
         if (!(await btn.isVisible().catch(() => false))) continue;
         if (await btn.isDisabled().catch(() => true)) continue;
         await btn.click();
-        await page.waitForTimeout(500);
-        await this.resetTableVerticalScroll(page);
-        await this.waitForTableRowsLoaded(page, 8000);
-        return true;
+        clicked = true;
+        break;
       }
-      return false;
+      if (!clicked) {
+        return { moved: false, captchaExpired: false };
+      }
+
+      await page.waitForTimeout(400);
+      await this.resetTableVerticalScroll(page);
+
+      const deadline = Date.now() + 10000;
+      let idleEmptySince = 0;
+
+      while (Date.now() < deadline) {
+        if (!(await this.isResultTabsVisible(page))) {
+          return { moved: false, captchaExpired: true };
+        }
+
+        const rows = await this.extractTableRows(page);
+        if (rows.length > 0) {
+          idleEmptySince = 0;
+          if (!prevPageSignature || buildPageSignature(rows) !== prevPageSignature) {
+            return { moved: true, captchaExpired: false };
+          }
+        } else {
+          const loading = await this.isTableLoading(page);
+          if (loading) {
+            idleEmptySince = 0;
+          } else if (!idleEmptySince) {
+            idleEmptySince = Date.now();
+          } else if (Date.now() - idleEmptySince >= 2500) {
+            return { moved: false, captchaExpired: false };
+          }
+        }
+
+        await page.waitForTimeout(350);
+      }
+
+      return { moved: false, captchaExpired: false };
     } catch {
-      return false;
+      return { moved: false, captchaExpired: false };
     }
   }
 

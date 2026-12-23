@@ -10,7 +10,7 @@ import {
 } from './logger.js';
 import { matchVerifikasiSalurRow, verifyModalMatchesItem } from './mapper.js';
 import { SindenClient } from './sindenClient.js';
-import { VerifikasiSalurFiller } from './verifikasiSalurFiller.js';
+import { buildPageSignature, VerifikasiSalurFiller } from './verifikasiSalurFiller.js';
 
 async function main() {
   const config = parseConfig();
@@ -59,6 +59,25 @@ async function main() {
     `[Verifikasi Salur] Sampel target SINDEN: ${String(firstItem.nik || '').slice(0, 12)} | ${firstItem.nama} | ${(firstItem.programs || []).join('+') || firstItem.jenis_bansos} | ${firstItem.tahap_salur || '-'}`
   );
 
+  const progCounts = new Map();
+  const tahapSet = new Set();
+  for (const it of items) {
+    const progs = Array.isArray(it.programs) && it.programs.length > 0
+      ? it.programs.map((p) => String(p).toUpperCase())
+      : [String(it.jenis_bansos || 'UNKNOWN').toUpperCase()];
+    for (const p of progs) {
+      progCounts.set(p, (progCounts.get(p) || 0) + 1);
+    }
+    if (it.tahap_salur) tahapSet.add(it.tahap_salur);
+  }
+  const progSummary = Array.from(progCounts.entries())
+    .map(([k, v]) => `${k} (${v})`)
+    .join(', ');
+  const tahapSummary = Array.from(tahapSet).join(', ') || '-';
+  logInfo(
+    `[Verifikasi Salur] Target antrean SINDEN: ${progSummary} | Tahap: ${tahapSummary} — pastikan filter Bansos/Periode di SIKS-NG sesuai sebelum klik Cari.`
+  );
+
   const siksPage = await filler.ensurePage(context);
   await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
 
@@ -70,13 +89,16 @@ async function main() {
   // PASS 1: Tab Daftar Belum Verifikasi
   logInfo('[Verifikasi Salur] Pass 1: Memindai tab Daftar Belum Verifikasi...');
   await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
+  await filler.waitForTableRowsLoaded(siksPage, 12000);
+  await filler.maximizeRowsPerPage(siksPage);
 
   let pageGuard = 0;
-  while (remainingMap.size > 0 && pageGuard < 50) {
+  while (remainingMap.size > 0 && pageGuard < 200) {
     pageGuard++;
     await filler.resetTableVerticalScroll(siksPage);
     const seenKeysOnPage = new Set();
     let sampleLoggedOnPage = false;
+    let pageSignature = '';
     let handledInCurrentPage = false;
     let scrollGuard = 0;
 
@@ -95,6 +117,9 @@ async function main() {
         break;
       }
 
+      if (!pageSignature) {
+        pageSignature = buildPageSignature(rows);
+      }
       for (const r of rows) {
         seenKeysOnPage.add(`${r.nikPrefix12}|${r.nama}|${r.pkhYa ? 'P' : ''}${r.sembakoYa ? 'S' : ''}|${r.periode}`);
       }
@@ -233,7 +258,17 @@ async function main() {
       continue;
     }
 
-    const moved = await filler.goToNextTablePage(siksPage);
+    const { moved, captchaExpired } = await filler.goToNextTablePage(siksPage, pageSignature);
+    if (captchaExpired) {
+      logWarn(
+        '[Verifikasi Salur] Tabel SIKS-NG tertutup di tengah pemindaian (kemungkinan Captcha kedaluwarsa). Menunggu operator isi ulang Captcha...'
+      );
+      await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
+      await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
+      await filler.waitForTableRowsLoaded(siksPage, 12000);
+      await filler.maximizeRowsPerPage(siksPage);
+      continue;
+    }
     if (!moved) break;
   }
 
@@ -245,12 +280,15 @@ async function main() {
       const diag = await filler.diagnoseEmptyTable(siksPage);
       logWarn(`[Verifikasi Salur] Tab Daftar Sudah Verifikasi tidak ditemukan/tersembunyi. Diagnostik DOM: ${JSON.stringify(diag)}`);
     } else {
+      await filler.waitForTableRowsLoaded(siksPage, 12000);
+      await filler.maximizeRowsPerPage(siksPage);
       let guard2 = 0;
-      while (remainingMap.size > 0 && guard2 < 50) {
+      while (remainingMap.size > 0 && guard2 < 200) {
         guard2++;
         await filler.resetTableVerticalScroll(siksPage);
         const seenKeysPage2 = new Set();
         let sampleLoggedPage2 = false;
+        let pageSignature2 = '';
         let scrollGuard2 = 0;
 
         while (remainingMap.size > 0 && scrollGuard2 < 40) {
@@ -268,6 +306,9 @@ async function main() {
             break;
           }
 
+          if (!pageSignature2) {
+            pageSignature2 = buildPageSignature(rows);
+          }
           for (const r of rows) {
             seenKeysPage2.add(`${r.nikPrefix12}|${r.nama}|${r.pkhYa ? 'P' : ''}${r.sembakoYa ? 'S' : ''}|${r.periode}`);
           }
@@ -325,7 +366,17 @@ async function main() {
           logInfo(`[Verifikasi Salur] Pass 2 hal ${guard2} selesai: ${seenKeysPage2.size} baris unik dipindai.`);
         }
 
-        const moved = await filler.goToNextTablePage(siksPage);
+        const { moved, captchaExpired } = await filler.goToNextTablePage(siksPage, pageSignature2);
+        if (captchaExpired) {
+          logWarn(
+            '[Verifikasi Salur] Tabel SIKS-NG tertutup di tengah pemindaian Pass 2 (kemungkinan Captcha kedaluwarsa). Menunggu operator isi ulang Captcha...'
+          );
+          await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
+          await filler.switchTab(siksPage, 'Daftar Sudah Verifikasi');
+          await filler.waitForTableRowsLoaded(siksPage, 12000);
+          await filler.maximizeRowsPerPage(siksPage);
+          continue;
+        }
         if (!moved) break;
       }
     }

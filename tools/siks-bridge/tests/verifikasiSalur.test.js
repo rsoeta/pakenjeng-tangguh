@@ -8,6 +8,7 @@ import {
   verifyModalMatchesItem,
 } from '../src/mapper.js';
 import {
+  buildPageSignature,
   selectVerifikasiSalurPage,
   VerifikasiSalurFiller,
 } from '../src/verifikasiSalurFiller.js';
@@ -373,4 +374,87 @@ test('VerifikasiSalurFiller.diagnoseEmptyTable menangani page tanpa evaluate dan
     evaluate: async () => expectedDiag,
   });
   assert.deepEqual(withEval, expectedDiag);
+});
+
+test('VerifikasiSalurFiller.goToNextTablePage menunggu baris berubah dan mendeteksi Captcha kedaluwarsa', async () => {
+  const filler = new VerifikasiSalurFiller();
+  const staleRows = [{ nikPrefix12: '320533030758', nama: 'RODI', periode: 'SEMBAKO OKT - DES 2026' }];
+  const nextRows = [{ nikPrefix12: '320533130568', nama: 'IDON', periode: 'SEMBAKO OKT - DES 2026' }];
+  const prevSig = buildPageSignature(staleRows);
+
+  // Skenario 1: menunggu 2 poll data lama lalu berubah ke halaman baru
+  let pollCount = 0;
+  let clicked = false;
+  filler.resetTableVerticalScroll = async () => {};
+  filler.isResultTabsVisible = async () => true;
+  filler.isTableLoading = async () => false;
+  filler.extractTableRows = async () => {
+    pollCount += 1;
+    return pollCount < 3 ? staleRows : nextRows;
+  };
+
+  const pageOk = {
+    waitForTimeout: async () => {},
+    locator: () => {
+      const btn = {
+        isVisible: async () => true,
+        isDisabled: async () => false,
+        click: async () => { clicked = true; },
+      };
+      return { count: async () => 1, nth: () => btn };
+    },
+  };
+
+  const resOk = await filler.goToNextTablePage(pageOk, prevSig);
+  assert.equal(clicked, true);
+  assert.equal(pollCount, 3);
+  assert.deepEqual(resOk, { moved: true, captchaExpired: false });
+
+  // Skenario 2: tab hasil menghilang saat pindah halaman -> captchaExpired: true
+  filler.isResultTabsVisible = async () => false;
+  const resExpired = await filler.goToNextTablePage(pageOk, prevSig);
+  assert.deepEqual(resExpired, { moved: false, captchaExpired: true });
+});
+
+test('VerifikasiSalurFiller.maximizeRowsPerPage membuka MUI select dan memilih opsi terbesar (100)', async () => {
+  const filler = new VerifikasiSalurFiller();
+  const events = [];
+  let loaded = false;
+  filler.waitForTableRowsLoaded = async () => {
+    loaded = true;
+    return [];
+  };
+
+  const optionLabels = ['10', '25', '50', '100'];
+  const page = {
+    waitForTimeout: async () => {},
+    keyboard: { press: async () => {} },
+    locator: (sel) => {
+      if (sel === '.MuiTablePagination-select') {
+        const el = {
+          isVisible: async () => true,
+          evaluate: async () => 'DIV',
+          innerText: async () => '10',
+          click: async () => { events.push('open_select'); },
+        };
+        return { count: async () => 1, nth: () => el };
+      }
+      if (sel.includes('[role="option"]')) {
+        return {
+          count: async () => optionLabels.length,
+          nth: (i) => ({
+            isVisible: async () => true,
+            innerText: async () => optionLabels[i],
+            click: async () => { events.push(`pick_${optionLabels[i]}`); },
+          }),
+        };
+      }
+      return { count: async () => 0 };
+    },
+  };
+
+  const changed = await filler.maximizeRowsPerPage(page);
+  assert.equal(changed, true);
+  assert.equal(loaded, true);
+  assert.deepEqual(events, ['open_select', 'pick_100']);
 });
