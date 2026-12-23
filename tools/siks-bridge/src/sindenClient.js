@@ -206,6 +206,7 @@ export class SindenClient {
     if (this.config.rt) qs.set('rt', this.config.rt);
     if (this.config.petugas) qs.set('petugas', this.config.petugas);
     if (this.config.includeHold) qs.set('include_hold', '1');
+    if (this.config.onlyReady && cleanIds.length === 0) qs.set('only_ready', '1');
 
     return this.apiGet(`/bansos-kks/siks-queue?${qs.toString()}`);
   }

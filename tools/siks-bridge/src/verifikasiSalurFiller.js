@@ -516,17 +516,15 @@ export class VerifikasiSalurFiller {
 
     const screenshot = await saveScreenshot(page, `verifikasi_salur_${cleanNik}`).catch(() => '');
     const needCaptchaFromClosing = await this.closeResponseDialogs(page);
-    const needCaptchaReload =
-      needCaptchaFromClosing ||
-      Boolean(captchaText) ||
-      !(await this.isResultTabsVisible(page));
+    await page.waitForTimeout(400);
+    const tabsStillVisible = await this.isResultTabsVisible(page);
 
     if (successText) {
       return {
         outcome: 'synced',
         note: `Berhasil Melakukan Verifikasi Data (${matchedProgram}) di SIKS-NG — Otomatis dikunci di SINDEN.`,
         screenshot,
-        needCaptchaReload,
+        needCaptchaReload: !tabsStillVisible,
       };
     }
 
@@ -543,7 +541,7 @@ export class VerifikasiSalurFiller {
       outcome: 'hold_manual',
       note: respText || 'SIKS-NG tidak mengembalikan pesan Berhasil setelah konfirmasi.',
       screenshot,
-      needCaptchaReload,
+      needCaptchaReload: needCaptchaFromClosing || !tabsStillVisible,
     };
   }
 

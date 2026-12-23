@@ -380,6 +380,7 @@ async function main() {
         if (body.rw) runnerArgs.push(`--rw=${String(body.rw).trim()}`);
         if (body.rt) runnerArgs.push(`--rt=${String(body.rt).trim()}`);
         if (body.petugas) runnerArgs.push(`--petugas=${String(body.petugas).trim()}`);
+        if (body.only_ready) runnerArgs.push('--only-ready');
       } else {
         if (kk) runnerArgs.push(`--kk=${kk}`);
         else if (usulanIds.length > 0) runnerArgs.push(`--usulan-ids=${usulanIds.join(',')}`);

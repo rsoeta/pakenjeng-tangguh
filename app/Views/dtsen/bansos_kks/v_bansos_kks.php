@@ -215,6 +215,7 @@
                                 <option value="">Semua Status</option>
                                 <option value="divalidasi">🔒 Tervalidasi</option>
                                 <option value="terbuka" selected>🔓 Semua Terbuka</option>
+                                <option value="siap_siks">🎯 Siap Verifikasi SIKS-NG (Cocok CSV)</option>
                                 <option value="menunggu">⏳ Menunggu Validasi</option>
                                 <option value="pr">📝 Belum Dikerjakan</option>
                             </select>
@@ -262,6 +263,10 @@
                                     <span class="input-group-text">Batch</span>
                                 </div>
                                 <input type="number" id="kksBridgeLimit" class="form-control text-center" value="50" min="1" max="200" step="1" style="width: 68px;" aria-label="Jumlah maksimal verifikasi per batch">
+                            </div>
+                            <div class="form-check form-check-inline mb-0 ml-1" title="Hanya memproses Kelompok B (sudah lengkap &amp; cocok CSV Daftar Belum Verifikasi SIKS-NG)">
+                                <input class="form-check-input" type="checkbox" id="kksOnlyReadyCsv" checked>
+                                <label class="form-check-label small fw-bold text-primary" for="kksOnlyReadyCsv" style="cursor:pointer;">🎯 Hanya Siap SIKS-NG (Hasil CSV)</label>
                             </div>
                             <button type="button" id="btnKksDryRunBatch" class="btn btn-outline-primary btn-sm" disabled title="Uji coba pencocokan &amp; modal di SIKS-NG tanpa menekan Ya, lanjutkan">
                                 <i class="fas fa-vial"></i> Dry-Run (<span class="kks-limit-label">50</span>)
@@ -551,14 +556,14 @@
                 <div class="modal-body bg-light">
                     <div class="alert alert-warning small py-2 border-warning shadow-sm">
                         <i class="fas fa-info-circle"></i> <b>Format Kolom CSV / Excel SIKS-NG (Mulai Baris 2):</b><br>
-                        A. PERIODE | B. NIK | C. NAMA | K. PKH (Ya/Tidak) | L. SEMBAKO (Ya/Tidak) | O. NOMOR KARTU (KKS)
+                        A. PERIODE | B. NIK (<code>="3205..."</code> otomatis dibersihkan) | C. NAMA | K. PKH (Ya/Tidak) | L. SEMBAKO (Ya/Tidak) | O. NOMOR KARTU (KKS)
                         <hr class="my-1 border-warning">
-                        <i>Mendukung delimiter <code>|</code>, <code>;</code>, maupun <code>,</code> dari unduhan CSV asli SIKS-NG.</i>
+                        <i><b>Mode Belum Verifikasi</b> memisahkan otomatis: <b>Kelompok A</b> (belum ada di SINDEN → PR Petugas Entri) dan <b>Kelompok B</b> (sudah lengkap &amp; cocok CSV → status <b>🎯 Siap Verifikasi SIKS-NG</b> untuk dieksekusi Bridge).</i>
                     </div>
                     <div class="form-group mb-3">
                         <label class="fw-bold small">Mode Rekonsiliasi Impor</label>
                         <select name="import_mode" class="form-control">
-                            <option value="belum_verifikasi" selected>Daftar Belum Verifikasi (Buat PR baru + Tandai data lengkap siap verifikasi SIKS-NG)</option>
+                            <option value="belum_verifikasi" selected>Daftar Belum Verifikasi (Kelompok A: PR baru | Kelompok B: 🎯 Siap Verifikasi SIKS-NG)</option>
                             <option value="sudah_verifikasi">Daftar Sudah Verifikasi (Kunci massal data lengkap di SINDEN)</option>
                         </select>
                     </div>
@@ -1624,6 +1629,8 @@
                     if (!token) return;
                 }
 
+                const hasSelectedIds = Array.isArray(payload.ids) && payload.ids.length > 0;
+                const onlyReady = $('#kksOnlyReadyCsv').is(':checked') && !hasSelectedIds;
                 const body = {
                     job_type: 'bansos_kks',
                     mode: payload.mode,
@@ -1634,15 +1641,18 @@
                     rw: $('#filter_rw').val() || '',
                     rt: $('#filter_rt').val() || '',
                     petugas: $('#filter_petugas').val() || '',
+                    only_ready: onlyReady,
                 };
-                if (Array.isArray(payload.ids) && payload.ids.length > 0) {
+                if (hasSelectedIds) {
                     body.usulan_ids = payload.ids;
                 }
 
                 if (payload.mode === 'auto') {
                     const msg = body.usulan_ids
                         ? `${body.usulan_ids.length} data terpilih akan diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. Anda cukup menyelesaikan Captcha 1x di browser Edge.`
-                        : `Antrean lengkap belum dikunci (maks ${body.limit}) akan dicocokkan & diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. Anda cukup menyelesaikan Captcha 1x di browser Edge.`;
+                        : onlyReady
+                            ? `Hanya Kelompok B (status 🎯 Siap Verifikasi SIKS-NG hasil impor CSV, maks ${body.limit}) yang akan diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN.`
+                            : `Antrean lengkap belum dikunci (maks ${body.limit}) akan dicocokkan & diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. Anda cukup menyelesaikan Captcha 1x di browser Edge.`;
                     const ok = await Swal.fire({
                         title: 'Jalankan Verifikasi SIKS-NG?',
                         text: msg,

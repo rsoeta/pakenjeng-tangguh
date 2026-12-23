@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parseConfig } from '../src/config.js';
 import {
   applyLogLineToProgress,
   createBridgeProgress,
@@ -34,7 +35,7 @@ function createMockVerifikasiPage({
       if (label === 'Ya, lanjutkan') return confirmOpen;
       if (label === 'Tutup') return activeResponses.length > 0;
       if (label === 'Daftar Belum Verifikasi' || label === 'Daftar Sudah Verifikasi') {
-        return tabsRemainVisibleAfterClose || activeResponses.length === 0;
+        return tabsRemainVisibleAfterClose;
       }
       return false;
     };
@@ -203,11 +204,17 @@ test('VerifikasiSalurFiller.verifyRowInModal Dry-Run berhenti di Batal dan Auto-
   assert.ok(dry.page._events.some((e) => e.endsWith(':Batal')));
   assert.ok(!dry.page._events.some((e) => e.includes('Ya, lanjutkan')));
 
-  const auto = createMockVerifikasiPage();
+  const auto = createMockVerifikasiPage({ tabsRemainVisibleAfterClose: true });
   const autoRes = await filler.verifyRowInModal(auto.page, auto.mockRow, item, 'SEMBAKO', verifyModalMatchesItem, { dryRun: false });
   assert.equal(autoRes.outcome, 'synced');
-  assert.equal(autoRes.needCaptchaReload, true);
+  assert.equal(autoRes.needCaptchaReload, false);
   assert.equal(auto.page._state().activeResponses.length, 0);
+
+  const autoClosed = createMockVerifikasiPage({ tabsRemainVisibleAfterClose: false });
+  const autoClosedRes = await filler.verifyRowInModal(autoClosed.page, autoClosed.mockRow, item, 'SEMBAKO', verifyModalMatchesItem, { dryRun: false });
+  assert.equal(autoClosedRes.outcome, 'synced');
+  assert.equal(autoClosedRes.needCaptchaReload, true);
+  assert.equal(autoClosed.page._state().activeResponses.length, 0);
 });
 
 test('VerifikasiSalurFiller.verifyRowInModal menolak modal jika 16 digit NIK tidak cocok', async () => {
@@ -551,4 +558,9 @@ test('VerifikasiSalurFiller.switchTab menunggu aria-selected true dan baris tabe
   assert.equal(clicked, true);
   assert.equal(loadPoll, 3);
   assert.equal(rowPoll, 2);
+});
+
+test('parseConfig mengenali flag --only-ready untuk Kelompok B hasil CSV', () => {
+  assert.equal(parseConfig([]).onlyReady, false);
+  assert.equal(parseConfig(['--only-ready']).onlyReady, true);
 });

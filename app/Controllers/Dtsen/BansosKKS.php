@@ -106,6 +106,14 @@ class BansosKKS extends BaseController
                 $builder->where('b.is_locked', 1);
             } elseif ($filterLocked === 'terbuka') {
                 $builder->where('b.is_locked', 0); // Gabungan Menunggu & PR
+            } elseif ($filterLocked === 'siap_siks') {
+                $builder->where('b.is_locked', 0)
+                    ->where('b.siks_sync_status', 'ready_siks')
+                    ->groupStart()
+                        ->where('b.status_kelengkapan', 1)
+                        ->orWhere("(b.status_salur IS NOT NULL AND b.status_salur != '')", null, false)
+                        ->orWhere("(b.foto_kpm_kks IS NOT NULL AND b.foto_kpm_kks != '')", null, false)
+                    ->groupEnd();
             } elseif ($filterLocked === 'menunggu') {
                 $builder->where('b.is_locked', 0);
                 $builder->where('b.status_kelengkapan', 1); // Sudah diisi foto tapi belum dikunci admin
@@ -221,6 +229,8 @@ class BansosKKS extends BaseController
                     $badgeSync = '<div class="mt-1"><span class="badge bg-danger" title="' . $syncTitleEsc . '"><i class="fas fa-times-circle mr-1"></i>Error SIKS</span>'
                         . ($syncNoteEsc !== '' ? '<div class="small text-danger mt-1" style="max-width:260px;white-space:normal;line-height:1.2;" title="' . $syncTitleEsc . '">' . $syncNoteEsc . '</div>' : '')
                         . '</div>';
+                } elseif ($syncStatus === 'ready_siks' && $isLocked === 0 && $statusKelengkapan === 1) {
+                    $badgeSync = '<div class="mt-1"><span class="badge bg-info text-dark" title="' . $syncTitleEsc . '"><i class="fas fa-bullseye mr-1"></i>Siap Verifikasi SIKS-NG</span></div>';
                 } elseif ($syncStatus === 'pending' && $isLocked === 0 && $statusKelengkapan === 1) {
                     $badgeSync = '<div class="mt-1"><span class="badge bg-light text-secondary border" title="' . $syncTitleEsc . '"><i class="fas fa-hourglass-half mr-1"></i>Antre SIKS</span></div>';
                 }
@@ -953,6 +963,19 @@ class BansosKKS extends BaseController
     // ========================================================
     // 📥 IMPORT EXCEL TUGAS DARI SIKS-NG (KHUSUS ADMIN)
     // ========================================================
+    private function cleanCsvCell($val): string
+    {
+        $s = (string) ($val ?? '');
+        $s = preg_replace('/^\xEF\xBB\xBF/', '', $s);
+        $s = trim($s);
+        if (preg_match('/^="(.*)"$/s', $s, $m)) {
+            $s = $m[1];
+        } elseif (preg_match('/^=\'(.*)\'$/s', $s, $m)) {
+            $s = $m[1];
+        }
+        return trim($s);
+    }
+
     public function importTugasExcel()
     {
         if (session()->get('role_id') > 3) {
@@ -971,6 +994,7 @@ class BansosKKS extends BaseController
 
         try {
             $ext = strtolower($file->getClientExtension() ?: pathinfo($file->getName(), PATHINFO_EXTENSION));
+            $rows = [];
             if ($ext === 'csv') {
                 $firstLine = (string) (@file($file->getTempName())[0] ?? '');
                 $delimiter = ',';
@@ -984,17 +1008,19 @@ class BansosKKS extends BaseController
                 if ($bestDelim !== null && $counts[$bestDelim] > 0) {
                     $delimiter = $bestDelim;
                 }
-                $reader = new \PhpOffice\PhpSpreadsheet\Reader\Csv();
-                $reader->setDelimiter($delimiter);
-                $reader->setEnclosure('"');
-                $reader->setInputEncoding('UTF-8');
-                $spreadsheet = $reader->load($file->getTempName());
+                $fp = @fopen($file->getTempName(), 'rb');
+                if ($fp === false) {
+                    throw new \RuntimeException('Tidak dapat membuka file CSV yang diunggah.');
+                }
+                while (($data = fgetcsv($fp, 0, $delimiter, '"', '')) !== false) {
+                    $rows[] = $data;
+                }
+                fclose($fp);
             } else {
                 $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($file->getTempName());
+                $sheet = $spreadsheet->getActiveSheet();
+                $rows = $sheet->toArray(null, false, false, false);
             }
-
-            $sheet = $spreadsheet->getActiveSheet();
-            $rows = $sheet->toArray();
 
             $hasSyncCols = $this->ensureSiksSyncColumnsSafe();
             $insertData = [];
@@ -1008,8 +1034,8 @@ class BansosKKS extends BaseController
             foreach ($rows as $index => $row) {
                 if ($index == 0) continue; // Skip header di Baris 1
 
-                $periodeRaw = strtoupper(trim((string) ($row[0] ?? '')));
-                $nik = preg_replace('/\D+/', '', (string) ($row[1] ?? ''));
+                $periodeRaw = strtoupper($this->cleanCsvCell($row[0] ?? ''));
+                $nik = preg_replace('/\D+/', '', $this->cleanCsvCell($row[1] ?? ''));
 
                 if ($nik === '' || $periodeRaw === '') continue;
 
@@ -1032,8 +1058,8 @@ class BansosKKS extends BaseController
                 $tahapSalurFinal = $tahap . ' Tahun ' . $tahun;
 
                 // Deteksi program dari kolom PKH (index 10) & SEMBAKO (index 11) bernilai Ya/Tidak
-                $colPkh = strtolower(trim((string) ($row[10] ?? '')));
-                $colSembako = strtolower(trim((string) ($row[11] ?? '')));
+                $colPkh = strtolower($this->cleanCsvCell($row[10] ?? ''));
+                $colSembako = strtolower($this->cleanCsvCell($row[11] ?? ''));
                 $programs = [];
                 if ($colPkh === 'ya') $programs[] = 'PKH';
                 if ($colSembako === 'ya') $programs[] = 'SEMBAKO';
@@ -1046,14 +1072,14 @@ class BansosKKS extends BaseController
                 }
 
                 // Nomor KKS (index 14), fallback ke Nomor Rekening (index 13)
-                $noKks = trim((string) ($row[14] ?? ''));
+                $noKks = $this->cleanCsvCell($row[14] ?? '');
                 if ($noKks === '' || $noKks === '-') {
-                    $noKks = trim((string) ($row[13] ?? ''));
+                    $noKks = $this->cleanCsvCell($row[13] ?? '');
                 }
                 if ($noKks === '') $noKks = '-';
 
                 // Nominal (index 15 bila tersedia)
-                $rawNominal = trim((string) ($row[15] ?? '0'));
+                $rawNominal = $this->cleanCsvCell($row[15] ?? '0');
                 $nominalCair = (int) preg_replace('/\D/', '', $rawNominal);
 
                 foreach ($programs as $jenisBansos) {
@@ -1071,9 +1097,10 @@ class BansosKKS extends BaseController
                             continue;
                         }
 
+                        // Kelompok A: Belum ada di SINDEN -> PR baru untuk petugas entri
                         $newRow = [
                             'nik_kpm'            => $nik,
-                            'nama_kpm'           => trim((string) ($row[2] ?? '')),
+                            'nama_kpm'           => $this->cleanCsvCell($row[2] ?? ''),
                             'nomor_kks'          => $noKks,
                             'jenis_bansos'       => $jenisBansos,
                             'tahap_salur'        => $tahapSalurFinal,
@@ -1087,7 +1114,7 @@ class BansosKKS extends BaseController
                         ];
                         if ($hasSyncCols) {
                             $newRow['siks_sync_status'] = 'pending';
-                            $newRow['siks_sync_note']   = 'Tugas diimpor dari CSV Daftar Belum Verifikasi SIKS-NG.';
+                            $newRow['siks_sync_note']   = 'PR baru dari CSV Daftar Belum Verifikasi SIKS-NG.';
                         }
                         $insertData[] = $newRow;
                         $countPrBaru++;
@@ -1118,10 +1145,12 @@ class BansosKKS extends BaseController
                             $this->db->table('dtsen_bansos_kks')->where('id', (int) $existing['id'])->update($updateData);
                             $countDikunciMassal++;
                         } else {
+                            // Kelompok B: Sudah lengkap di SINDEN & cocok CSV -> Siap Verifikasi SIKS-NG
                             if ($hasSyncCols) {
                                 $this->db->table('dtsen_bansos_kks')->where('id', (int) $existing['id'])->update([
-                                    'siks_sync_status' => 'pending',
-                                    'siks_sync_note'   => 'Cocok di CSV Belum Verifikasi SIKS-NG — siap diverifikasi.',
+                                    'siks_sync_status' => 'ready_siks',
+                                    'siks_sync_note'   => 'Siap Verifikasi SIKS-NG (cocok CSV Daftar Belum Verifikasi).',
+                                    'updated_at'       => date('Y-m-d H:i:s'),
                                 ]);
                             }
                             $countSiapVerifikasi++;
@@ -1139,7 +1168,7 @@ class BansosKKS extends BaseController
             if ($importMode === 'sudah_verifikasi') {
                 $pesan = "Rekonsiliasi CSV Sudah Verifikasi selesai: {$countDikunciMassal} dikunci massal, {$countSudahKunci} sudah terkunci sebelumnya, {$countPrSudahAda} belum lengkap (PR), {$countTidakDitemukan} belum ada di SINDEN.";
             } else {
-                $pesan = "Rekonsiliasi CSV Belum Verifikasi selesai: {$countPrBaru} PR baru dibuat, {$countSiapVerifikasi} data lengkap siap verifikasi SIKS-NG, {$countSudahKunci} sudah terkunci, {$countPrSudahAda} PR sudah ada.";
+                $pesan = "Rekonsiliasi CSV Belum Verifikasi selesai: {$countPrBaru} PR baru (Kelompok A), {$countSiapVerifikasi} 🎯 Siap Verifikasi SIKS-NG (Kelompok B), {$countSudahKunci} sudah terkunci, {$countPrSudahAda} PR sudah ada.";
             }
 
             return redirect()->to('/bansos-kks')->with('success', $pesan);
@@ -1425,6 +1454,14 @@ class BansosKKS extends BaseController
                     $builder->where('b.is_locked', 1);
                 } elseif ($filterLocked === 'terbuka') {
                     $builder->where('b.is_locked', 0);
+                } elseif ($filterLocked === 'siap_siks') {
+                    $builder->where('b.is_locked', 0)
+                        ->where('b.siks_sync_status', 'ready_siks')
+                        ->groupStart()
+                            ->where('b.status_kelengkapan', 1)
+                            ->orWhere("(b.status_salur IS NOT NULL AND b.status_salur != '')", null, false)
+                            ->orWhere("(b.foto_kpm_kks IS NOT NULL AND b.foto_kpm_kks != '')", null, false)
+                        ->groupEnd();
                 } elseif ($filterLocked === 'menunggu') {
                     $builder->where('b.is_locked', 0);
                     $builder->where('b.status_kelengkapan', 1);
@@ -1569,6 +1606,7 @@ class BansosKKS extends BaseController
             $filterJenis   = strtoupper(trim((string) ($this->request->getGet('jenis') ?? '')));
             $rawIds        = trim((string) ($this->request->getGet('ids') ?? ''));
             $includeHold   = ((string) ($this->request->getGet('include_hold') ?? '') === '1');
+            $onlyReady     = ((string) ($this->request->getGet('only_ready') ?? '') === '1');
             $limit         = (int) ($this->request->getGet('limit') ?? 50);
             $limit         = max(1, min(200, $limit));
 
@@ -1623,17 +1661,20 @@ class BansosKKS extends BaseController
                 } elseif ($filterJenis === 'SEMBAKO') {
                     $builder->whereIn('b.jenis_bansos', ['SEMBAKO', 'PKH + SEMBAKO']);
                 }
-                if (!$includeHold) {
+                if ($onlyReady) {
+                    $builder->where('b.siks_sync_status', 'ready_siks');
+                } elseif (!$includeHold) {
                     $builder->groupStart()
                         ->where('b.siks_sync_status IS NULL', null, false)
                         ->orWhere('b.siks_sync_status', '')
-                        ->orWhere('b.siks_sync_status', 'pending')
+                        ->orWhereIn('b.siks_sync_status', ['pending', 'ready_siks'])
                     ->groupEnd();
                 }
             }
 
             $rows = $builder
                 ->groupBy('b.id')
+                ->orderBy("(b.siks_sync_status = 'ready_siks')", 'DESC', false)
                 ->orderBy('b.updated_at', 'ASC')
                 ->orderBy('b.id', 'ASC')
                 ->limit(max($limit, count($selectedIds)))
@@ -1763,7 +1804,7 @@ class BansosKKS extends BaseController
         $status = strtolower(trim((string) ($input['status'] ?? '')));
         $note   = trim((string) ($input['note'] ?? ''));
 
-        if ($id <= 0 || !in_array($status, ['pending', 'hold_manual', 'error', 'synced'], true)) {
+        if ($id <= 0 || !in_array($status, ['pending', 'ready_siks', 'hold_manual', 'error', 'synced'], true)) {
             return $this->response->setStatusCode(400)->setJSON([
                 'status'    => 'error',
                 'success'   => false,
@@ -1818,7 +1859,7 @@ class BansosKKS extends BaseController
         $status = strtolower(trim((string) ($input['status'] ?? 'pending')));
         $note   = trim((string) ($input['note'] ?? ''));
 
-        if (!is_array($rawIds) || empty($rawIds) || !in_array($status, ['pending', 'hold_manual', 'error'], true)) {
+        if (!is_array($rawIds) || empty($rawIds) || !in_array($status, ['pending', 'ready_siks', 'hold_manual', 'error'], true)) {
             return $this->response->setStatusCode(400)->setJSON([
                 'status'    => 'error',
                 'success'   => false,

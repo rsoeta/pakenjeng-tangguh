@@ -97,6 +97,7 @@ export function parseConfig(argv = process.argv.slice(2)) {
     ids: [],
     limit: 20,
     includeHold: false,
+    onlyReady: false,
     help: false,
   };
 
@@ -113,6 +114,8 @@ export function parseConfig(argv = process.argv.slice(2)) {
       cfg.betweenKkDelayMs = 2000;
     } else if (arg === '--include-hold') {
       cfg.includeHold = true;
+    } else if (arg === '--only-ready') {
+      cfg.onlyReady = true;
     } else if (arg.startsWith('--kk=')) {
       cfg.kk = arg.slice(5).replace(/\D+/g, '');
     } else if (arg.startsWith('--nik=')) {
