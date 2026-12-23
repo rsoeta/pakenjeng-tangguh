@@ -416,13 +416,18 @@ test('VerifikasiSalurFiller.goToNextTablePage menunggu baris berubah dan mendete
   assert.deepEqual(resExpired, { moved: false, captchaExpired: true });
 });
 
-test('VerifikasiSalurFiller.maximizeRowsPerPage membuka MUI select dan memilih opsi terbesar (100)', async () => {
+test('VerifikasiSalurFiller.maximizeRowsPerPage membuka MUI select, memilih 100, dan menunggu baris bertambah', async () => {
   const filler = new VerifikasiSalurFiller();
   const events = [];
-  let loaded = false;
-  filler.waitForTableRowsLoaded = async () => {
-    loaded = true;
-    return [];
+  let rowPollCalls = 0;
+  filler.isTableLoading = async () => rowPollCalls === 1;
+  filler.extractTableRows = async () => {
+    rowPollCalls += 1;
+    // Call 1 = beforeCount (10 baris)
+    // Call 2 = masih 10 baris saat loading (isTableLoading dipanggil saat rowPollCalls === 1)
+    // Call 3 = sudah 25 baris setelah XHR selesai
+    const len = rowPollCalls >= 3 ? 25 : 10;
+    return Array.from({ length: len }, (_, i) => ({ nikPrefix12: `32053300000${i}` }));
   };
 
   const optionLabels = ['10', '25', '50', '100'];
@@ -455,6 +460,6 @@ test('VerifikasiSalurFiller.maximizeRowsPerPage membuka MUI select dan memilih o
 
   const changed = await filler.maximizeRowsPerPage(page);
   assert.equal(changed, true);
-  assert.equal(loaded, true);
+  assert.equal(rowPollCalls, 3);
   assert.deepEqual(events, ['open_select', 'pick_100']);
 });

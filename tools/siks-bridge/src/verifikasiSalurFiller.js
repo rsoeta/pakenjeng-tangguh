@@ -543,9 +543,23 @@ export class VerifikasiSalurFiller {
     if (typeof page?.evaluate !== 'function') return false;
     const moved = await page
       .evaluate(() => {
-        const scrollers = [...document.querySelectorAll('.MuiDataGrid-virtualScroller, .MuiTableContainer-root')];
+        const scrollerSet = new Set(
+          document.querySelectorAll('.MuiDataGrid-virtualScroller, .MuiTableContainer-root')
+        );
+        const firstRow = document.querySelector('table tbody tr, .MuiDataGrid-row');
+        let cur = firstRow ? firstRow.parentElement : null;
+        while (cur && cur !== document.body && cur !== document.documentElement) {
+          if (cur.clientHeight > 0 && cur.scrollHeight > cur.clientHeight + 4) {
+            const overflowY = String(window.getComputedStyle(cur).overflowY || '').toLowerCase();
+            if (overflowY === 'auto' || overflowY === 'scroll') {
+              scrollerSet.add(cur);
+            }
+          }
+          cur = cur.parentElement;
+        }
+
         let anyMoved = false;
-        for (const el of scrollers) {
+        for (const el of scrollerSet) {
           if (!el || el.clientHeight <= 0 || el.scrollHeight <= el.clientHeight + 4) continue;
           const prev = el.scrollTop;
           const step = Math.max(250, Math.floor(el.clientHeight * 0.8));
@@ -578,6 +592,30 @@ export class VerifikasiSalurFiller {
       }
       if (!target) return false;
 
+      const waitAfterResize = async (beforeCount) => {
+        const waitStart = Date.now();
+        const deadline = waitStart + 20000;
+        let sawLoading = false;
+        while (Date.now() < deadline) {
+          const loading = await this.isTableLoading(page);
+          const rows = await this.extractTableRows(page);
+          if (loading) {
+            sawLoading = true;
+          } else if (rows.length > beforeCount) {
+            logInfo(`[Verifikasi Salur] Ukuran halaman aktif: ${rows.length} baris dimuat.`);
+            return true;
+          } else if (sawLoading && rows.length > 0) {
+            logInfo(`[Verifikasi Salur] Ukuran halaman aktif: ${rows.length} baris dimuat.`);
+            return true;
+          } else if (!sawLoading && Date.now() - waitStart >= 4500) {
+            break;
+          }
+          await page.waitForTimeout(400);
+        }
+        return true;
+      };
+
+      const beforeCount = (await this.extractTableRows(page)).length;
       const tagName = await target
         .evaluate((el) => String(el?.tagName || '').toUpperCase())
         .catch(() => '');
@@ -602,9 +640,8 @@ export class VerifikasiSalurFiller {
         if (bestVal > currentVal && bestAttr) {
           logInfo(`[Verifikasi Salur] Mengubah ukuran halaman tabel menjadi ${bestVal} baris/halaman...`);
           await target.selectOption(bestAttr);
-          await page.waitForTimeout(500);
-          await this.waitForTableRowsLoaded(page, 8000);
-          return true;
+          await page.waitForTimeout(400);
+          return await waitAfterResize(beforeCount);
         }
         return false;
       }
@@ -635,9 +672,8 @@ export class VerifikasiSalurFiller {
       if (bestOpt && bestVal > currentVal) {
         logInfo(`[Verifikasi Salur] Mengubah ukuran halaman tabel menjadi ${bestVal} baris/halaman...`);
         await bestOpt.click();
-        await page.waitForTimeout(500);
-        await this.waitForTableRowsLoaded(page, 8000);
-        return true;
+        await page.waitForTimeout(400);
+        return await waitAfterResize(beforeCount);
       }
 
       if (typeof page?.keyboard?.press === 'function') {
@@ -671,7 +707,7 @@ export class VerifikasiSalurFiller {
       await page.waitForTimeout(400);
       await this.resetTableVerticalScroll(page);
 
-      const deadline = Date.now() + 10000;
+      const deadline = Date.now() + 25000;
       let idleEmptySince = 0;
 
       while (Date.now() < deadline) {
@@ -699,6 +735,7 @@ export class VerifikasiSalurFiller {
         await page.waitForTimeout(350);
       }
 
+      logWarn('[Verifikasi Salur] Pindah halaman berikutnya melebihi batas waktu tanpa perubahan baris.');
       return { moved: false, captchaExpired: false };
     } catch {
       return { moved: false, captchaExpired: false };
