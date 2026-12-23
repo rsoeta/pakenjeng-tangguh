@@ -234,6 +234,7 @@ async function main() {
         guard2++;
         await filler.resetTableVerticalScroll(siksPage);
         const seenKeysPage2 = new Set();
+        const skippedRowKeys = new Set();
         let sampleLoggedPage2 = false;
         let firstRowLabel2 = '';
         let lastRowLabel2 = '';
@@ -274,6 +275,8 @@ async function main() {
           }
 
           for (const row of rows) {
+            const rowKey = `${row.nikPrefix12}|${row.nama}|${row.periode}`;
+            if (skippedRowKeys.has(rowKey)) continue;
             const remainingItems = Array.from(remainingMap.values());
             const matched = matchVerifikasiSalurRow(row, remainingItems);
             if (!matched) {
@@ -356,6 +359,7 @@ async function main() {
               }
 
               if (res.outcome === 'mismatch') {
+                skippedRowKeys.add(rowKey);
                 logWarn(`Lewati #${item.id} (${maskedNik}): ${res.note}`);
                 continue;
               }

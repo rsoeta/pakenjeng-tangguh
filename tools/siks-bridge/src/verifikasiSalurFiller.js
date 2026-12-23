@@ -209,8 +209,29 @@ export class VerifikasiSalurFiller {
     }
     const selected = await tab.getAttribute('aria-selected').catch(() => '');
     if (selected !== 'true') {
+      const prevRows = await this.extractTableRows(page).catch(() => []);
+      const prevSig = buildPageSignature(prevRows);
       await tab.click().catch(() => {});
-      await page.waitForTimeout(900);
+
+      const start = Date.now();
+      const deadline = start + 15000;
+      let sawLoading = false;
+
+      while (Date.now() < deadline) {
+        await page.waitForTimeout(350);
+        const nowSelected = await tab.getAttribute('aria-selected').catch(() => '');
+        const loading = await this.isTableLoading(page);
+        if (loading) {
+          sawLoading = true;
+          continue;
+        }
+        const rows = await this.extractTableRows(page).catch(() => []);
+        const curSig = buildPageSignature(rows);
+        const sigChanged = rows.length > 0 && (!prevSig || curSig !== prevSig);
+        if (nowSelected === 'true' && (sigChanged || sawLoading || Date.now() - start >= 3500)) {
+          break;
+        }
+      }
     }
     return true;
   }
@@ -392,7 +413,9 @@ export class VerifikasiSalurFiller {
     const modalText = (await modal.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
     const check = verifyModalFn(modalText, item, matchedProgram);
     if (!check.ok) {
-      logWarn(`[Verifikasi Salur] Validasi modal GAGAL untuk ${item?.nama || maskedNik}: ${check.reason}`);
+      logWarn(
+        `[Verifikasi Salur] Validasi modal GAGAL untuk ${item?.nama || maskedNik}: ${check.reason} | Modal: ${modalText.slice(0, 140)}`
+      );
       const batalBtn = modal.locator('button:has-text("Batal")').last();
       if (await batalBtn.isVisible().catch(() => false)) {
         await batalBtn.click().catch(() => {});

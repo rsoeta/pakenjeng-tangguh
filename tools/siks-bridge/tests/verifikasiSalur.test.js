@@ -479,3 +479,76 @@ test('buildPageSignature mengabaikan fluktuasi jumlah baris terlihat namun berub
   assert.equal(sig14, sig13);
   assert.notEqual(sig14, sigNext);
 });
+
+test('matchVerifikasiSalurRow menolak prefix 12 sama jika nama benar-benar berbeda dan menerima nama cocok/serupa', () => {
+  const queue = [
+    { id: 3001, nik: '3205334107800121', nama: 'SITI SAODAH', jenis_bansos: 'PKH', programs: ['PKH'], tahap_salur: 'Tahap 4 Tahun 2026' },
+  ];
+
+  // Nama sangat berbeda walau prefix 12 digit NIK sama -> wajib null
+  const diffName = matchVerifikasiSalurRow(
+    { nikPrefix12: '320533410780', nama: 'AMINAH', pkhYa: true, sembakoYa: false, periode: 'PKH OKT - DES 2026' },
+    queue
+  );
+  assert.equal(diffName, null);
+
+  // Nama persis -> cocok
+  const exactName = matchVerifikasiSalurRow(
+    { nikPrefix12: '320533410780', nama: 'SITI SAODAH', pkhYa: true, sembakoYa: false, periode: 'PKH OKT - DES 2026' },
+    queue
+  );
+  assert.ok(exactName);
+  assert.equal(exactName.item.id, 3001);
+
+  // Nama berbagi token >= 3 huruf -> tetap cocok
+  const overlapName = matchVerifikasiSalurRow(
+    { nikPrefix12: '320533410780', nama: 'SITI SAODAH BINTI UDIN', pkhYa: true, sembakoYa: false, periode: 'PKH OKT - DES 2026' },
+    queue
+  );
+  assert.ok(overlapName);
+  assert.equal(overlapName.item.id, 3001);
+});
+
+test('VerifikasiSalurFiller.switchTab menunggu aria-selected true dan baris tabel berganti dari TITIN RUSMIATI ke ANI SUMARNI', async () => {
+  const filler = new VerifikasiSalurFiller();
+  let clicked = false;
+  let loadPoll = 0;
+  let rowPoll = 0;
+
+  filler.isTableLoading = async () => {
+    if (!clicked) return false;
+    loadPoll += 1;
+    return loadPoll === 1;
+  };
+  filler.extractTableRows = async () => {
+    if (!clicked) {
+      return [{ nikPrefix12: '320428600787', nama: 'TITIN RUSMIATI', periode: 'PKH OKT - DES 2026' }];
+    }
+    rowPoll += 1;
+    if (rowPoll < 2) {
+      return [{ nikPrefix12: '320428600787', nama: 'TITIN RUSMIATI', periode: 'PKH OKT - DES 2026' }];
+    }
+    return [{ nikPrefix12: '320406571188', nama: 'ANI SUMARNI', periode: 'PKH OKT - DES 2026' }];
+  };
+
+  const tabEl = {
+    isVisible: async () => true,
+    getAttribute: async (attr) => {
+      if (attr === 'aria-selected') return clicked && loadPoll >= 2 ? 'true' : 'false';
+      return '';
+    },
+    click: async () => { clicked = true; },
+    first: () => tabEl,
+  };
+
+  const page = {
+    waitForTimeout: async () => {},
+    locator: () => tabEl,
+  };
+
+  const ok = await filler.switchTab(page, 'Daftar Sudah Verifikasi');
+  assert.equal(ok, true);
+  assert.equal(clicked, true);
+  assert.equal(loadPoll, 3);
+  assert.equal(rowPoll, 2);
+});

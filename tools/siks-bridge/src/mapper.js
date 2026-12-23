@@ -1006,6 +1006,19 @@ export function matchVerifikasiSalurRow(siksRow, queueItems = []) {
 
     const itemNamaNorm = normalizeText(item?.nama || '');
     const namaExact = Boolean(rowNamaNorm && itemNamaNorm && rowNamaNorm === itemNamaNorm);
+    const hasOverlap = (() => {
+      if (!rowNamaNorm || !itemNamaNorm) return false;
+      if (rowNamaNorm.length >= 3 && itemNamaNorm.length >= 3) {
+        if (rowNamaNorm.includes(itemNamaNorm) || itemNamaNorm.includes(rowNamaNorm)) {
+          return true;
+        }
+      }
+      const rowTokens = rowNamaNorm.split(/\s+/).filter((t) => t.length >= 3);
+      const itemTokens = new Set(itemNamaNorm.split(/\s+/).filter((t) => t.length >= 3));
+      return rowTokens.some((t) => itemTokens.has(t));
+    })();
+    const namaSimilar = namaExact || hasOverlap;
+    if (rowNamaNorm && !namaSimilar) continue;
     candidates.push({ item, program: commonProg, namaExact });
   }
 
