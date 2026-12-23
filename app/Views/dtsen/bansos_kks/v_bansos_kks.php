@@ -1369,7 +1369,10 @@
             let kksBridgeBusy = false;
             let kksPollTimer = null;
             let kksWasBusy = false;
-            let lastKksLogLen = 0;
+            let lastKksLogTail = '';
+            let lastKksProgressKey = '';
+            let kksLastReloadAt = 0;
+            let kksReloadTimer = null;
             let kksProgressDismissed = false;
             let kksActiveLimit = 0;
 
@@ -1496,6 +1499,24 @@
             }
 
             function reloadKksData() {
+                const now = Date.now();
+                const waitMs = Math.max(0, 1500 - (now - kksLastReloadAt));
+                if (waitMs > 0) {
+                    if (!kksReloadTimer) {
+                        kksReloadTimer = setTimeout(() => {
+                            kksReloadTimer = null;
+                            kksLastReloadAt = Date.now();
+                            tableDokumentasi.ajax.reload(null, false);
+                            loadChartData();
+                        }, waitMs);
+                    }
+                    return;
+                }
+                if (kksReloadTimer) {
+                    clearTimeout(kksReloadTimer);
+                    kksReloadTimer = null;
+                }
+                kksLastReloadAt = now;
                 tableDokumentasi.ajax.reload(null, false);
                 loadChartData();
             }
@@ -1583,6 +1604,16 @@
                     const data = await resp.json();
                     setUiState(true, data);
                     const isKksJob = !data.jobType || data.jobType === 'bansos_kks';
+                    let shouldReload = false;
+                    if (isKksJob && data.progress) {
+                        const p = data.progress;
+                        const completed = Number(p.completed) || 0;
+                        const progressKey = `${completed}|${Number(p.succeeded) || 0}|${Number(p.holdManual) || 0}|${Number(p.errored) || 0}`;
+                        if (progressKey !== lastKksProgressKey) {
+                            lastKksProgressKey = progressKey;
+                            if (completed > 0) shouldReload = true;
+                        }
+                    }
                     if (isKksJob && Array.isArray(data.logs) && data.logs.length > 0) {
                         $('#kksBridgeLogPanel').removeClass('d-none');
                         const el = document.getElementById('kksBridgeLogBox');
@@ -1590,14 +1621,15 @@
                             el.textContent = data.logs.join('\n');
                             el.scrollTop = el.scrollHeight;
                         }
-                        if (data.logs.length < lastKksLogLen) lastKksLogLen = 0;
-                        if (data.logs.length > lastKksLogLen) {
-                            const fresh = data.logs.slice(lastKksLogLen);
-                            lastKksLogLen = data.logs.length;
-                            if (fresh.some(ln => /status=synced|diturunkan ke urutan bawah|ditandai error/i.test(ln))) {
-                                reloadKksData();
-                            }
+                        const tailIdx = lastKksLogTail ? data.logs.lastIndexOf(lastKksLogTail) : -1;
+                        const fresh = tailIdx >= 0 ? data.logs.slice(tailIdx + 1) : data.logs;
+                        lastKksLogTail = data.logs[data.logs.length - 1] || '';
+                        if (fresh.some(ln => /status=synced|diturunkan ke urutan bawah|ditandai hold_manual|ditandai error/i.test(ln))) {
+                            shouldReload = true;
                         }
+                    }
+                    if (shouldReload) {
+                        reloadKksData();
                     }
                     if (data.busy && isKksJob) {
                         kksWasBusy = true;
@@ -1695,7 +1727,8 @@
                     }
                     kksProgressDismissed = false;
                     kksActiveLimit = body.usulan_ids ? body.usulan_ids.length : body.limit;
-                    lastKksLogLen = 0;
+                    lastKksLogTail = '';
+                    lastKksProgressKey = '';
                     $('#kksBridgeLogPanel').removeClass('d-none');
                     startPolling();
                 } catch {
@@ -1776,6 +1809,12 @@
                     },
                     error: xhr => Swal.fire('Error', xhr?.responseJSON?.message || 'Gagal mereset antrean.', 'error')
                 });
+            });
+
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && kksBridgeBusy) {
+                    fetchStatus();
+                }
             });
 
             refreshHealth();
