@@ -1,5 +1,5 @@
 import { logInfo, logWarn, saveScreenshot } from './logger.js';
-import { normalizeText } from './mapper.js';
+import { normalizeText, tahapToSiksPeriodeHints } from './mapper.js';
 
 /**
  * Memilih tab SIKS-NG /verifikasi-transaksi-sudah-salur-bansos.
@@ -172,17 +172,155 @@ export class VerifikasiSalurFiller {
   }
 
   /**
+   * Mengisi filter pencarian SIKS-NG (Nama/NIK + Bansos + Periode Bansos).
+   * STRICT: Tidak pernah membaca, menghitung, atau mengisi kolom Captcha maupun menekan tombol Cari.
+   */
+  async prepareSearchForm(page, { nama = '', nik = '', program = '', tahap = '' } = {}) {
+    await this.closeResponseDialogs(page).catch(() => {});
+
+    // Klik Reset jika terlihat & aktif agar tab hasil batch sebelumnya bersih
+    try {
+      const resetBtn = page.locator('button:has-text("Reset")').first();
+      if (
+        (await resetBtn.isVisible().catch(() => false)) &&
+        !(await resetBtn.isDisabled().catch(() => true))
+      ) {
+        await resetBtn.click().catch(() => {});
+        const resetDeadline = Date.now() + 2500;
+        while (Date.now() < resetDeadline) {
+          if (!(await this.isResultTabsVisible(page))) break;
+          await page.waitForTimeout(200);
+        }
+        await page.waitForTimeout(300);
+      }
+    } catch {
+      // Abaikan jika tombol Reset tidak tersedia
+    }
+
+    const fillLabeledInput = async (labelRe, value) => {
+      try {
+        const ctrl = page.locator('.MuiFormControl-root').filter({ hasText: labelRe }).first();
+        const input = ctrl.locator('input').first();
+        if (await input.isVisible().catch(() => false)) {
+          await input.fill(String(value || '')).catch(() => {});
+          return true;
+        }
+      } catch {
+        // Abaikan jika input tidak ditemukan
+      }
+      return false;
+    };
+
+    // Bersihkan Nama & NIK terlebih dahulu, lalu isi sesuai mode batch
+    await fillLabeledInput(/^Nama$/i, nama || '');
+    await fillLabeledInput(/^NIK$/i, nik || '');
+
+    const selectMuiCombo = async (labelRe, matcherFn) => {
+      try {
+        const ctrl = page.locator('.MuiFormControl-root').filter({ hasText: labelRe }).first();
+        const combo = ctrl.locator('[role="combobox"]').first();
+        if (!(await combo.isVisible().catch(() => false))) return false;
+        const ariaDisabled = await combo.getAttribute('aria-disabled').catch(() => '');
+        if (ariaDisabled === 'true') return false;
+
+        await combo.click().catch(() => {});
+        const optDeadline = Date.now() + 2500;
+        const options = page.locator('[role="listbox"] [role="option"], .MuiMenu-list [role="option"]');
+        let optCount = 0;
+        while (Date.now() < optDeadline) {
+          optCount = typeof options?.count === 'function' ? await options.count().catch(() => 0) : 0;
+          if (optCount > 0) break;
+          await page.waitForTimeout(150);
+        }
+
+        const optItems = [];
+        for (let i = 0; i < optCount; i++) {
+          const opt = options.nth(i);
+          const txt = (await opt.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+          optItems.push({ opt, txt });
+        }
+
+        const chosen = matcherFn(optItems);
+        if (chosen) {
+          await chosen.opt.click().catch(() => {});
+          await page.waitForTimeout(250);
+          return true;
+        }
+
+        if (typeof page?.keyboard?.press === 'function') {
+          await page.keyboard.press('Escape').catch(() => {});
+        }
+      } catch {
+        // Abaikan jika combobox gagal dipilih
+      }
+      return false;
+    };
+
+    const progUpper = String(program || '').toUpperCase().trim();
+    if (progUpper === 'PKH' || progUpper === 'SEMBAKO') {
+      const progRe = progUpper === 'PKH' ? /\bPKH\b/i : /\b(?:SEMBAKO|BPNT)\b/i;
+      await selectMuiCombo(/^Bansos$/i, (opts) => opts.find((o) => progRe.test(o.txt)) || null);
+      await page.waitForTimeout(500);
+    }
+
+    if (tahap) {
+      const hints = tahapToSiksPeriodeHints(tahap);
+      if (hints.monthsRe) {
+        const progRe =
+          progUpper === 'PKH'
+            ? /\bPKH\b/i
+            : progUpper === 'SEMBAKO'
+              ? /\b(?:SEMBAKO|BPNT)\b/i
+              : null;
+        await selectMuiCombo(/^Periode Bansos$/i, (opts) => {
+          const matchesPeriod = opts.filter(
+            (o) =>
+              hints.monthsRe.test(o.txt) &&
+              (!hints.tahun || o.txt.includes(hints.tahun))
+          );
+          if (matchesPeriod.length === 0) return null;
+          if (progRe) {
+            const withProg = matchesPeriod.find((o) => progRe.test(o.txt));
+            if (withProg) return withProg;
+          }
+          return matchesPeriod[0];
+        });
+      }
+    }
+
+    // Gulir area form Captcha agar terlihat oleh operator (TANPA membaca/mengisi/mengklik Cari)
+    try {
+      const captchaInput = page.locator('.MuiTextField-root input').last();
+      if (await captchaInput.isVisible().catch(() => false)) {
+        await captchaInput.scrollIntoViewIfNeeded().catch(() => {});
+      }
+    } catch {
+      // Abaikan
+    }
+
+    return {
+      filled: {
+        nama: String(nama || ''),
+        nik: String(nik || ''),
+        program: progUpper,
+        tahap: String(tahap || ''),
+      },
+    };
+  }
+
+  /**
    * Human-in-the-Loop Captcha: TIDAK membaca, menghitung, atau mengisi Captcha.
    * Hanya menunggu operator memilih filter, menyelesaikan Captcha, dan menekan Cari di Edge.
    */
-  async waitForSearchTableReady(page, maxWaitMs = 300000) {
+  async waitForSearchTableReady(page, maxWaitMs = 300000, promptMessage = '') {
     await this.dismissCaptchaReloadDialog(page);
     if (await this.isResultTabsVisible(page)) {
       return true;
     }
 
     logWarn(
-      '[Verifikasi Salur] Menunggu operator memilih filter (Bansos/Periode), mengisi Captcha, lalu klik Cari di browser Edge...'
+      promptMessage ||
+        '[Verifikasi Salur] Menunggu operator memilih filter (Bansos/Periode), mengisi Captcha, lalu klik Cari di browser Edge...'
     );
 
     const deadline = Date.now() + Math.max(5000, maxWaitMs);

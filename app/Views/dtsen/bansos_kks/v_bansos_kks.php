@@ -264,6 +264,12 @@
                                 </div>
                                 <input type="number" id="kksBridgeLimit" class="form-control text-center" value="50" min="1" max="200" step="1" style="width: 68px;" aria-label="Jumlah maksimal verifikasi per batch">
                             </div>
+                            <div class="input-group input-group-sm" style="width: auto;" title="Mode pencarian di SIKS-NG">
+                                <select id="kksSearchMode" class="form-control form-control-sm" style="width: auto;" aria-label="Mode pencarian SIKS-NG">
+                                    <option value="hybrid" selected>⚡ Hybrid Cerdas (Nama + NIK)</option>
+                                    <option value="nik">🎯 Cari per NIK (1 per 1)</option>
+                                </select>
+                            </div>
                             <div class="form-check form-check-inline mb-0 ml-1" title="Hanya memproses Kelompok B (sudah lengkap &amp; cocok CSV Daftar Belum Verifikasi SIKS-NG)">
                                 <input class="form-check-input" type="checkbox" id="kksOnlyReadyCsv" checked>
                                 <label class="form-check-label small fw-bold text-primary" for="kksOnlyReadyCsv" style="cursor:pointer;">🎯 Hanya Siap SIKS-NG (Hasil CSV)</label>
@@ -1631,6 +1637,10 @@
 
                 const hasSelectedIds = Array.isArray(payload.ids) && payload.ids.length > 0;
                 const onlyReady = $('#kksOnlyReadyCsv').is(':checked') && !hasSelectedIds;
+                const searchMode = $('#kksSearchMode').val() || 'hybrid';
+                const modeDesc = searchMode === 'nik'
+                    ? 'Mode Cari per NIK (1 per 1, hasil instan 1 baris).'
+                    : 'Mode Hybrid Cerdas (kelompok Nama 2 huruf + sisa via NIK).';
                 const body = {
                     job_type: 'bansos_kks',
                     mode: payload.mode,
@@ -1642,6 +1652,7 @@
                     rt: $('#filter_rt').val() || '',
                     petugas: $('#filter_petugas').val() || '',
                     only_ready: onlyReady,
+                    search_mode: searchMode,
                 };
                 if (hasSelectedIds) {
                     body.usulan_ids = payload.ids;
@@ -1649,10 +1660,10 @@
 
                 if (payload.mode === 'auto') {
                     const msg = body.usulan_ids
-                        ? `${body.usulan_ids.length} data terpilih akan diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. Anda cukup menyelesaikan Captcha 1x di browser Edge.`
+                        ? `${body.usulan_ids.length} data terpilih akan diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. ${modeDesc}`
                         : onlyReady
-                            ? `Hanya Kelompok B (status 🎯 Siap Verifikasi SIKS-NG hasil impor CSV, maks ${body.limit}) yang akan diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN.`
-                            : `Antrean lengkap belum dikunci (maks ${body.limit}) akan dicocokkan & diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. Anda cukup menyelesaikan Captcha 1x di browser Edge.`;
+                            ? `Hanya Kelompok B (status 🎯 Siap Verifikasi SIKS-NG hasil impor CSV, maks ${body.limit}) yang akan diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. ${modeDesc}`
+                            : `Antrean lengkap belum dikunci (maks ${body.limit}) akan dicocokkan & diverifikasi di SIKS-NG lalu otomatis dikunci di SINDEN. ${modeDesc}`;
                     const ok = await Swal.fire({
                         title: 'Jalankan Verifikasi SIKS-NG?',
                         text: msg,

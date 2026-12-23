@@ -8,7 +8,7 @@ import {
   logWarn,
   maskKkForConsole,
 } from './logger.js';
-import { matchVerifikasiSalurRow, verifyModalMatchesItem } from './mapper.js';
+import { matchVerifikasiSalurRow, planHybridSearchBatches, verifyModalMatchesItem } from './mapper.js';
 import { SindenClient } from './sindenClient.js';
 import { buildPageSignature, VerifikasiSalurFiller } from './verifikasiSalurFiller.js';
 
@@ -79,12 +79,19 @@ async function main() {
   );
 
   const siksPage = await filler.ensurePage(context);
-  await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
 
   const remainingMap = new Map();
   for (const item of items) {
     remainingMap.set(item.id, item);
   }
+
+  const isBatchDone = (batchTargetIds) => {
+    if (!batchTargetIds) return remainingMap.size === 0;
+    for (const id of batchTargetIds) {
+      if (remainingMap.has(id)) return false;
+    }
+    return true;
+  };
 
   const logNearMiss = (loggedSet, row, remainingItems) => {
     const samePrefix = remainingItems.filter(
@@ -101,7 +108,7 @@ async function main() {
     }
   };
 
-  async function scanAlreadyVerifiedTab(passLabel) {
+  async function scanAlreadyVerifiedTab(passLabel, { batchTargetIds = null, skipMaximize = false } = {}) {
     logInfo(`[Verifikasi Salur] ${passLabel}: Memindai tab Daftar Sudah Verifikasi...`);
     const switched = await filler.switchTab(siksPage, 'Daftar Sudah Verifikasi');
     if (!switched) {
@@ -111,12 +118,14 @@ async function main() {
     }
 
     await filler.waitForTableRowsLoaded(siksPage, 12000);
-    await filler.maximizeRowsPerPage(siksPage);
+    if (!skipMaximize) {
+      await filler.maximizeRowsPerPage(siksPage);
+    }
     let pageGuard = 0;
     let completedPagesOnTab = 0;
     const loggedNearMiss = new Set();
 
-    while (remainingMap.size > 0 && pageGuard < 200) {
+    while (!isBatchDone(batchTargetIds) && pageGuard < 200) {
       pageGuard++;
       await filler.resetTableVerticalScroll(siksPage);
       const seenKeysOnPage = new Set();
@@ -126,7 +135,7 @@ async function main() {
       let pageSignature = '';
       let scrollGuard = 0;
 
-      while (remainingMap.size > 0 && scrollGuard < 40) {
+      while (!isBatchDone(batchTargetIds) && scrollGuard < 40) {
         scrollGuard++;
         const rows =
           scrollGuard === 1
@@ -238,7 +247,7 @@ async function main() {
     }
   }
 
-  async function scanPendingVerificationTab(passLabel) {
+  async function scanPendingVerificationTab(passLabel, { batchTargetIds = null, skipMaximize = false } = {}) {
     logInfo(`[Verifikasi Salur] ${passLabel}: Memindai tab Daftar Belum Verifikasi (sisa ${remainingMap.size} data)...`);
     const switched = await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
     if (!switched) {
@@ -248,7 +257,9 @@ async function main() {
     }
 
     await filler.waitForTableRowsLoaded(siksPage, 12000);
-    await filler.maximizeRowsPerPage(siksPage);
+    if (!skipMaximize) {
+      await filler.maximizeRowsPerPage(siksPage);
+    }
 
     let pageGuard = 0;
     let completedPagesOnTab = 0;
@@ -258,14 +269,16 @@ async function main() {
       await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
       await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
       await filler.waitForTableRowsLoaded(siksPage, 12000);
-      await filler.maximizeRowsPerPage(siksPage);
+      if (!skipMaximize) {
+        await filler.maximizeRowsPerPage(siksPage);
+      }
       if (completedPagesOnTab > 0) {
         return await filler.fastForwardPages(siksPage, completedPagesOnTab);
       }
       return { ok: true, captchaExpired: false };
     };
 
-    while (remainingMap.size > 0 && pageGuard < 200) {
+    while (!isBatchDone(batchTargetIds) && pageGuard < 200) {
       pageGuard++;
       await filler.resetTableVerticalScroll(siksPage);
       const seenKeysOnPage = new Set();
@@ -277,14 +290,14 @@ async function main() {
       let needsFullPageRestart = false;
       let scrollGuard = 0;
 
-      while (remainingMap.size > 0 && scrollGuard < 40) {
+      while (!isBatchDone(batchTargetIds) && scrollGuard < 40) {
         scrollGuard++;
         let viewportGuard = 0;
 
         // Loop in-place pada posisi scroll saat ini agar setelah 1 KPM terverifikasi
         // (dan barisnya hilang dari tabel) kita langsung lanjut ke baris berikutnya
         // tanpa reset scroll ke atas.
-        while (remainingMap.size > 0 && viewportGuard < 30) {
+        while (!isBatchDone(batchTargetIds) && viewportGuard < 30) {
           viewportGuard++;
           const rows =
             scrollGuard === 1 && viewportGuard === 1
@@ -489,15 +502,66 @@ async function main() {
     Boolean(config.onlyReady) ||
     (items.length > 0 && items.every((it) => String(it?.siks_sync_status || '').toLowerCase() === 'ready_siks'));
 
-  if (startWithPending) {
-    await scanPendingVerificationTab('Pass 1');
-    if (remainingMap.size > 0) {
-      await scanAlreadyVerifiedTab('Pass 2');
+  if (config.searchMode === 'table') {
+    await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
+    if (startWithPending) {
+      await scanPendingVerificationTab('Pass 1');
+      if (remainingMap.size > 0) {
+        await scanAlreadyVerifiedTab('Pass 2');
+      }
+    } else {
+      await scanAlreadyVerifiedTab('Pass 1');
+      if (remainingMap.size > 0) {
+        await scanPendingVerificationTab('Pass 2');
+      }
     }
   } else {
-    await scanAlreadyVerifiedTab('Pass 1');
-    if (remainingMap.size > 0) {
-      await scanPendingVerificationTab('Pass 2');
+    const batches = planHybridSearchBatches(items, { searchMode: config.searchMode });
+    const nameCount = batches.filter((b) => b.kind === 'name_token').length;
+    const nikCount = batches.filter((b) => b.kind === 'nik').length;
+    logInfo(
+      `[Verifikasi Salur] Rencana pencarian (mode=${config.searchMode}): ${nameCount} batch Nama (2 huruf) + ${nikCount} batch NIK untuk ${items.length} KPM.`
+    );
+
+    for (let i = 0; i < batches.length; i++) {
+      const batch = batches[i];
+      const batchTargetIds = new Set(
+        batch.items.map((it) => it.id).filter((id) => remainingMap.has(id))
+      );
+      if (batchTargetIds.size === 0) continue;
+
+      const batchTag = `Batch [${i + 1}/${batches.length}]`;
+      const isNikBatch = batch.kind === 'nik';
+      const targetDesc = isNikBatch
+        ? `NIK ${maskKkForConsole(batch.query)} (${batch.items[0]?.nama || '-'})`
+        : `Nama="${batch.query}" (${batchTargetIds.size} KPM)`;
+
+      logInfo(
+        `[Verifikasi Salur] ${batchTag} Menyiapkan filter: ${targetDesc} | Bansos=${batch.program || '-'} | Tahap=${batch.tahap || '-'}`
+      );
+
+      await filler.prepareSearchForm(siksPage, {
+        nama: batch.kind === 'name_token' ? batch.query : '',
+        nik: isNikBatch ? batch.query : '',
+        program: batch.program,
+        tahap: batch.tahap,
+      });
+
+      const promptMsg = `[Verifikasi Salur] Menunggu operator ${batchTag} (${targetDesc} | ${batch.program || '-'}): silakan isi Captcha & klik Cari di browser Edge!`;
+      await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000, promptMsg);
+
+      const scanOpts = { batchTargetIds, skipMaximize: isNikBatch };
+      if (startWithPending) {
+        await scanPendingVerificationTab(`${batchTag} Pass 1`, scanOpts);
+        if (!isBatchDone(batchTargetIds)) {
+          await scanAlreadyVerifiedTab(`${batchTag} Pass 2`, scanOpts);
+        }
+      } else {
+        await scanAlreadyVerifiedTab(`${batchTag} Pass 1`, scanOpts);
+        if (!isBatchDone(batchTargetIds)) {
+          await scanPendingVerificationTab(`${batchTag} Pass 2`, scanOpts);
+        }
+      }
     }
   }
 

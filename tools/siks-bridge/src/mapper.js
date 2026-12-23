@@ -761,7 +761,8 @@ export function applyLogLineToProgress(progress, line) {
   }
 
   if (/\[Verifikasi Salur\]\s*Menunggu operator/i.test(text)) {
-    progress.currentStep = 'Menunggu Captcha (Edge)';
+    const bm = text.match(/Batch\s*\[(\d+\/\d+)\]/i);
+    progress.currentStep = bm ? `Menunggu Captcha (Batch ${bm[1]})` : 'Menunggu Captcha (Edge)';
     return progress;
   }
 
@@ -958,6 +959,136 @@ export function parseSiksPeriodeToTahap(periodeRaw) {
   }
 
   return tahap ? `${tahap} Tahun ${tahun}` : '';
+}
+
+/**
+ * Mengonversi tahap_salur SINDEN ("Tahap 4 Tahun 2026") menjadi petunjuk pencocokan
+ * opsi dropdown "Periode Bansos" di SIKS-NG.
+ */
+export function tahapToSiksPeriodeHints(tahapSalur) {
+  const s = String(tahapSalur || '').trim();
+  const yearMatch = s.match(/\b(20\d{2})\b/);
+  const tahun = yearMatch ? yearMatch[1] : '';
+  const tahapMatch = s.match(/Tahap\s*(\d+)/i);
+  const tahapNum = tahapMatch ? Number(tahapMatch[1]) : 0;
+
+  let monthsRe = null;
+  if (tahapNum === 1) monthsRe = /JAN|FEB|MAR|TAHAP\s*1\b/i;
+  else if (tahapNum === 2) monthsRe = /APR|MEI|MAY|JUN|TAHAP\s*2\b/i;
+  else if (tahapNum === 3) monthsRe = /JUL|AGS|AGU|AUG|SEP|SEPT|TAHAP\s*3\b/i;
+  else if (tahapNum === 4) monthsRe = /OKT|OCT|NOV|DES|DEC|TAHAP\s*4\b/i;
+
+  return { tahun, tahapNum, monthsRe };
+}
+
+/**
+ * Menyusun rencana batch pencarian SIKS-NG untuk Verifikasi Transaksi Salur.
+ * - searchMode = 'nik': 1 batch per KPM menggunakan 16 digit NIK.
+ * - searchMode = 'hybrid': mengelompokkan >= minGroupSize KPM per Program+Tahap
+ *   memakai token 2 huruf (bigram) nama yang paling banyak menutupi sisa KPM,
+ *   lalu sisanya otomatis menggunakan pencarian 16 digit NIK.
+ */
+export function planHybridSearchBatches(
+  items = [],
+  { searchMode = 'hybrid', minGroupSize = 4, minTokenCover = 3 } = {}
+) {
+  const list = Array.isArray(items) ? items : [];
+  if (list.length === 0) return [];
+
+  const getPrimaryProgram = (item) => {
+    if (Array.isArray(item?.programs) && item.programs.length > 0) {
+      const upper = String(item.programs[0] || '').toUpperCase();
+      if (upper.includes('PKH')) return 'PKH';
+      if (upper.includes('SEMBAKO') || upper.includes('BPNT')) return 'SEMBAKO';
+    }
+    const j = String(item?.jenis_bansos || '').toUpperCase();
+    if (j.includes('PKH')) return 'PKH';
+    if (j.includes('SEMBAKO') || j.includes('BPNT')) return 'SEMBAKO';
+    return '';
+  };
+
+  if (searchMode === 'nik') {
+    return list.map((item) => ({
+      kind: 'nik',
+      query: String(item?.nik || '').replace(/\D+/g, ''),
+      program: getPrimaryProgram(item),
+      tahap: String(item?.tahap_salur || '').trim(),
+      items: [item],
+    }));
+  }
+
+  const buckets = new Map();
+  for (const item of list) {
+    const program = getPrimaryProgram(item);
+    const tahap = String(item?.tahap_salur || '').trim();
+    const key = `${program}|${tahap}`;
+    if (!buckets.has(key)) buckets.set(key, { program, tahap, items: [] });
+    buckets.get(key).items.push(item);
+  }
+
+  const nameBatches = [];
+  const nikBatches = [];
+
+  for (const bucket of buckets.values()) {
+    let unassigned = [...bucket.items];
+
+    while (unassigned.length >= minGroupSize) {
+      const tokenMap = new Map();
+      for (const item of unassigned) {
+        const cleanNama = normalizeText(item?.nama || '').toUpperCase();
+        const words = cleanNama.split(/\s+/).filter(Boolean);
+        const itemTokens = new Set();
+        for (const w of words) {
+          const letters = w.replace(/[^A-Z]/g, '');
+          for (let i = 0; i <= letters.length - 2; i++) {
+            itemTokens.add(letters.slice(i, i + 2));
+          }
+        }
+        for (const tok of itemTokens) {
+          if (!tokenMap.has(tok)) tokenMap.set(tok, []);
+          tokenMap.get(tok).push(item);
+        }
+      }
+
+      let bestToken = '';
+      let bestMatched = [];
+      for (const [tok, matched] of tokenMap.entries()) {
+        if (
+          matched.length > bestMatched.length ||
+          (matched.length === bestMatched.length && (bestToken === '' || tok < bestToken))
+        ) {
+          bestToken = tok;
+          bestMatched = matched;
+        }
+      }
+
+      if (!bestToken || bestMatched.length < minTokenCover) {
+        break;
+      }
+
+      const matchedIds = new Set(bestMatched.map((it) => it.id));
+      nameBatches.push({
+        kind: 'name_token',
+        query: bestToken,
+        program: bucket.program,
+        tahap: bucket.tahap,
+        items: bestMatched,
+      });
+      unassigned = unassigned.filter((it) => !matchedIds.has(it.id));
+    }
+
+    for (const item of unassigned) {
+      nikBatches.push({
+        kind: 'nik',
+        query: String(item?.nik || '').replace(/\D+/g, ''),
+        program: bucket.program,
+        tahap: bucket.tahap,
+        items: [item],
+      });
+    }
+  }
+
+  return [...nameBatches, ...nikBatches];
 }
 
 /**

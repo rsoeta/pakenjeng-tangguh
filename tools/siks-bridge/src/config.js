@@ -98,6 +98,7 @@ export function parseConfig(argv = process.argv.slice(2)) {
     limit: 20,
     includeHold: false,
     onlyReady: false,
+    searchMode: 'hybrid',
     help: false,
   };
 
@@ -116,6 +117,11 @@ export function parseConfig(argv = process.argv.slice(2)) {
       cfg.includeHold = true;
     } else if (arg === '--only-ready') {
       cfg.onlyReady = true;
+    } else if (arg.startsWith('--search-mode=')) {
+      const m = arg.slice(14).trim().toLowerCase();
+      if (['hybrid', 'nik', 'table'].includes(m)) {
+        cfg.searchMode = m;
+      }
     } else if (arg.startsWith('--kk=')) {
       cfg.kk = arg.slice(5).replace(/\D+/g, '');
     } else if (arg.startsWith('--nik=')) {

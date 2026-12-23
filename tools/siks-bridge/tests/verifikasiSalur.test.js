@@ -6,6 +6,8 @@ import {
   createBridgeProgress,
   matchVerifikasiSalurRow,
   parseSiksPeriodeToTahap,
+  planHybridSearchBatches,
+  tahapToSiksPeriodeHints,
   verifyModalMatchesItem,
 } from '../src/mapper.js';
 import {
@@ -626,4 +628,140 @@ test('VerifikasiSalurFiller.fastForwardPages melompati N halaman dan berhenti bi
   const expRes = await filler.fastForwardPages({}, 5);
   assert.deepEqual(expRes, { ok: false, captchaExpired: true });
   assert.equal(calls, 2);
+});
+
+test('tahapToSiksPeriodeHints menghasilkan regex bulan & tahun untuk Tahap 1-4', () => {
+  const h1 = tahapToSiksPeriodeHints('Tahap 1 Tahun 2026');
+  assert.equal(h1.tahun, '2026');
+  assert.equal(h1.tahapNum, 1);
+  assert.ok(h1.monthsRe.test('PKH JAN - MAR 2026'));
+
+  const h4 = tahapToSiksPeriodeHints('Tahap 4 Tahun 2026');
+  assert.equal(h4.tahun, '2026');
+  assert.equal(h4.tahapNum, 4);
+  assert.ok(h4.monthsRe.test('SEMBAKO OKT - DES 2026'));
+  assert.ok(!h4.monthsRe.test('PKH JUL - SEPT 2026'));
+});
+
+test('planHybridSearchBatches mengelompokkan nama via bigram, fallback ke NIK, dan mendukung mode nik murni', () => {
+  const sample = [
+    { id: 1, nik: '3205330101010001', nama: 'KOMARIAH', jenis_bansos: 'SEMBAKO', programs: ['SEMBAKO'], tahap_salur: 'Tahap 4 Tahun 2026' },
+    { id: 2, nik: '3205330101010002', nama: 'HODIJAH', jenis_bansos: 'SEMBAKO', programs: ['SEMBAKO'], tahap_salur: 'Tahap 4 Tahun 2026' },
+    { id: 3, nik: '3205330101010003', nama: 'MAEMUNAH', jenis_bansos: 'SEMBAKO', programs: ['SEMBAKO'], tahap_salur: 'Tahap 4 Tahun 2026' },
+    { id: 4, nik: '3205330101010004', nama: 'MARIAH', jenis_bansos: 'SEMBAKO', programs: ['SEMBAKO'], tahap_salur: 'Tahap 4 Tahun 2026' },
+    { id: 5, nik: '3205330101010005', nama: 'OON', jenis_bansos: 'SEMBAKO', programs: ['SEMBAKO'], tahap_salur: 'Tahap 4 Tahun 2026' },
+  ];
+
+  // Mode hybrid: 4 nama berakhiran AH -> 1 batch name_token "AH", 1 sisa "OON" -> batch nik
+  const hybrid = planHybridSearchBatches(sample, { searchMode: 'hybrid' });
+  assert.equal(hybrid.length, 2);
+  assert.equal(hybrid[0].kind, 'name_token');
+  assert.equal(hybrid[0].query, 'AH');
+  assert.equal(hybrid[0].items.length, 4);
+  assert.equal(hybrid[1].kind, 'nik');
+  assert.equal(hybrid[1].query, '3205330101010005');
+
+  // <= 3 item -> langsung mode NIK per item
+  const small = planHybridSearchBatches(sample.slice(0, 3), { searchMode: 'hybrid' });
+  assert.equal(small.length, 3);
+  assert.ok(small.every((b) => b.kind === 'nik'));
+
+  // Mode nik murni -> selalu 1 batch per KPM
+  const nikOnly = planHybridSearchBatches(sample, { searchMode: 'nik' });
+  assert.equal(nikOnly.length, 5);
+  assert.ok(nikOnly.every((b) => b.kind === 'nik'));
+});
+
+test('VerifikasiSalurFiller.prepareSearchForm mereset, mengisi Nama/NIK + Bansos + Periode tanpa menyentuh Captcha atau Cari', async () => {
+  const filler = new VerifikasiSalurFiller();
+  const events = [];
+  let tabsVisible = true;
+
+  filler.closeResponseDialogs = async () => false;
+  filler.isResultTabsVisible = async () => tabsVisible;
+
+  const makeInput = (name) => ({
+    isVisible: async () => true,
+    fill: async (val) => { events.push(`fill:${name}:${val}`); },
+    first: function () { return this; },
+  });
+
+  const makeCombo = (name) => ({
+    isVisible: async () => true,
+    getAttribute: async (attr) => (attr === 'aria-disabled' ? 'false' : ''),
+    click: async () => { events.push(`open:${name}`); },
+    first: function () { return this; },
+  });
+
+  const page = {
+    waitForTimeout: async () => {},
+    keyboard: { press: async (k) => events.push(`key:${k}`) },
+    locator: (sel) => {
+      if (sel === 'button:has-text("Reset")') {
+        const b = {
+          isVisible: async () => true,
+          isDisabled: async () => false,
+          click: async () => { events.push('click:Reset'); tabsVisible = false; },
+          first: () => b,
+        };
+        return b;
+      }
+      if (sel === '.MuiFormControl-root') {
+        return {
+          filter: ({ hasText }) => {
+            const label = hasText.test('Nama') ? 'Nama' : hasText.test('NIK') ? 'NIK' : hasText.test('Bansos') ? 'Bansos' : 'Periode';
+            return {
+              first: () => ({
+                locator: (inner) => (inner === 'input' ? makeInput(label) : makeCombo(label)),
+              }),
+            };
+          },
+        };
+      }
+      if (sel.includes('[role="option"]')) {
+        const opts = ['PKH', 'SEMBAKO', 'SEMBAKO OKT - DES 2026'];
+        return {
+          count: async () => opts.length,
+          nth: (i) => ({
+            innerText: async () => opts[i],
+            click: async () => { events.push(`pick:${opts[i]}`); },
+          }),
+        };
+      }
+      if (sel === '.MuiTextField-root input') {
+        const ci = {
+          isVisible: async () => true,
+          scrollIntoViewIfNeeded: async () => { events.push('scroll:captchaArea'); },
+          fill: async () => { throw new Error('DILARANG mengisi Captcha!'); },
+          last: () => ci,
+        };
+        return ci;
+      }
+      if (sel.includes('Cari')) {
+        throw new Error('DILARANG menekan tombol Cari!');
+      }
+      return { count: async () => 0, isVisible: async () => false, first: () => ({ isVisible: async () => false }) };
+    },
+  };
+
+  await filler.prepareSearchForm(page, {
+    nama: 'AH',
+    nik: '',
+    program: 'SEMBAKO',
+    tahap: 'Tahap 4 Tahun 2026',
+  });
+
+  assert.ok(events.includes('click:Reset'));
+  assert.ok(events.includes('fill:Nama:AH'));
+  assert.ok(events.includes('fill:NIK:'));
+  assert.ok(events.includes('pick:SEMBAKO'));
+  assert.ok(events.includes('pick:SEMBAKO OKT - DES 2026'));
+  assert.ok(events.includes('scroll:captchaArea'));
+});
+
+test('parseConfig mengenali --search-mode=hybrid|nik|table', () => {
+  assert.equal(parseConfig([]).searchMode, 'hybrid');
+  assert.equal(parseConfig(['--search-mode=nik']).searchMode, 'nik');
+  assert.equal(parseConfig(['--search-mode=table']).searchMode, 'table');
+  assert.equal(parseConfig(['--search-mode=invalid']).searchMode, 'hybrid');
 });
