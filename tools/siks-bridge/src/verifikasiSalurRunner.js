@@ -496,24 +496,13 @@ async function main() {
     }
   }
 
-  // Urutan cerdas: jika --only-ready atau seluruh item berstatus ready_siks
-  // (Kelompok B hasil CSV Daftar Belum Verifikasi), pindai Daftar Belum Verifikasi duluan.
-  const startWithPending =
-    Boolean(config.onlyReady) ||
-    (items.length > 0 && items.every((it) => String(it?.siks_sync_status || '').toLowerCase() === 'ready_siks'));
-
+  // Selalu mulai dari tab Daftar Belum Verifikasi (tab default aktif SIKS-NG)
+  // agar waktu Captcha tidak terbuang untuk berpindah tab terlebih dahulu.
   if (config.searchMode === 'table') {
     await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
-    if (startWithPending) {
-      await scanPendingVerificationTab('Pass 1');
-      if (remainingMap.size > 0) {
-        await scanAlreadyVerifiedTab('Pass 2');
-      }
-    } else {
-      await scanAlreadyVerifiedTab('Pass 1');
-      if (remainingMap.size > 0) {
-        await scanPendingVerificationTab('Pass 2');
-      }
+    await scanPendingVerificationTab('Pass 1');
+    if (remainingMap.size > 0) {
+      await scanAlreadyVerifiedTab('Pass 2');
     }
   } else {
     const batches = planHybridSearchBatches(items, { searchMode: config.searchMode });
@@ -551,16 +540,9 @@ async function main() {
       await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000, promptMsg);
 
       const scanOpts = { batchTargetIds, skipMaximize: isNikBatch };
-      if (startWithPending) {
-        await scanPendingVerificationTab(`${batchTag} Pass 1`, scanOpts);
-        if (!isBatchDone(batchTargetIds)) {
-          await scanAlreadyVerifiedTab(`${batchTag} Pass 2`, scanOpts);
-        }
-      } else {
-        await scanAlreadyVerifiedTab(`${batchTag} Pass 1`, scanOpts);
-        if (!isBatchDone(batchTargetIds)) {
-          await scanPendingVerificationTab(`${batchTag} Pass 2`, scanOpts);
-        }
+      await scanPendingVerificationTab(`${batchTag} Pass 1`, scanOpts);
+      if (!isBatchDone(batchTargetIds)) {
+        await scanAlreadyVerifiedTab(`${batchTag} Pass 2`, scanOpts);
       }
     }
   }
