@@ -777,3 +777,47 @@ test('parseConfig mengenali --search-mode=hybrid|nik|table dan --check-already-v
   assert.equal(parseConfig(['--search-mode=invalid']).searchMode, 'hybrid');
   assert.equal(parseConfig(['--check-already-verified']).checkAlreadyVerified, true);
 });
+
+test('VerifikasiSalurFiller.closeResponseDialogs menutup dialog bertumpuk dan fallback force click bila terhalang', async () => {
+  const filler = new VerifikasiSalurFiller();
+  let remaining = 2;
+  let normalAttempts = 0;
+  let forceAttempts = 0;
+
+  const tutupBtn = {
+    isVisible: async () => remaining > 0,
+    click: async (opts = {}) => {
+      if (remaining === 2 && !opts.force) {
+        normalAttempts += 1;
+        throw new Error('Timeout 2000ms exceeded: intercepted by backdrop');
+      }
+      if (opts.force) forceAttempts += 1;
+      remaining -= 1;
+    },
+    last: () => tutupBtn,
+  };
+
+  const captchaDlg = {
+    isVisible: async () => remaining === 1,
+    last: () => captchaDlg,
+  };
+
+  const page = {
+    waitForTimeout: async () => {},
+    locator: (sel) => {
+      if (sel === '.MuiDialog-root') {
+        return { filter: () => captchaDlg };
+      }
+      if (sel === '.MuiDialog-root button:has-text("Tutup")') {
+        return tutupBtn;
+      }
+      return { isVisible: async () => false, last: () => ({ isVisible: async () => false }) };
+    },
+  };
+
+  const sawCaptcha = await filler.closeResponseDialogs(page);
+  assert.equal(sawCaptcha, true);
+  assert.equal(remaining, 0);
+  assert.equal(normalAttempts, 1);
+  assert.equal(forceAttempts, 1);
+});

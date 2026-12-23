@@ -75,14 +75,14 @@ export function logError(msg) {
   console.error(`[${new Date().toISOString()}] ERROR ${msg}`);
 }
 
-export async function saveScreenshot(page, prefix = 'capture') {
+export async function saveScreenshot(page, prefix = 'capture', { fullPage = true, timeout = 8000 } = {}) {
   ensureRuntimeDirs();
   if (!page || page.isClosed()) return '';
   const safePrefix = String(prefix).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
   const fileName = `${formatStamp()}_${safePrefix}.png`;
   const fullPath = path.join(SCREENSHOTS_DIR, fileName);
   try {
-    await page.screenshot({ path: fullPath, fullPage: true });
+    await page.screenshot({ path: fullPath, fullPage, timeout });
     return fullPath;
   } catch {
     return '';

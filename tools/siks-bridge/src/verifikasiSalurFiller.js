@@ -123,8 +123,14 @@ export class VerifikasiSalurFiller {
       if (await dlg.isVisible().catch(() => false)) {
         const tutupBtn = dlg.locator('button:has-text("Tutup")').last();
         if (await tutupBtn.isVisible().catch(() => false)) {
-          await tutupBtn.click().catch(() => {});
-          await page.waitForTimeout(350);
+          await tutupBtn.click({ timeout: 2000 }).catch(async () => {
+            await tutupBtn.click({ force: true, timeout: 1500 }).catch(async () => {
+              if (typeof tutupBtn.evaluate === 'function') {
+                await tutupBtn.evaluate((el) => el.click()).catch(() => {});
+              }
+            });
+          });
+          await page.waitForTimeout(150);
           return true;
         }
       }
@@ -136,25 +142,27 @@ export class VerifikasiSalurFiller {
 
   async closeResponseDialogs(page) {
     let sawCaptchaReload = false;
-    for (let i = 0; i < 6; i++) {
-      const captchaDlg = page
-        .locator('.MuiDialog-root')
-        .filter({ hasText: /muat ulang captcha|Kode:\s*222/i })
-        .last();
-      if (await captchaDlg.isVisible().catch(() => false)) {
-        sawCaptchaReload = true;
-        const btn = captchaDlg.locator('button:has-text("Tutup")').last();
-        if (await btn.isVisible().catch(() => false)) {
-          await btn.click().catch(() => {});
-          await page.waitForTimeout(350);
-          continue;
+    for (let i = 0; i < 8; i++) {
+      if (!sawCaptchaReload) {
+        const captchaDlg = page
+          .locator('.MuiDialog-root')
+          .filter({ hasText: /muat ulang captcha|Kode:\s*222/i })
+          .last();
+        if (await captchaDlg.isVisible().catch(() => false)) {
+          sawCaptchaReload = true;
         }
       }
 
       const tutupBtn = page.locator('.MuiDialog-root button:has-text("Tutup")').last();
       if (!(await tutupBtn.isVisible().catch(() => false))) break;
-      await tutupBtn.click().catch(() => {});
-      await page.waitForTimeout(350);
+      await tutupBtn.click({ timeout: 2000 }).catch(async () => {
+        await tutupBtn.click({ force: true, timeout: 1500 }).catch(async () => {
+          if (typeof tutupBtn.evaluate === 'function') {
+            await tutupBtn.evaluate((el) => el.click()).catch(() => {});
+          }
+        });
+      });
+      await page.waitForTimeout(150);
     }
     return sawCaptchaReload;
   }
@@ -729,7 +737,10 @@ export class VerifikasiSalurFiller {
     }
 
     if (dryRun) {
-      const screenshot = await saveScreenshot(page, `dryrun_verifikasi_salur_${cleanNik}`);
+      const screenshot = await saveScreenshot(page, `dryrun_verifikasi_salur_${cleanNik}`, {
+        fullPage: false,
+        timeout: 2500,
+      });
       const batalBtn = modal.locator('button:has-text("Batal")').last();
       if (await batalBtn.isVisible().catch(() => false)) {
         await batalBtn.click().catch(() => {});
@@ -783,12 +794,15 @@ export class VerifikasiSalurFiller {
         }
       }
       if (successText || captchaText || respText) break;
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(150);
     }
 
-    const screenshot = await saveScreenshot(page, `verifikasi_salur_${cleanNik}`).catch(() => '');
+    const screenshot = await saveScreenshot(page, `verifikasi_salur_${cleanNik}`, {
+      fullPage: false,
+      timeout: 2500,
+    }).catch(() => '');
     const needCaptchaFromClosing = await this.closeResponseDialogs(page);
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(200);
     const tabsStillVisible = await this.isResultTabsVisible(page);
 
     if (successText) {
