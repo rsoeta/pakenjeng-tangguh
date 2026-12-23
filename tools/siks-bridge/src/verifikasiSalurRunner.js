@@ -93,11 +93,14 @@ async function main() {
   await filler.maximizeRowsPerPage(siksPage);
 
   let pageGuard = 0;
+  const loggedNearMissPass1 = new Set();
   while (remainingMap.size > 0 && pageGuard < 200) {
     pageGuard++;
     await filler.resetTableVerticalScroll(siksPage);
     const seenKeysOnPage = new Set();
     let sampleLoggedOnPage = false;
+    let firstRowLabel = '';
+    let lastRowLabel = '';
     let pageSignature = '';
     let handledInCurrentPage = false;
     let scrollGuard = 0;
@@ -121,6 +124,9 @@ async function main() {
         pageSignature = buildPageSignature(rows);
       }
       for (const r of rows) {
+        const lbl = `${r.nikPrefix12} ${r.nama}`;
+        if (!firstRowLabel) firstRowLabel = lbl;
+        lastRowLabel = lbl;
         seenKeysOnPage.add(`${r.nikPrefix12}|${r.nama}|${r.pkhYa ? 'P' : ''}${r.sembakoYa ? 'S' : ''}|${r.periode}`);
       }
       if (!sampleLoggedOnPage) {
@@ -132,8 +138,23 @@ async function main() {
       }
 
       for (const row of rows) {
-        const matched = matchVerifikasiSalurRow(row, Array.from(remainingMap.values()));
-        if (!matched) continue;
+        const remainingItems = Array.from(remainingMap.values());
+        const matched = matchVerifikasiSalurRow(row, remainingItems);
+        if (!matched) {
+          const samePrefix = remainingItems.filter(
+            (it) => String(it?.nik || '').replace(/\D+/g, '').slice(0, 12) === row.nikPrefix12
+          );
+          for (const it of samePrefix) {
+            const nmKey = `${it.id}|${row.nikPrefix12}|${row.pkhYa ? 'P' : ''}${row.sembakoYa ? 'S' : ''}|${row.periode}`;
+            if (!loggedNearMissPass1.has(nmKey)) {
+              loggedNearMissPass1.add(nmKey);
+              logWarn(
+                `[Verifikasi Salur] Near-miss #${it.id} (${row.nikPrefix12} | ${it.nama}): SIKS-NG [PKH=${row.pkhYa ? 'Ya' : 'Tidak'}, SEMBAKO=${row.sembakoYa ? 'Ya' : 'Tidak'}, Periode="${row.periode}"] vs SINDEN [${(it.programs || []).join('+') || it.jenis_bansos} | ${it.tahap_salur || '-'}]`
+              );
+            }
+          }
+          continue;
+        }
 
         const { item, program } = matched;
         const maskedNik = maskKkForConsole(item.nik);
@@ -251,7 +272,9 @@ async function main() {
     }
 
     if (sampleLoggedOnPage && !handledInCurrentPage) {
-      logInfo(`[Verifikasi Salur] Pass 1 hal ${pageGuard} selesai: ${seenKeysOnPage.size} baris unik dipindai.`);
+      logInfo(
+        `[Verifikasi Salur] Pass 1 hal ${pageGuard} selesai: ${seenKeysOnPage.size} baris unik dipindai (${firstRowLabel} .. ${lastRowLabel}).`
+      );
     }
 
     if (handledInCurrentPage) {
@@ -283,11 +306,14 @@ async function main() {
       await filler.waitForTableRowsLoaded(siksPage, 12000);
       await filler.maximizeRowsPerPage(siksPage);
       let guard2 = 0;
+      const loggedNearMissPass2 = new Set();
       while (remainingMap.size > 0 && guard2 < 200) {
         guard2++;
         await filler.resetTableVerticalScroll(siksPage);
         const seenKeysPage2 = new Set();
         let sampleLoggedPage2 = false;
+        let firstRowLabel2 = '';
+        let lastRowLabel2 = '';
         let pageSignature2 = '';
         let scrollGuard2 = 0;
 
@@ -310,6 +336,9 @@ async function main() {
             pageSignature2 = buildPageSignature(rows);
           }
           for (const r of rows) {
+            const lbl = `${r.nikPrefix12} ${r.nama}`;
+            if (!firstRowLabel2) firstRowLabel2 = lbl;
+            lastRowLabel2 = lbl;
             seenKeysPage2.add(`${r.nikPrefix12}|${r.nama}|${r.pkhYa ? 'P' : ''}${r.sembakoYa ? 'S' : ''}|${r.periode}`);
           }
           if (!sampleLoggedPage2) {
@@ -321,8 +350,23 @@ async function main() {
           }
 
           for (const row of rows) {
-            const matched = matchVerifikasiSalurRow(row, Array.from(remainingMap.values()));
-            if (!matched) continue;
+            const remainingItems = Array.from(remainingMap.values());
+            const matched = matchVerifikasiSalurRow(row, remainingItems);
+            if (!matched) {
+              const samePrefix = remainingItems.filter(
+                (it) => String(it?.nik || '').replace(/\D+/g, '').slice(0, 12) === row.nikPrefix12
+              );
+              for (const it of samePrefix) {
+                const nmKey = `${it.id}|${row.nikPrefix12}|${row.pkhYa ? 'P' : ''}${row.sembakoYa ? 'S' : ''}|${row.periode}`;
+                if (!loggedNearMissPass2.has(nmKey)) {
+                  loggedNearMissPass2.add(nmKey);
+                  logWarn(
+                    `[Verifikasi Salur] Near-miss #${it.id} (${row.nikPrefix12} | ${it.nama}): SIKS-NG [PKH=${row.pkhYa ? 'Ya' : 'Tidak'}, SEMBAKO=${row.sembakoYa ? 'Ya' : 'Tidak'}, Periode="${row.periode}"] vs SINDEN [${(it.programs || []).join('+') || it.jenis_bansos} | ${it.tahap_salur || '-'}]`
+                  );
+                }
+              }
+              continue;
+            }
 
             const { item, program } = matched;
             const maskedNik = maskKkForConsole(item.nik);
@@ -363,7 +407,9 @@ async function main() {
         }
 
         if (sampleLoggedPage2) {
-          logInfo(`[Verifikasi Salur] Pass 2 hal ${guard2} selesai: ${seenKeysPage2.size} baris unik dipindai.`);
+          logInfo(
+            `[Verifikasi Salur] Pass 2 hal ${guard2} selesai: ${seenKeysPage2.size} baris unik dipindai (${firstRowLabel2} .. ${lastRowLabel2}).`
+          );
         }
 
         const { moved, captchaExpired } = await filler.goToNextTablePage(siksPage, pageSignature2);

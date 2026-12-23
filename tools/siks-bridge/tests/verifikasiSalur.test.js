@@ -463,3 +463,19 @@ test('VerifikasiSalurFiller.maximizeRowsPerPage membuka MUI select, memilih 100,
   assert.equal(rowPollCalls, 3);
   assert.deepEqual(events, ['open_select', 'pick_100']);
 });
+
+test('buildPageSignature mengabaikan fluktuasi jumlah baris terlihat namun berubah saat baris pertama berubah', () => {
+  const mkRows = (firstNik, firstNama, total) =>
+    Array.from({ length: total }, (_, i) => ({
+      nikPrefix12: i === 0 ? firstNik : `3205330000${String(i).padStart(2, '0')}`,
+      nama: i === 0 ? firstNama : `WARGA ${i}`,
+      periode: 'PKH OKT - DES 2026',
+    }));
+
+  const sig14 = buildPageSignature(mkRows('320428600787', 'TITIN RUSMIATI', 14));
+  const sig13 = buildPageSignature(mkRows('320428600787', 'TITIN RUSMIATI', 13));
+  const sigNext = buildPageSignature(mkRows('320533130568', 'IDON', 14));
+
+  assert.equal(sig14, sig13);
+  assert.notEqual(sig14, sigNext);
+});

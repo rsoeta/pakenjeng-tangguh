@@ -69,10 +69,10 @@ function maskNikShort(nik) {
 
 export function buildPageSignature(rows = []) {
   if (!Array.isArray(rows) || rows.length === 0) return '';
-  return `${rows
+  return rows
     .slice(0, 3)
     .map((r) => `${r?.nikPrefix12 || ''}|${r?.nama || ''}|${r?.periode || ''}`)
-    .join('||')}|n=${rows.length}`;
+    .join('||');
 }
 
 export class VerifikasiSalurFiller {
@@ -562,7 +562,7 @@ export class VerifikasiSalurFiller {
         for (const el of scrollerSet) {
           if (!el || el.clientHeight <= 0 || el.scrollHeight <= el.clientHeight + 4) continue;
           const prev = el.scrollTop;
-          const step = Math.max(250, Math.floor(el.clientHeight * 0.8));
+          const step = Math.max(250, Math.floor(el.clientHeight * 0.7));
           const next = Math.min(el.scrollHeight - el.clientHeight, prev + step);
           if (next > prev + 2) {
             el.scrollTop = next;
