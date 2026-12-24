@@ -931,3 +931,194 @@ test('VerifikasiSalurFiller.waitForTableRowsLoaded menghormati opsi idleEmptyMs 
   assert.ok(calls >= 2);
   assert.ok(elapsed < 1500, `Harusnya selesai cepat (<1500ms), aktual ${elapsed}ms`);
 });
+
+test('VerifikasiSalurFiller.verifyRowInModal mengulang klik radio Ya via label bila klik pertama belum mengaktifkan Simpan Verifikasi', async () => {
+  const filler = new VerifikasiSalurFiller({ stepTimeoutMs: 5000 });
+  let modalOpen = false;
+  let yaChecked = false;
+  let firstRadioAttemptIgnored = false;
+  const events = [];
+
+  const makeBtn = (label, scope = 'dialog') => {
+    const obj = {
+      isVisible: async () => modalOpen || label === 'Verifikasi Data',
+      isDisabled: async () => label === 'Simpan Verifikasi' && !yaChecked,
+      scrollIntoViewIfNeeded: async () => {},
+      click: async () => {
+        events.push(`btn:${scope}:${label}`);
+        if (label === 'Verifikasi Data') modalOpen = true;
+        if (label === 'Batal') modalOpen = false;
+      },
+      first: () => obj,
+      last: () => obj,
+    };
+    return obj;
+  };
+
+  const yaRadio = {
+    count: async () => (modalOpen ? 1 : 0),
+    isChecked: async () => yaChecked,
+    check: async () => {
+      events.push('radio:check');
+      // Klik pertama sengaja diabaikan (simulasi transisi dialog MUI belum selesai)
+      if (!firstRadioAttemptIgnored) {
+        firstRadioAttemptIgnored = true;
+      }
+    },
+    click: async () => {
+      events.push('radio:click');
+    },
+    first: () => yaRadio,
+  };
+
+  const yaLabel = {
+    count: async () => (modalOpen ? 1 : 0),
+    isVisible: async () => modalOpen,
+    click: async () => {
+      events.push('label:Ya');
+      yaChecked = true;
+    },
+    first: () => yaLabel,
+  };
+
+  const modalText =
+    'Verifikasi Transaksi Salur Bansos NISA | 3205336303790001 PROGRAM SEMBAKO Perlu Verifikasi Apakah PM sudah transaksi? Ya Tidak Batal Simpan Verifikasi';
+
+  const modalNode = {
+    isVisible: async () => modalOpen,
+    waitFor: async () => {},
+    innerText: async () => modalText,
+    locator: (sel) => {
+      if (sel === 'input[type="radio"][value="1"]') return yaRadio;
+      if (sel === 'label') {
+        return {
+          filter: ({ hasText }) => (hasText.test('Ya') ? yaLabel : { count: async () => 0, isVisible: async () => false, first: () => ({ count: async () => 0, isVisible: async () => false }) }),
+        };
+      }
+      const bm = sel.match(/button:has-text\("([^"]+)"\)/);
+      if (bm) return makeBtn(bm[1], 'main');
+      return { count: async () => 0, isVisible: async () => false, first: () => ({ count: async () => 0 }), last: () => ({ count: async () => 0 }) };
+    },
+  };
+
+  const dialogs = {
+    count: async () => (modalOpen ? 1 : 0),
+    filter: () => dialogs,
+    last: () => modalNode,
+    first: () => modalNode,
+  };
+
+  const page = {
+    waitForTimeout: async () => {},
+    isClosed: () => false,
+    screenshot: async () => {
+      events.push('screenshot');
+    },
+    locator: (sel) => {
+      if (sel === '.MuiDialog-root') return dialogs;
+      return { count: async () => 0, isVisible: async () => false, first: () => ({ count: async () => 0 }), last: () => ({ count: async () => 0 }) };
+    },
+  };
+
+  const row = { verifBtn: makeBtn('Verifikasi Data', 'row') };
+  const item = { id: 3503, nik: '3205336303790001', nama: 'NISA', jenis_bansos: 'SEMBAKO' };
+
+  const res = await filler.verifyRowInModal(page, row, item, 'SEMBAKO', verifyModalMatchesItem, {
+    dryRun: true,
+    radioEnableTimeoutMs: 2000,
+  });
+
+  assert.equal(res.outcome, 'dry_run_ok');
+  assert.ok(events.includes('radio:check'));
+  assert.ok(events.includes('label:Ya'));
+  assert.equal(yaChecked, true);
+  assert.ok(events.includes('btn:main:Batal'));
+});
+
+test('VerifikasiSalurFiller.verifyRowInModal mencatat screenshot dan pesan spesifik bila radio Ya tetap gagal terpilih', async () => {
+  const filler = new VerifikasiSalurFiller({ stepTimeoutMs: 5000 });
+  let modalOpen = false;
+  const events = [];
+
+  const makeBtn = (label, scope = 'dialog') => {
+    const obj = {
+      isVisible: async () => modalOpen || label === 'Verifikasi Data',
+      isDisabled: async () => label === 'Simpan Verifikasi',
+      scrollIntoViewIfNeeded: async () => {},
+      click: async () => {
+        events.push(`btn:${scope}:${label}`);
+        if (label === 'Verifikasi Data') modalOpen = true;
+        if (label === 'Batal') modalOpen = false;
+      },
+      first: () => obj,
+      last: () => obj,
+    };
+    return obj;
+  };
+
+  const yaRadio = {
+    count: async () => (modalOpen ? 1 : 0),
+    isChecked: async () => false,
+    check: async () => { events.push('radio:check'); },
+    click: async () => { events.push('radio:click'); },
+    evaluate: async () => { events.push('radio:eval'); },
+    first: () => yaRadio,
+  };
+
+  const modalText =
+    'Verifikasi Transaksi Salur Bansos NISA | 3205336303790001 PROGRAM SEMBAKO Perlu Verifikasi Apakah PM sudah transaksi? Ya Tidak Batal Simpan Verifikasi';
+
+  const modalNode = {
+    isVisible: async () => modalOpen,
+    waitFor: async () => {},
+    innerText: async () => modalText,
+    locator: (sel) => {
+      if (sel === 'input[type="radio"][value="1"]') return yaRadio;
+      if (sel === 'label') {
+        return {
+          filter: () => ({
+            count: async () => 1,
+            isVisible: async () => modalOpen,
+            click: async () => { events.push('label:Ya'); },
+            first: function () { return this; },
+          }),
+        };
+      }
+      const bm = sel.match(/button:has-text\("([^"]+)"\)/);
+      if (bm) return makeBtn(bm[1], 'main');
+      return { count: async () => 0, isVisible: async () => false, first: () => ({ count: async () => 0 }), last: () => ({ count: async () => 0 }) };
+    },
+  };
+
+  const dialogs = {
+    count: async () => (modalOpen ? 1 : 0),
+    filter: () => dialogs,
+    last: () => modalNode,
+  };
+
+  const page = {
+    waitForTimeout: async (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))),
+    isClosed: () => false,
+    screenshot: async () => {
+      events.push('screenshot');
+    },
+    locator: (sel) => {
+      if (sel === '.MuiDialog-root') return dialogs;
+      return { count: async () => 0, isVisible: async () => false };
+    },
+  };
+
+  const row = { verifBtn: makeBtn('Verifikasi Data', 'row') };
+  const item = { id: 3503, nik: '3205336303790001', nama: 'NISA', jenis_bansos: 'SEMBAKO' };
+
+  const res = await filler.verifyRowInModal(page, row, item, 'SEMBAKO', verifyModalMatchesItem, {
+    dryRun: false,
+    radioEnableTimeoutMs: 120,
+  });
+
+  assert.equal(res.outcome, 'hold_manual');
+  assert.match(res.note, /Radio "Ya" gagal terpilih/i);
+  assert.ok(events.includes('screenshot'));
+  assert.ok(events.includes('btn:main:Batal'));
+  assert.ok(res.screenshot);
+});

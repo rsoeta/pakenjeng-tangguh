@@ -772,7 +772,7 @@ export class VerifikasiSalurFiller {
     return rows;
   }
 
-  async verifyRowInModal(page, row, item, matchedProgram, verifyModalFn, { dryRun = false } = {}) {
+  async verifyRowInModal(page, row, item, matchedProgram, verifyModalFn, { dryRun = false, radioEnableTimeoutMs = 5000 } = {}) {
     const cleanNik = String(item?.nik || '').replace(/\D+/g, '');
     const maskedNik = maskNikShort(cleanNik);
     if (!row?.verifBtn) {
@@ -786,7 +786,7 @@ export class VerifikasiSalurFiller {
     const modal = page
       .locator('.MuiDialog-root')
       .filter({ hasText: /Verifikasi Transaksi Salur Bansos/i })
-      .first();
+      .last();
     try {
       await modal.waitFor({ state: 'visible', timeout: 8000 });
     } catch {
@@ -806,37 +806,113 @@ export class VerifikasiSalurFiller {
       return { outcome: 'mismatch', note: check.reason };
     }
 
-    // Pilih radio "Ya" (value="1")
+    // Siapkan locator radio "Ya" dan tombol "Simpan Verifikasi" (aman terhadap mock tanpa .filter pada label)
     const yaRadio = modal.locator('input[type="radio"][value="1"]').first();
-    if ((await yaRadio.count().catch(() => 0)) > 0) {
-      await yaRadio.check().catch(async () => {
-        await yaRadio.click({ force: true });
-      });
-    } else {
-      const yaLabel = modal.locator('label').filter({ hasText: /^Ya$/i }).first();
-      await yaLabel.click();
-    }
-    await page.waitForTimeout(200);
-
-    // Pastikan tombol Simpan Verifikasi aktif
+    const getYaLabel = () => {
+      const lbl = modal.locator('label');
+      if (lbl && typeof lbl.filter === 'function') {
+        return lbl.filter({ hasText: /^Ya$/i }).first();
+      }
+      return null;
+    };
     const simpanBtn = modal.locator('button:has-text("Simpan Verifikasi")').last();
+
+    const isSimpanEnabled = async () =>
+      (await simpanBtn.isVisible().catch(() => false)) &&
+      !(await simpanBtn.isDisabled().catch(() => true));
+
+    const isYaChecked = async () => {
+      const count = await yaRadio.count().catch(() => 0);
+      if (count > 0 && typeof yaRadio.isChecked === 'function') {
+        return await yaRadio.isChecked().catch(() => false);
+      }
+      return false;
+    };
+
+    // Tunggu sebentar hingga opsi radio "Ya" selesai dirender di dalam dialog MUI
+    const radioReadyDeadline = Date.now() + 3000;
+    while (Date.now() < radioReadyDeadline) {
+      const hasRadio = (await yaRadio.count().catch(() => 0)) > 0;
+      const yaLabel = getYaLabel();
+      const hasLabel = yaLabel ? (await yaLabel.count().catch(() => 0)) > 0 : false;
+      if (hasRadio || hasLabel) break;
+      await page.waitForTimeout(100);
+    }
+
+    // Pilih radio "Ya" (value="1") dengan retry terverifikasi hingga tombol Simpan Verifikasi aktif
     let enabled = false;
-    const enableDeadline = Date.now() + 3000;
+    let attempt = 0;
+    const enableDeadline = Date.now() + radioEnableTimeoutMs;
     while (Date.now() < enableDeadline) {
-      if (
-        (await simpanBtn.isVisible().catch(() => false)) &&
-        !(await simpanBtn.isDisabled().catch(() => true))
-      ) {
+      const hasRadio = (await yaRadio.count().catch(() => 0)) > 0;
+      const yaLabel = getYaLabel();
+      const hasLabelVisible = yaLabel
+        ? (typeof yaLabel.isVisible === 'function'
+            ? await yaLabel.isVisible().catch(() => false)
+            : (await yaLabel.count().catch(() => 0)) > 0)
+        : false;
+
+      if (attempt === 0) {
+        if (hasRadio) {
+          await yaRadio.check({ timeout: 1500 }).catch(async () => {
+            await yaRadio.click({ force: true, timeout: 1500 }).catch(() => {});
+          });
+        } else if (yaLabel && hasLabelVisible) {
+          await yaLabel.click({ timeout: 1500 }).catch(async () => {
+            await yaLabel.click({ force: true, timeout: 1500 }).catch(() => {});
+          });
+        }
+      } else if (attempt % 3 === 1) {
+        if (yaLabel && hasLabelVisible) {
+          await yaLabel.click({ timeout: 1500 }).catch(async () => {
+            await yaLabel.click({ force: true, timeout: 1500 }).catch(() => {});
+          });
+        } else if (hasRadio) {
+          await yaRadio.click({ force: true, timeout: 1500 }).catch(() => {});
+        }
+      } else if (attempt % 3 === 2) {
+        if (hasRadio) {
+          await yaRadio.check({ force: true, timeout: 1500 }).catch(async () => {
+            await yaRadio.click({ force: true, timeout: 1500 }).catch(() => {});
+          });
+        }
+      } else if (hasRadio && typeof yaRadio.evaluate === 'function') {
+        await yaRadio.evaluate((el) => el.click()).catch(() => {});
+      } else if (yaLabel && hasLabelVisible) {
+        await yaLabel.click({ force: true, timeout: 1500 }).catch(() => {});
+      } else if (hasRadio) {
+        await yaRadio.click({ force: true, timeout: 1500 }).catch(() => {});
+      }
+
+      await page.waitForTimeout(200);
+      if (await isSimpanEnabled()) {
         enabled = true;
         break;
       }
+
       await page.waitForTimeout(150);
+      if (await isSimpanEnabled()) {
+        enabled = true;
+        break;
+      }
+      attempt += 1;
     }
 
     if (!enabled) {
+      const yaChecked = await isYaChecked();
+      const shot = await saveScreenshot(page, `verifikasi_salur_simpan_disabled_${cleanNik}`, {
+        fullPage: false,
+        timeout: 2500,
+      }).catch(() => '');
       const batalBtn = modal.locator('button:has-text("Batal")').last();
       if (await batalBtn.isVisible().catch(() => false)) await batalBtn.click().catch(() => {});
-      return { outcome: 'hold_manual', note: 'Tombol "Simpan Verifikasi" tetap nonaktif setelah memilih Ya.' };
+      return {
+        outcome: 'hold_manual',
+        note: yaChecked
+          ? 'Tombol "Simpan Verifikasi" tetap nonaktif walau radio Ya sudah terpilih.'
+          : 'Radio "Ya" gagal terpilih sehingga tombol "Simpan Verifikasi" tetap nonaktif.',
+        screenshot: shot,
+      };
     }
 
     if (dryRun) {
