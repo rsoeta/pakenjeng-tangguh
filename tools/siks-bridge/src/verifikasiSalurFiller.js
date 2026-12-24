@@ -484,7 +484,7 @@ export class VerifikasiSalurFiller {
     throw new Error('Waktu tunggu hasil pencarian (Captcha oleh operator) habis.');
   }
 
-  async switchTab(page, tabText) {
+  async switchTab(page, tabText, { fastEmptyMs = 0 } = {}) {
     const tab = page.locator(`[role="tab"]:has-text("${tabText}"), button:has-text("${tabText}")`).first();
     if (!(await tab.isVisible().catch(() => false))) {
       return false;
@@ -497,10 +497,11 @@ export class VerifikasiSalurFiller {
 
       const start = Date.now();
       const deadline = start + 15000;
+      const idleBreakMs = fastEmptyMs > 0 ? fastEmptyMs : 3500;
       let sawLoading = false;
 
       while (Date.now() < deadline) {
-        await page.waitForTimeout(350);
+        await page.waitForTimeout(300);
         const nowSelected = await tab.getAttribute('aria-selected').catch(() => '');
         const loading = await this.isTableLoading(page);
         if (loading) {
@@ -510,7 +511,7 @@ export class VerifikasiSalurFiller {
         const rows = await this.extractTableRows(page).catch(() => []);
         const curSig = buildPageSignature(rows);
         const sigChanged = rows.length > 0 && (!prevSig || curSig !== prevSig);
-        if (nowSelected === 'true' && (sigChanged || sawLoading || Date.now() - start >= 3500)) {
+        if (nowSelected === 'true' && (sigChanged || sawLoading || Date.now() - start >= idleBreakMs)) {
           break;
         }
       }
@@ -542,8 +543,9 @@ export class VerifikasiSalurFiller {
     return false;
   }
 
-  async waitForTableRowsLoaded(page, timeoutMs = 12000) {
+  async waitForTableRowsLoaded(page, timeoutMs = 12000, { idleEmptyMs = 2500 } = {}) {
     const deadline = Date.now() + Math.max(1000, timeoutMs);
+    const minIdleMs = Math.max(200, Number(idleEmptyMs) || 2500);
     let idleSince = 0;
 
     while (Date.now() < deadline) {
@@ -558,7 +560,7 @@ export class VerifikasiSalurFiller {
       } else {
         if (!idleSince) {
           idleSince = Date.now();
-        } else if (Date.now() - idleSince >= 2500) {
+        } else if (Date.now() - idleSince >= minIdleMs) {
           return [];
         }
       }

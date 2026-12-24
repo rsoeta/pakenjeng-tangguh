@@ -110,14 +110,24 @@ async function main() {
 
   async function scanAlreadyVerifiedTab(passLabel, { batchTargetIds = null, skipMaximize = false } = {}) {
     logInfo(`[Verifikasi Salur] ${passLabel}: Memindai tab Daftar Sudah Verifikasi...`);
-    const switched = await filler.switchTab(siksPage, 'Daftar Sudah Verifikasi');
+    const switched = await filler.switchTab(siksPage, 'Daftar Sudah Verifikasi', {
+      fastEmptyMs: skipMaximize ? 1400 : 0,
+    });
     if (!switched) {
       const diag = await filler.diagnoseEmptyTable(siksPage);
       logWarn(`[Verifikasi Salur] Tab Daftar Sudah Verifikasi tidak ditemukan/tersembunyi. Diagnostik DOM: ${JSON.stringify(diag)}`);
       return;
     }
 
-    await filler.waitForTableRowsLoaded(siksPage, 12000);
+    const initialRows = await filler.waitForTableRowsLoaded(siksPage, 12000, {
+      idleEmptyMs: skipMaximize ? 1200 : 2500,
+    });
+    if (initialRows.length === 0) {
+      logWarn(`[Verifikasi Salur] ${passLabel} hal 1: 0 baris terbaca pada tabel Daftar Sudah Verifikasi.`);
+      const diag = await filler.diagnoseEmptyTable(siksPage);
+      logWarn(`[Verifikasi Salur] Diagnostik DOM ${passLabel}: ${JSON.stringify(diag)}`);
+      return;
+    }
     if (!skipMaximize) {
       await filler.maximizeRowsPerPage(siksPage);
     }
@@ -138,9 +148,13 @@ async function main() {
       while (!isBatchDone(batchTargetIds) && scrollGuard < 40) {
         scrollGuard++;
         const rows =
-          scrollGuard === 1
-            ? await filler.waitForTableRowsLoaded(siksPage, 12000)
-            : await filler.extractTableRows(siksPage);
+          pageGuard === 1 && scrollGuard === 1 && skipMaximize
+            ? initialRows
+            : scrollGuard === 1
+              ? await filler.waitForTableRowsLoaded(siksPage, 12000, {
+                  idleEmptyMs: skipMaximize ? 1200 : 2500,
+                })
+              : await filler.extractTableRows(siksPage);
         if (rows.length === 0) {
           if (scrollGuard === 1) {
             logWarn(`[Verifikasi Salur] ${passLabel} hal ${pageGuard}: 0 baris terbaca pada tabel Daftar Sudah Verifikasi.`);
@@ -249,14 +263,24 @@ async function main() {
 
   async function scanPendingVerificationTab(passLabel, { batchTargetIds = null, skipMaximize = false } = {}) {
     logInfo(`[Verifikasi Salur] ${passLabel}: Memindai tab Daftar Belum Verifikasi (sisa ${remainingMap.size} data)...`);
-    const switched = await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
+    const switched = await filler.switchTab(siksPage, 'Daftar Belum Verifikasi', {
+      fastEmptyMs: skipMaximize ? 1400 : 0,
+    });
     if (!switched) {
       const diag = await filler.diagnoseEmptyTable(siksPage);
       logWarn(`[Verifikasi Salur] Tab Daftar Belum Verifikasi tidak ditemukan/tersembunyi. Diagnostik DOM: ${JSON.stringify(diag)}`);
       return;
     }
 
-    await filler.waitForTableRowsLoaded(siksPage, 12000);
+    const initialRows = await filler.waitForTableRowsLoaded(siksPage, 12000, {
+      idleEmptyMs: skipMaximize ? 1200 : 2500,
+    });
+    if (initialRows.length === 0) {
+      logWarn(`[Verifikasi Salur] ${passLabel} hal 1: 0 baris terbaca pada tabel Daftar Belum Verifikasi.`);
+      const diag = await filler.diagnoseEmptyTable(siksPage);
+      logWarn(`[Verifikasi Salur] Diagnostik DOM ${passLabel}: ${JSON.stringify(diag)}`);
+      return;
+    }
     if (!skipMaximize) {
       await filler.maximizeRowsPerPage(siksPage);
     }
@@ -267,8 +291,12 @@ async function main() {
 
     const resumePendingAfterCaptcha = async () => {
       await filler.waitForSearchTableReady(siksPage, config.captchaWaitMs || 300000);
-      await filler.switchTab(siksPage, 'Daftar Belum Verifikasi');
-      await filler.waitForTableRowsLoaded(siksPage, 12000);
+      await filler.switchTab(siksPage, 'Daftar Belum Verifikasi', {
+        fastEmptyMs: skipMaximize ? 1400 : 0,
+      });
+      await filler.waitForTableRowsLoaded(siksPage, 12000, {
+        idleEmptyMs: skipMaximize ? 1200 : 2500,
+      });
       if (!skipMaximize) {
         await filler.maximizeRowsPerPage(siksPage);
       }
@@ -300,9 +328,13 @@ async function main() {
         while (!isBatchDone(batchTargetIds) && viewportGuard < 30) {
           viewportGuard++;
           const rows =
-            scrollGuard === 1 && viewportGuard === 1
-              ? await filler.waitForTableRowsLoaded(siksPage, 12000)
-              : await filler.extractTableRows(siksPage);
+            pageGuard === 1 && scrollGuard === 1 && viewportGuard === 1 && skipMaximize
+              ? initialRows
+              : scrollGuard === 1 && viewportGuard === 1
+                ? await filler.waitForTableRowsLoaded(siksPage, 12000, {
+                    idleEmptyMs: skipMaximize ? 1200 : 2500,
+                  })
+                : await filler.extractTableRows(siksPage);
 
           if (rows.length === 0) {
             if (scrollGuard === 1 && viewportGuard === 1) {
@@ -548,6 +580,35 @@ async function main() {
       await scanPendingVerificationTab(`${batchTag} Pass 1`, scanOpts);
       if ((isNikBatch || config.checkAlreadyVerified) && !isBatchDone(batchTargetIds)) {
         await scanAlreadyVerifiedTab(`${batchTag} Pass 2`, scanOpts);
+      }
+
+      // Immediate defer untuk batch NIK yang tidak ditemukan di kedua tab agar antrean
+      // SINDEN langsung turun seketika & aman bila operator menekan Hentikan di tengah jalan.
+      if (isNikBatch && !isBatchDone(batchTargetIds)) {
+        for (const id of batchTargetIds) {
+          if (!remainingMap.has(id)) continue;
+          const item = remainingMap.get(id);
+          const maskedNik = maskKkForConsole(item.nik);
+          if (config.dryRun) {
+            logWarn(`[DRY-RUN] Data #${item.id} (${maskedNik} | ${item.nama}) belum ditemukan di kedua tab SIKS-NG.`);
+          } else {
+            const note = 'Belum ditemukan di Daftar Belum/Sudah Verifikasi SIKS-NG — diturunkan ke urutan bawah.';
+            await sinden.deferBansosKks(item.id, note).catch(() => {});
+            appendVerifikasiSalurCsv({
+              id: item.id,
+              nik: item.nik,
+              nama: item.nama,
+              program: item.jenis_bansos,
+              tahap_salur: item.tahap_salur,
+              mode: modeLabel,
+              status: 'deferred',
+              note,
+              screenshot: '',
+            });
+            logWarn(`Data #${item.id} (${maskedNik} | ${item.nama}) diturunkan ke urutan bawah (by updated_at).`);
+          }
+          remainingMap.delete(id);
+        }
       }
     }
   }

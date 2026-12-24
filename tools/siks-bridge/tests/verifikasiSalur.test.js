@@ -909,3 +909,25 @@ test('VerifikasiSalurFiller.waitForSearchTableReady menolak hasil stale saat exp
   assert.equal(dismissedCount, 1);
   assert.ok(step >= 3);
 });
+
+test('VerifikasiSalurFiller.waitForTableRowsLoaded menghormati opsi idleEmptyMs cepat saat tabel kosong', async () => {
+  const filler = new VerifikasiSalurFiller();
+  let calls = 0;
+  filler.extractTableRows = async () => {
+    calls += 1;
+    return [];
+  };
+  filler.isTableLoading = async () => false;
+
+  const page = {
+    waitForTimeout: async (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 40))),
+  };
+
+  const t0 = Date.now();
+  const rows = await filler.waitForTableRowsLoaded(page, 5000, { idleEmptyMs: 200 });
+  const elapsed = Date.now() - t0;
+
+  assert.deepEqual(rows, []);
+  assert.ok(calls >= 2);
+  assert.ok(elapsed < 1500, `Harusnya selesai cepat (<1500ms), aktual ${elapsed}ms`);
+});
