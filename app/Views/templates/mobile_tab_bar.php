@@ -480,6 +480,13 @@ foreach ($allMenus as $m) {
 <?php
 $dtsenTabBadge = nav_badge_sum_for_items(array_merge($dtsenUtama, $banpangItems, $monitoringItems, $kemiskinanItems), (int) $userRole, false);
 $bansosTabBadge = nav_badge_sum_for_items(array_merge($bansosItems, $vervalItems), (int) $userRole, false);
+$akunAllItems = array_merge($extraStandaloneMenus, $infoItems, $adminItems);
+foreach ($extraMenuGroups as $grp) {
+    if (!empty($grp['items']) && is_array($grp['items'])) {
+        $akunAllItems = array_merge($akunAllItems, $grp['items']);
+    }
+}
+$akunTabBadge = nav_badge_sum_for_items($akunAllItems, (int) $userRole, false);
 ?>
 <!-- ========================================== -->
 <!-- 🚀 FIXED BOTTOM TAB BAR (EXPANDING LABEL)  -->
@@ -515,6 +522,7 @@ $bansosTabBadge = nav_badge_sum_for_items(array_merge($bansosItems, $vervalItems
     <button type="button" class="mobile-tab-item <?= ($activeTab === 'akun') ? 'active' : ''; ?>" data-tab-name="akun" data-sheet="sheet-akun" aria-expanded="false" aria-controls="sheet-akun">
         <i class="mobile-tab-icon fas fa-bars"></i>
         <span class="mobile-tab-label">Menu</span>
+        <?= !empty($akunTabBadge['keys']) ? render_nav_badge(implode(',', $akunTabBadge['keys']), $akunTabBadge['count'], 'sinden-notif-badge--mobile-tab', 'Total notifikasi Menu', 99) : '' ?>
     </button>
 </nav>
 

@@ -218,6 +218,7 @@ function nav_badge_counts(bool $forceRefresh = false): array
         'usulan_bansos'      => 0,
         'dokumentasi_bansos' => 0,
         'perlinsos'          => 0,
+        'tanda_terima_honor' => 0,
     ];
 
     try {
@@ -242,6 +243,8 @@ function nav_badge_key_for_url(?string $url): ?string
             return 'dokumentasi_bansos';
         case 'perlinsos':
             return 'perlinsos';
+        case 'tanda-terima-honor':
+            return 'tanda_terima_honor';
         default:
             return null;
     }
@@ -258,6 +261,11 @@ function nav_badge_label(string $key): string
             return 'Dokumentasi Bansos: menunggu validasi';
         case 'perlinsos':
             return 'Perlinsos: belum verifikasi';
+        case 'tanda_terima_honor':
+            $roleId = (int) (session()->get('role_id') ?? 99);
+            return $roleId <= 3
+                ? 'Tanda Terima Honor: sudah TTD, menunggu disalurkan'
+                : 'Tanda Terima Honor: menunggu tanda tangan Anda';
         default:
             return 'Menunggu tindakan';
     }

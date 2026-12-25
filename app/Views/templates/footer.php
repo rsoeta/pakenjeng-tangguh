@@ -449,7 +449,7 @@
 <script>
     (function() {
         const NAV_BADGES_URL = '<?= base_url('nav-badges'); ?>';
-        const BADGE_REFRESH_PATTERN = /\/(pembaruan-keluarga\/(apply|siks-|delete-keluarga|save-|tambah)|usulan-bansos\/(save|verifikasi|tolak|delete|rollback|siks-)|bansos-kks\/(simpan|hapus|toggle-lock|importTugasExcel)|perlinsos\/(save|verify-data|delete))/i;
+        const BADGE_REFRESH_PATTERN = /\/(pembaruan-keluarga\/(apply|siks-|delete-keluarga|save-|tambah)|usulan-bansos\/(save|verifikasi|tolak|delete|rollback|siks-)|bansos-kks\/(simpan|hapus|toggle-lock|importTugasExcel)|perlinsos\/(save|verify-data|delete)|tanda-terima-honor\/(periode\/(save|delete|status)|penerima\/(save-eligible|import-excel|distribusi|rollback-ttd|rollback-distribusi)|submit-ttd))/i;
         let badgeRefreshTimer = null;
 
         window.updateNavBadgesDom = function(badges) {

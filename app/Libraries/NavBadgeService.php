@@ -20,7 +20,7 @@ class NavBadgeService
     private const CACHE_TTL_SECONDS = 30;
 
     /**
-     * @return array{submitted:int, usulan_bansos:int, dokumentasi_bansos:int, perlinsos:int}
+     * @return array{submitted:int, usulan_bansos:int, dokumentasi_bansos:int, perlinsos:int, tanda_terima_honor:int}
      */
     public function getCounts(?array $sessionOverride = null, bool $forceRefresh = false): array
     {
@@ -29,6 +29,7 @@ class NavBadgeService
             'usulan_bansos'      => 0,
             'dokumentasi_bansos' => 0,
             'perlinsos'          => 0,
+            'tanda_terima_honor' => 0,
         ];
 
         $ctx = $sessionOverride ?? (session()->get() ?? []);
@@ -36,6 +37,7 @@ class NavBadgeService
         $roleId       = (int) ($ctx['role_id'] ?? 0);
         $userId       = (int) ($ctx['id'] ?? $ctx['id_user'] ?? $ctx['user_id'] ?? 0);
         $userNik      = trim((string) ($ctx['nik'] ?? ''));
+        $userEmail    = strtolower(trim((string) ($ctx['email'] ?? '')));
         $kodeDesa     = trim((string) ($ctx['kode_desa'] ?? ''));
         $wilayahTugas = trim((string) ($ctx['wilayah_tugas'] ?? ''));
         $level        = trim((string) ($ctx['level'] ?? ''));
@@ -48,10 +50,10 @@ class NavBadgeService
         $db = \Config\Database::connect();
 
         // Lengkapi profil wilayah dari DB jika belum lengkap di session
-        if ((($roleId >= 4 && $wilayahTugas === '') || $kodeDesa === '' || ($roleId === 4 && $userNik === '')) && $userId > 0) {
+        if ((($roleId >= 4 && $wilayahTugas === '') || $kodeDesa === '' || ($roleId === 4 && ($userNik === '' || $userEmail === ''))) && $userId > 0) {
             try {
                 $userRow = $db->table('dtks_users')
-                    ->select('kode_desa, wilayah_tugas, level, nik')
+                    ->select('kode_desa, wilayah_tugas, level, nik, email')
                     ->where('id', $userId)
                     ->get()
                     ->getRowArray();
@@ -69,13 +71,16 @@ class NavBadgeService
                     if ($userNik === '') {
                         $userNik = trim((string) ($userRow['nik'] ?? ''));
                     }
+                    if ($userEmail === '') {
+                        $userEmail = strtolower(trim((string) ($userRow['email'] ?? '')));
+                    }
                 }
             } catch (\Throwable $e) {
                 log_message('error', '[NavBadgeService] Gagal melengkapi data user: ' . $e->getMessage());
             }
         }
 
-        $cacheKey = 'nav_badges_v1_' . md5(implode('|', [$roleId, $userId, $userNik, $kodeDesa, $wilayahTugas, $level]));
+        $cacheKey = 'nav_badges_v2_' . md5(implode('|', [$roleId, $userId, $userNik, $userEmail, $kodeDesa, $wilayahTugas, $level]));
 
         if (!$forceRefresh && isset(self::$requestCache[$cacheKey])) {
             return self::$requestCache[$cacheKey];
@@ -85,12 +90,13 @@ class NavBadgeService
             try {
                 $cached = \Config\Services::cache()->get($cacheKey);
                 if (is_array($cached)
-                    && isset($cached['submitted'], $cached['usulan_bansos'], $cached['dokumentasi_bansos'], $cached['perlinsos'])) {
+                    && isset($cached['submitted'], $cached['usulan_bansos'], $cached['dokumentasi_bansos'], $cached['perlinsos'], $cached['tanda_terima_honor'])) {
                     self::$requestCache[$cacheKey] = [
                         'submitted'          => (int) $cached['submitted'],
                         'usulan_bansos'      => (int) $cached['usulan_bansos'],
                         'dokumentasi_bansos' => (int) $cached['dokumentasi_bansos'],
                         'perlinsos'          => (int) $cached['perlinsos'],
+                        'tanda_terima_honor' => (int) $cached['tanda_terima_honor'],
                     ];
                     return self::$requestCache[$cacheKey];
                 }
@@ -104,6 +110,7 @@ class NavBadgeService
             'usulan_bansos'      => $this->countUsulanBansosDraft($db, $roleId, $kodeDesa, $wilayahTugas, $level),
             'dokumentasi_bansos' => $this->countDokumentasiBansosMenunggu($db, $roleId, $kodeDesa, $wilayahTugas, $level),
             'perlinsos'          => $this->countPerlinsosBelumVerifikasi($db, $roleId, $kodeDesa, $userNik),
+            'tanda_terima_honor' => $this->countTandaTerimaHonor($db, $roleId, $userId, $kodeDesa, $userNik, $userEmail),
         ];
 
         self::$requestCache[$cacheKey] = $counts;
@@ -283,6 +290,106 @@ class NavBadgeService
             return (int) ($row['total'] ?? 0);
         } catch (\Throwable $e) {
             log_message('error', '[NavBadgeService::countPerlinsosBelumVerifikasi] ' . $e->getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * Buat variasi format kode desa (asli, hanya angka, dan berformat titik XX.XX.XX.XXXX)
+     *
+     * @return list<string>
+     */
+    private function getKodeDesaVariants(string $kodeDesa): array
+    {
+        $raw = trim($kodeDesa);
+        if ($raw === '') {
+            return [];
+        }
+
+        $variants = [$raw];
+        $digits = preg_replace('/[^0-9]/', '', $raw);
+        if ($digits !== '') {
+            $variants[] = $digits;
+            if (strlen($digits) === 10) {
+                $variants[] = substr($digits, 0, 2) . '.' . substr($digits, 2, 2) . '.' . substr($digits, 4, 2) . '.' . substr($digits, 6, 4);
+            }
+        }
+
+        return array_values(array_unique($variants));
+    }
+
+    /**
+     * 5. Tanda Terima Honor (periode dibuka):
+     *    - Admin/Perangkat Desa (role_id <= 3): penerima berhak yang sudah TTD & belum disalurkan
+     *    - Petugas Entri (role_id === 4): periode dibuka yang belum di-TTD oleh user login
+     */
+    private function countTandaTerimaHonor($db, int $roleId, int $userId, string $kodeDesa, string $userNik, string $userEmail): int
+    {
+        if ($roleId <= 0 || $roleId > 4) {
+            return 0;
+        }
+
+        try {
+            $builder = $db->table('dtsen_honor_penerima p')
+                ->select('COUNT(DISTINCT p.id) AS total')
+                ->join('dtsen_honor_periode pr', 'pr.id = p.periode_id', 'inner')
+                ->where('pr.status', 'dibuka')
+                ->where('p.is_berhak', 1);
+
+            if ($roleId <= 3) {
+                $builder->where('p.status_ttd', 1)
+                    ->where('p.status_distribusi', 0);
+
+                if ($roleId > 2 && $kodeDesa !== '') {
+                    $builder->whereIn('pr.kode_desa', $this->getKodeDesaVariants($kodeDesa));
+                }
+            } else {
+                if ($userId <= 0 && $userNik === '' && $userEmail === '') {
+                    return 0;
+                }
+
+                $builder->where('p.status_ttd', 0);
+
+                if ($kodeDesa !== '') {
+                    $builder->whereIn('pr.kode_desa', $this->getKodeDesaVariants($kodeDesa));
+                }
+
+                $builder->groupStart();
+                $hasCond = false;
+                if ($userId > 0) {
+                    $builder->where('p.user_id', $userId);
+                    $hasCond = true;
+                }
+                if ($userNik !== '' || $userEmail !== '') {
+                    if ($hasCond) {
+                        $builder->orGroupStart();
+                    } else {
+                        $builder->groupStart();
+                    }
+                    $builder->where('p.user_id IS NULL', null, false)
+                        ->groupStart();
+                    $hasSub = false;
+                    if ($userNik !== '') {
+                        $builder->where('p.nik', $userNik);
+                        $hasSub = true;
+                    }
+                    if ($userEmail !== '') {
+                        if ($hasSub) {
+                            $builder->orWhere('LOWER(p.email)', $userEmail);
+                        } else {
+                            $builder->where('LOWER(p.email)', $userEmail);
+                        }
+                    }
+                    $builder->groupEnd()
+                        ->groupEnd();
+                }
+                $builder->groupEnd();
+            }
+
+            $row = $builder->get()->getRowArray();
+            return (int) ($row['total'] ?? 0);
+        } catch (\Throwable $e) {
+            log_message('error', '[NavBadgeService::countTandaTerimaHonor] ' . $e->getMessage());
             return 0;
         }
     }
